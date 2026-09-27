@@ -412,11 +412,32 @@ async def enumerate_items(item: Item, llm, http, settings) -> dict:
         # an option that cannot work. These are the cheap notes deliberately:
         # extraction and logo fetching cost calls, and the set may never be
         # asked for.
+        #
+        # "intent" is carried too (T160): by this point `plan["intent"]`
+        # is already known to be "list" (the early-return above sends every
+        # non-list request home before this line ever runs), and NOTHING
+        # downstream recomputes it. `requeue.py`'s TRIAGED target clears the
+        # column, and /post (conversation.py) resumes straight to RESEARCHED
+        # without ever re-entering this function — so an "intent" left out of
+        # `fields` here reverts to NULL exactly like the confirmed bug at the
+        # clause-coverage raise below, on the identical /post path. This is
+        # NOT the same claim as "carry everything a success return would" —
+        # that argument (T160/D107) is deliberately rejected for the note set
+        # right below (a cheaper, logo-less, unextracted version of what a
+        # full success return produces, on purpose) and would be wrong to
+        # apply to "clauses" here too (not yet computed at this point in the
+        # function, deliberately: this park is about confidence in the SET,
+        # not clause coverage, and nothing has judged clauses yet — see the
+        # audit in project-context.md/T160 for why that is reported, not
+        # fixed, alongside this one). "intent" is different in kind from
+        # both: it is a decided VERDICT, not a fetched or graded artifact —
+        # `plan["intent"] == "list"` is already final and free to restate.
         raise NeedsInput(
             _question(kept, plan, len(seen)),
             resume_status=Status.TRIAGED,
             confidence=confidence,
-            fields={"research": [_note(c, subject, repos) for c in kept]},
+            fields={"intent": "list",
+                    "research": [_note(c, subject, repos) for c in kept]},
         )
 
     if repos:
@@ -453,7 +474,21 @@ async def enumerate_items(item: Item, llm, http, settings) -> dict:
             confidence=confidence,
             # Which clauses failed, not just that some did: /post uses
             # this to tell compose what it is missing.
-            fields={"research": notes, "clauses": clauses,
+            #
+            # "intent" is carried too (T160, item 238): this whole function
+            # only reaches this line once `plan["intent"] == "list"` (the
+            # early return above sends "news" home), but the ordinary
+            # success return two lines below this raise's enclosing `if` is
+            # the ONLY place that fact was ever going to be written down.
+            # Raising instead of returning discarded it, requeue.py clears
+            # the column on the way into TRIAGED, and /post resumes past
+            # this function entirely (conversation.py, by design — see the
+            # item 116 comment there) — so intent stayed NULL through
+            # compose, which then ran every `item.intent == "list"` branch
+            # (compose.py, synthesize.py, examples.py, config.py) as if this
+            # were news: a 122-word news-shaped brief over four repo-card
+            # notes, instead of the 66-word list shape item 100 got right.
+            fields={"intent": "list", "research": notes, "clauses": clauses,
                     "gaps": uncovered},
         )
 

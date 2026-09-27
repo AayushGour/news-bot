@@ -551,6 +551,46 @@ MUTATIONS: list[Mutation] = [
         "safety property and the one T102 shipped with zero anchored "
         "coverage for",
     ),
+    # T160 (three new entries below): item 238 (dm, "the jev model", 4
+    # clauses) parked on the clause-coverage raise holding four kind:"repo"
+    # notes with intent NULL, /post resumed straight to RESEARCHED without
+    # ever recomputing it, and the deck composed as NEWS over list notes --
+    # every `item.intent == "list"` branch downstream (compose.py,
+    # synthesize.py, examples.py, config.py) tested false against NULL.
+    # SEAM: this file is also being edited concurrently by
+    # t100-t104-body-fields-headline-mismatch-bounce1 (integrity.py +
+    # scripts/eval_compose.py + scripts/mutate.py) -- these three entries are
+    # appended at the end of MUTATIONS specifically to minimise diff overlap
+    # with that branch's own additions; rebase/merge whichever lands second.
+    Mutation(
+        "intent-survives-low-confidence-park", "src/pipeline/stages/enumerate_items.py",
+        'fields={"intent": "list",\n                    "research": [_note(c, subject, repos) for c in kept]},',
+        'fields={"research": [_note(c, subject, repos) for c in kept]},',
+        "tests/test_needs_input_intent.py",
+        "T160: the low-confidence raise must carry intent, or /post resumes "
+        "with it reverted to NULL and the deck composes as news over list notes",
+    ),
+    Mutation(
+        "intent-survives-clause-coverage-park", "src/pipeline/stages/enumerate_items.py",
+        'fields={"intent": "list", "research": notes, "clauses": clauses,\n'
+        '                    "gaps": uncovered},',
+        'fields={"research": notes, "clauses": clauses,\n'
+        '                    "gaps": uncovered},',
+        "tests/test_needs_input_intent.py",
+        "T160 (item 238): the clause-coverage raise must carry intent, or "
+        "/post resumes with it reverted to NULL -- the exact reported defect",
+    ),
+    Mutation(
+        "intent-symmetry-research-park", "src/pipeline/stages/research.py",
+        'fields={"intent": "news", "research": notes, "clauses": clauses,\n'
+        '                    "gaps": uncovered},',
+        'fields={"research": notes, "clauses": clauses,\n'
+        '                    "gaps": uncovered},',
+        "tests/test_needs_input_intent.py",
+        "T160 (symmetry, D107): research()'s raise must carry intent too -- "
+        "harmless today (every reader tests == \"list\"), but leaving one "
+        "raise site honest and the other not is how T160 itself recurred",
+    ),
 ]
 
 

@@ -424,7 +424,20 @@ async def research(item: Item, llm, http, settings) -> dict:
             # and so a parked item can be inspected to see what parked it.
             # Which clauses failed, not just that some did: /post uses
             # this to tell compose what it is missing.
-            fields={"research": notes, "clauses": clauses,
+            #
+            # "intent" (T160, for symmetry with the identical raise in
+            # enumerate_items.py): research() itself never decides "news" —
+            # the caller, `research_or_enumerate` (__main__.py), bolts
+            # `fields["intent"] = "news"` on AFTER this function returns
+            # successfully, which never runs if this raise fires instead.
+            # Harmless today, provably: every downstream reader tests
+            # `item.intent == "list"` (compose.py, synthesize.py,
+            # examples.py, config.py) and both NULL and "news" fail that
+            # test identically. Carried anyway so this raise site is not
+            # left quietly dishonest about what a normal return implies,
+            # which is exactly how the enumerate_items.py sibling of this
+            # bug went unnoticed until item 238.
+            fields={"intent": "news", "research": notes, "clauses": clauses,
                     "gaps": uncovered},
         )
 
