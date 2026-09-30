@@ -666,6 +666,42 @@ MUTATIONS: list[Mutation] = [
         "genuine starvation look like an infrastructure failure, the "
         "opposite conflation from the pre-T194 defect but just as false",
     ),
+    # T188 (D152/D165): appended last, per T184's note that
+    # senior-dev/t160-intent-survives-the-park@e4ce9a5 (unmerged as of this
+    # task) also appends at this same end-of-MUTATIONS anchor, and T185
+    # (parallel worktree) will too -- keep this block last on merge and
+    # re-append rather than interleaving.
+    Mutation(
+        "synthesize-source-rule-reverted", "src/pipeline/stages/synthesize.py",
+        "- Every claim must trace to the item or to a note; nothing may come from your\n"
+        "  own knowledge. A claim carried by the item alone must be attributed to it\n"
+        "  AND keep the item's own hedging — if the item says \"may have\", \"reportedly\",\n"
+        "  or \"rumours\", the brief says so too. Never restate an unverified claim as\n"
+        "  established fact, and never strip a hedge the item put there.",
+        "- Use only claims the notes support. Drop anything unsupported.",
+        "tests/stages/test_synthesize.py",
+        "T188/D152: this is the exact defect the task exists to fix -- the item "
+        "was handed to the composer as context (line 197) and then forbidden as "
+        "evidence by this rule, so a fresh story with thin notes had every one "
+        "of its own claims dropped and the deck read as a verdict on the item "
+        "rather than the story itself",
+    ),
+    Mutation(
+        "synthesize-hedge-preservation-deleted", "src/pipeline/stages/synthesize.py",
+        "- Every claim must trace to the item or to a note; nothing may come from your\n"
+        "  own knowledge. A claim carried by the item alone must be attributed to it\n"
+        "  AND keep the item's own hedging — if the item says \"may have\", \"reportedly\",\n"
+        "  or \"rumours\", the brief says so too. Never restate an unverified claim as\n"
+        "  established fact, and never strip a hedge the item put there.",
+        "- Every claim must trace to the item or to a note; nothing may come from your\n"
+        "  own knowledge. A claim carried by the item alone must be attributed to it.",
+        "tests/stages/test_synthesize.py",
+        "T188/D165 (user sign-off): a self-described rumour must keep its own "
+        "hedging in the brief -- deleting only this sentence keeps attribution "
+        "intact while silently permitting a hedged claim ('may have reached "
+        "RSI') to be restated as settled fact once research corroborates the "
+        "underlying topic without corroborating the hedge itself",
+    ),
 ]
 
 

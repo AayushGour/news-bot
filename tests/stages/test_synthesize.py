@@ -26,6 +26,7 @@ from pipeline.budget import (
 from pipeline.errors import Retryable
 from pipeline.models import Item, Status
 from pipeline.stages.synthesize import (
+    SYSTEM,
     SYNTHESIZE_RESERVED_TOKENS,
     _pack_list_notes,
     _pack_news_notes,
@@ -423,3 +424,229 @@ async def test_synthesize_adds_zero_model_calls_on_the_news_path_even_when_trimm
 async def test_synthesize_still_raises_retryable_with_no_notes(fake_llm, settings):
     with pytest.raises(Retryable):
         await synthesize(_item(research=[]), fake_llm, settings)
+
+
+# ------------------------------------------------- T188: the item is a source
+#
+# D152: the news item was handed to the composer as context (line 197's
+# ORIGINAL NEWS ITEM: interpolation) and then forbidden as evidence by
+# SYSTEM's old rule 1 ("Use only claims the notes support. Drop anything
+# unsupported.") -- so a fresh story with thin notes had every one of its own
+# claims dropped, and the deck read as a verdict on the item rather than the
+# story itself. D165 (user sign-off): a self-described rumour DOES get a
+# deck, attributed and hedged -- "Reports claim DeepMind hit RSI" NOT
+# "DeepMind hit RSI". These tests are all prompt-content assertions, not
+# live-model behaviour: FakeLLM never runs a real completion, so nothing here
+# proves what a model actually DOES with the new SYSTEM -- only that the
+# instruction is present, correctly scoped, and everything upstream of it
+# (item.raw_text's interpolation) is untouched. Live confirmation is T188's
+# own return message (measured item_echo_ratio against D170's baseline).
+
+# Real fixture: DB item 88 (D165's live illustration), verbatim.
+ITEM_88_RAW_TEXT = "🤯 Google DeepMind may have reached RSI — Rumors are spreading fast"
+
+
+def test_system_prompt_traces_every_claim_to_the_item_or_a_note():
+    assert "Every claim must trace to the item or to a note" in SYSTEM
+    assert "nothing may come from your" in SYSTEM
+    assert "own knowledge" in SYSTEM
+
+
+def test_system_prompt_instructs_keeping_the_items_own_hedging():
+    assert "keep the item's own hedging" in SYSTEM
+    assert '"may have"' in SYSTEM
+    assert '"reportedly"' in SYSTEM
+    assert '"rumours"' in SYSTEM
+    assert "Never restate an unverified claim as" in SYSTEM
+    assert "never strip a hedge the item put there" in SYSTEM
+
+
+def test_system_prompt_no_longer_forbids_the_item_as_evidence():
+    """D152's exact defect: the old rule 1 forbade using the item at all."""
+    assert "Use only claims the notes support" not in SYSTEM
+    assert "Drop anything unsupported" not in SYSTEM
+
+
+def test_system_untouched_rules_and_fenced_block_paragraph_are_byte_identical():
+    """AC4: T188 touches only the framing sentence and rule 1. The
+    contradiction rule, inline-attribution rule, prefer-specifics rule, the
+    250-word cap, the no-preamble rule, and the fenced-block preservation
+    paragraph must be BYTE IDENTICAL to what shipped before this task."""
+    untouched_rules = (
+        "- If two notes contradict each other, say so explicitly rather than choosing\n"
+        "  one. A flagged contradiction is useful; a silently resolved one is a lie.\n"
+        "- Attribute every fact to its source inline, like (source: https://...).\n"
+        "- Prefer specifics: numbers, dates, names, versions.\n"
+        "- 250 words of prose maximum, not counting any code blocks.\n"
+        "- No preamble, no headings, no bullet points."
+    )
+    fenced_block_paragraph = (
+        "If a research note contains a fenced block — a config sample, file tree,\n"
+        "request body, command, or schema — carry it into the brief VERBATIM, still\n"
+        "fenced, with its language tag. Never paraphrase it into prose and never invent\n"
+        "one that was not in the notes. A later stage can show a real example only if it\n"
+        "survives this step, and prose describing a format is not a substitute for the\n"
+        "format itself."
+    )
+    assert untouched_rules in SYSTEM
+    assert fenced_block_paragraph in SYSTEM
+    assert SYSTEM.endswith(fenced_block_paragraph)
+
+
+async def test_synthesize_embeds_raw_text_verbatim_with_unchanged_length(fake_llm, settings):
+    """AC2: item.raw_text's character count in the user prompt is unchanged
+    -- proves the edit is prompt-text-only (SYSTEM), never touching line
+    197's interpolation of the item itself."""
+    fake_llm.queue("A grounded, hedged brief.")
+    notes = _news_notes(3, detail_chars=50)
+
+    await synthesize(_item(raw_text=ITEM_88_RAW_TEXT, research=notes), fake_llm, settings)
+
+    prompt = fake_llm.calls[0].user
+    start = prompt.index("ORIGINAL NEWS ITEM:\n") + len("ORIGINAL NEWS ITEM:\n")
+    end = prompt.index("\n\nRESEARCH NOTES:\n\n")
+    embedded = prompt[start:end]
+    assert embedded == ITEM_88_RAW_TEXT
+    assert len(embedded) == len(ITEM_88_RAW_TEXT)
+
+
+async def test_hedging_item_prompt_carries_the_hedge_even_when_notes_are_flat(
+    fake_llm, settings,
+):
+    """AC3, the load-bearing guarantee (D165): a brief built from a hedging
+    item whose notes do NOT hedge must still see the item's own hedging
+    reach the model, paired with an explicit instruction to keep it. None of
+    these notes hedge -- proves the fixture actually tests T188's rule
+    rather than an accident of notes that already hedged themselves."""
+    flat_notes = [
+        {
+            "question": "Has DeepMind reached RSI?",
+            "claim": "DeepMind has achieved recursive self-improvement.",
+            "detail": "Multiple outlets report DeepMind's models now retrain themselves.",
+            "confidence": "high",
+            "sources": ["https://a.example/1"],
+        },
+        {
+            "question": "What is RSI?",
+            "claim": "RSI is a system's ability to improve its own architecture.",
+            "detail": "RSI is considered a major AI capability milestone.",
+            "confidence": "high",
+            "sources": ["https://a.example/2"],
+        },
+    ]
+    for note in flat_notes:
+        for hedge in ("may have", "reportedly", "rumour", "rumor"):
+            assert hedge not in note["claim"].lower()
+            assert hedge not in note["detail"].lower()
+
+    fake_llm.queue("Reports claim DeepMind hit RSI (source: https://a.example/1).")
+    await synthesize(_item(raw_text=ITEM_88_RAW_TEXT, research=flat_notes), fake_llm, settings)
+
+    call = fake_llm.calls[0]
+    assert "may have" in call.user, "the item's own hedge must reach the prompt verbatim"
+    assert "Rumors" in call.user
+    assert "keep the item's own hedging" in call.system
+    assert '"may have"' in call.system
+
+
+async def test_no_hedge_item_rule_is_conditional_not_an_instruction_to_invent_one(
+    fake_llm, settings,
+):
+    """The hedge rule must not read as "always add a hedge" -- it is
+    conditional on the ITEM actually carrying one ("if the item says ...").
+    An item with no hedging language at all must still reach the prompt
+    unchanged, and the instruction's own wording must stay conditional so a
+    model reading it has no license to invent uncertainty the item never
+    expressed."""
+    plain_raw_text = "Acme Corp released version 4.0 of its build tool today."
+    assert not any(h in plain_raw_text.lower()
+                   for h in ("may have", "reportedly", "rumour", "rumor", "could be", "alleged"))
+    fake_llm.queue("Acme Corp released version 4.0 (source: https://a.example/1).")
+    notes = _news_notes(2, detail_chars=40)
+
+    await synthesize(_item(raw_text=plain_raw_text, research=notes), fake_llm, settings)
+
+    call = fake_llm.calls[0]
+    assert plain_raw_text in call.user
+    # Conditional phrasing, not a blanket mandate -- "if the item says X"
+    # gates the requirement on the item's own words, never invents one.
+    assert "if the item says" in call.system
+
+
+async def test_hedge_only_item_content_reaches_prompt_verbatim(fake_llm, settings):
+    """An item whose only content IS a hedge -- nothing else to attribute
+    or trace -- must still pass through whole, not partially stripped."""
+    hedge_only_raw_text = "may have happened, reportedly, rumours only"
+    fake_llm.queue("A hedged brief.")
+    notes = _news_notes(2, detail_chars=40)
+
+    await synthesize(_item(raw_text=hedge_only_raw_text, research=notes), fake_llm, settings)
+
+    prompt = fake_llm.calls[0].user
+    assert hedge_only_raw_text in prompt
+    assert len(hedge_only_raw_text) == len("may have happened, reportedly, rumours only")
+
+
+async def test_non_english_item_raw_text_reaches_prompt_unchanged(fake_llm, settings):
+    """A non-English item (Japanese here, deliberately non-Latin-script so a
+    byte/codepoint-counting bug would show up) must reach the prompt
+    byte-for-byte, same as any other raw_text -- T188 does not special-case
+    language, and neither may the pipeline mechanics around it."""
+    japanese_raw_text = "グーグルディープマインドがRSIに到達した可能性がある――噂が急速に広がっている"
+    fake_llm.queue("A grounded brief.")
+    notes = _news_notes(2, detail_chars=40)
+
+    await synthesize(_item(raw_text=japanese_raw_text, research=notes), fake_llm, settings)
+
+    prompt = fake_llm.calls[0].user
+    start = prompt.index("ORIGINAL NEWS ITEM:\n") + len("ORIGINAL NEWS ITEM:\n")
+    end = prompt.index("\n\nRESEARCH NOTES:\n\n")
+    assert prompt[start:end] == japanese_raw_text
+
+
+async def test_4096_char_raw_text_telegram_limit_reaches_prompt_untrimmed(fake_llm, settings):
+    """bot_intake.py's TELEGRAM_TEXT_LIMIT=4096 is the platform ceiling for a
+    single Telegram message this field is built from -- SYNTHESIZE_RESERVED_
+    TOKENS' own comment budgets exactly this much headroom for raw_text
+    (D59/T109). A raw_text at the limit, with realistic notes, must reach
+    the model whole, not silently truncated by the packer."""
+    raw_text_4096 = ("Breaking: " + "x" * (4096 - len("Breaking: ")))
+    assert len(raw_text_4096) == 4096
+    fake_llm.queue("A grounded brief.")
+    notes = _news_notes(5, detail_chars=300)
+
+    await synthesize(_item(raw_text=raw_text_4096, research=notes), fake_llm, settings)
+
+    prompt = fake_llm.calls[0].user
+    assert raw_text_4096 in prompt
+    assert not marker_present(prompt.split("RESEARCH NOTES:\n\n")[0]), (
+        "raw_text itself must never carry the trim marker -- only notes are packed"
+    )
+
+
+async def test_item_claim_and_refuting_note_both_reach_the_prompt_whole(fake_llm, settings):
+    """The real design risk this task named: an item whose claim the notes
+    actively refute exercises BOTH new rule 1 (trace to item, attribute,
+    hedge) and the pre-existing, untouched contradiction rule at the same
+    time. This test proves the model is GIVEN everything needed to apply
+    either rule -- both the item's original claim and the notes' refutation
+    survive into the prompt whole -- not that either rule 'wins': that is a
+    live-model judgment call, not a prompt-content assertion, and is flagged
+    as an open follow-up in this task's return."""
+    refuted_raw_text = "BigCorp claims its new chip is 10x faster than anything on the market."
+    refuting_notes = [{
+        "question": "Is BigCorp's chip 10x faster?",
+        "claim": "Independent benchmarks show BigCorp's chip is only 1.2x faster, not 10x.",
+        "detail": "Three independent labs measured a 1.2x improvement over the prior generation.",
+        "confidence": "high",
+        "sources": ["https://a.example/benchmark"],
+    }]
+    fake_llm.queue("BigCorp claims a 10x speedup; independent benchmarks measured 1.2x "
+                    "(source: https://a.example/benchmark).")
+
+    await synthesize(_item(raw_text=refuted_raw_text, research=refuting_notes),
+                      fake_llm, settings)
+
+    prompt = fake_llm.calls[0].user
+    assert refuted_raw_text in prompt, "the item's original (refuted) claim must reach the model"
+    assert "1.2x" in prompt, "the refuting note's finding must also reach the model whole"
