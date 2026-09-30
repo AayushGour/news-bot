@@ -472,6 +472,19 @@ async def test_hold_excludes_the_item_from_claim_items_until_it_resumes(db):
     assert [c.id for c in claimed] == [i], "resumes unaided once next_attempt_at passes"
 
 
+async def test_hold_truncates_a_long_error_like_record_failure_does(db):
+    """Same 2000-char cap as record_failure (D166 -- last_error reaches the
+    dashboard via esc()) -- a hold must not widen that surface."""
+    i = await db.insert_item(source="dm", source_chat_id=1, source_msg_id=1, raw_text="x")
+    await db.hold(i, "x" * 5000)
+    assert len((await db.get_item(i)).last_error) == 2000
+
+
+async def test_hold_on_a_nonexistent_item_id_is_a_no_op(db):
+    assert await db.hold(999999, "ghost") == 0
+    assert await db.get_item(999999) is None
+
+
 async def test_migration_adds_holds_to_an_existing_database(tmp_path):
     """Same shape as test_migration_adds_theme_to_an_existing_database above:
     build the real prior schema (everything except `holds`) and confirm the

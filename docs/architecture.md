@@ -92,6 +92,7 @@ on a string match:
 | `Retryforever` | defer **without** spending an attempt — it is infrastructure, not the item |
 | `RateLimited` (⊂ `Retryforever`) | same, plus backoff |
 | `BadCompletion` (⊂ `Retryable`) | the model returned something unusable |
+| `TooEarly` (⊂ `Retryable`) | the story may be true, the web has not caught up — hold on `holds` (hours: 2h then 4h, ceiling 2), never spending `attempts` |
 | `Terminal` | stop permanently, notify |
 | `Recompose` | go back to compose |
 | `NeedsInput` | ask the operator, park in `needs_input` |
