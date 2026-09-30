@@ -26,7 +26,13 @@ STAGE_OUTPUTS: list[tuple[Status, dict]] = [
     (Status.EXTRACTED, {"triage_score": None, "triage_reason": None}),
     (Status.TRIAGED, {"research": [], "intent": None, "confidence": None,
                       # Fresh research means the old gaps are unknown again.
-                      "gaps": []}),
+                      "gaps": [],
+                      # T185: a fresh attempt at research gets a fresh hold
+                      # budget too -- `holds` deliberately does not live in
+                      # `_ALWAYS_CLEARED` below, because requeuing to a stage
+                      # AFTER research (RESEARCHED onward) must not erase a
+                      # hold history that stage never produced.
+                      "holds": 0}),
     (Status.RESEARCHED, {"brief": None}),
     (Status.SYNTHESIZED, {"slides": [], "caption": None, "theme": None}),
     (Status.COMPOSED, {"rendered_paths": []}),

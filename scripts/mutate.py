@@ -666,6 +666,45 @@ MUTATIONS: list[Mutation] = [
         "genuine starvation look like an infrastructure failure, the "
         "opposite conflation from the pre-T194 defect but just as false",
     ),
+    # T185 (D181): appended last. T188 (parallel worktree, synthesize.py +
+    # scripts/) and senior-dev/t160-intent-survives-the-park@e4ce9a5
+    # (unmerged) both also append at this same end-of-MUTATIONS anchor per
+    # T184's note -- keep this block last on merge and re-append rather than
+    # interleaving.
+    Mutation(
+        "hold-hours-to-minutes", "src/pipeline/db.py",
+        "HOLD_BACKOFF_BASE = timedelta(hours=2)",
+        "HOLD_BACKOFF_BASE = timedelta(minutes=2)",
+        "tests/test_db.py",
+        "T185/D165: a TooEarly hold must back off in HOURS -- a breaking "
+        "story needs real time for corroborating sources to appear, and "
+        "minutes reintroduces the exact three-minute window that killed "
+        "items 71/120/143/177/255 before this task",
+    ),
+    Mutation(
+        "hold-increments-attempts", "src/pipeline/db.py",
+        "\"UPDATE items SET holds = holds + 1 WHERE id=? RETURNING holds\",",
+        "\"UPDATE items SET holds = holds + 1, attempts = attempts + 1 "
+        "WHERE id=? RETURNING holds\",",
+        "tests/test_db.py tests/test_worker.py",
+        "T185: a hold must never spend `attempts`'s budget against "
+        "max_attempts -- conflating the two counters is the exact defect "
+        "this task exists to separate (one OpenRouter 404 plus two holds "
+        "would equal FAILED)",
+    ),
+    Mutation(
+        "transition-resets-holds", "src/pipeline/db.py",
+        "sets += [\"status=?\", \"status_updated_at=?\", \"attempts=0\",\n"
+        "                 \"next_attempt_at=NULL\", \"last_error=NULL\"]",
+        "sets += [\"status=?\", \"status_updated_at=?\", \"attempts=0\", "
+        "\"holds=0\",\n"
+        "                 \"next_attempt_at=NULL\", \"last_error=NULL\"]",
+        "tests/test_db.py",
+        "T185: `holds` must survive an ordinary transition() -- only a "
+        "requeue to TRIAGED-or-earlier and an operator's answer zero it "
+        "explicitly, so resetting it here on every routine stage advance "
+        "would erase the hold history the ceiling check (T186) depends on",
+    ),
 ]
 
 

@@ -80,3 +80,28 @@ def test_requeuing_to_publishing_keeps_the_uploaded_urls():
     cleared = fields_to_clear(Status.PUBLISHING)
     assert "media_urls" not in cleared
     assert cleared["ig_carousel_id"] is None
+
+
+# --- T185: a fresh research attempt gets a fresh hold budget -----------------
+
+def test_requeue_to_triaged_zeroes_the_hold_budget():
+    """A requeue is a fresh research attempt -- an old TooEarly hold count
+    must not survive into it, the same reasoning as attempts=0 above."""
+    cleared = fields_to_clear(Status.TRIAGED)
+    assert cleared["holds"] == 0
+
+
+def test_requeuing_past_research_keeps_hold_history():
+    """Requeuing to RESEARCHED-or-later never re-runs research, so it must
+    not erase a hold count that stage never touches."""
+    cleared = fields_to_clear(Status.RESEARCHED)
+    assert "holds" not in cleared
+
+
+def test_holds_is_not_in_always_cleared():
+    """T185: `holds` deliberately lives on the TRIAGED entry, not in
+    `_ALWAYS_CLEARED` -- a requeue to a LATER stage than TRIAGED must not
+    wipe hold history it never produced. A future reader moving it into
+    `_ALWAYS_CLEARED` would silently break that."""
+    from pipeline.requeue import _ALWAYS_CLEARED
+    assert "holds" not in _ALWAYS_CLEARED

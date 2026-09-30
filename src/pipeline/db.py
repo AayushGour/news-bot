@@ -33,6 +33,10 @@ CREATE TABLE IF NOT EXISTS items (
   status_updated_at TEXT    NOT NULL,
   priority          INTEGER NOT NULL DEFAULT 0,
   attempts          INTEGER NOT NULL DEFAULT 0,
+  -- A `TooEarly` hold's own budget, separate from `attempts` (T185): it must
+  -- survive transition()'s per-stage-attempt reset of `attempts`, and it must
+  -- not share `attempts`'s budget against `max_attempts` -- see `hold()`.
+  holds             INTEGER NOT NULL DEFAULT 0,
   next_attempt_at   TEXT,
   last_error        TEXT,
 
@@ -115,10 +119,31 @@ JSON_COLUMNS = {
 #: this a field declared bool on the model comes back as 0/1.
 BOOL_COLUMNS: set[str] = set()
 
+#: `TooEarly` (T185/D181) backs off in HOURS, not `record_failure`'s minutes:
+#: 2h then 4h, ~6h total, before the caller must stop holding and ask the
+#: operator instead. This is the USER's own figure (D165), chosen against the
+#: architect's ~14h/3-hold recommendation -- D163 measured this directly and
+#: found neither OQ2 (corpus growth) nor OQ3 (time-to-settle) can size a
+#: backoff schedule at all, so the basis here is the operator's stated
+#: preference plus the mechanism (an exponential hold, doubling like
+#: `record_failure`'s own curve), never a measurement. Re-entry criterion: an
+#: operator's answer (`conversation.py`'s "answered" branch) or a requeue to
+#: TRIAGED-or-earlier (`requeue.py`) zeroes `holds` explicitly, so a later,
+#: unrelated hold on the same item never inherits an old ceiling.
+HOLD_BACKOFF_BASE = timedelta(hours=2)
+
+#: Two holds, not three -- ~6h total before the caller (research's `TooEarly`
+#: raise site, T186) must raise `NeedsInput` instead of holding again. `hold()`
+#: itself does not enforce this: it holds unconditionally and returns the
+#: post-increment count. The CALLER checks `item.holds >= HOLD_CEILING`
+#: (against the Item already in hand from the claim) before choosing which
+#: exception to raise next time around -- see `hold()`'s docstring.
+HOLD_CEILING = 2
+
 _ITEM_FIELDS = {
     "id", "source", "status", "source_chat_id", "source_msg_id", "created_at",
     "raw_text", "raw_media_paths", "status_updated_at",
-    "priority", "attempts", "next_attempt_at", "last_error",
+    "priority", "attempts", "holds", "next_attempt_at", "last_error",
     "triage_score", "triage_reason", "extracted", "research", "clauses",
     "gaps",
     "brief", "slides",
@@ -180,6 +205,9 @@ class Database:
             ("priority", "INTEGER NOT NULL DEFAULT 0"),
             ("publish_log", "TEXT DEFAULT '[]'"),
             ("gaps", "TEXT DEFAULT '[]'"),
+            # T185: existing rows get 0, which is factually true -- they have
+            # been held zero times. No data migration needed.
+            ("holds", "INTEGER NOT NULL DEFAULT 0"),
         ]:
             if column not in existing:
                 await self._conn.execute(f"ALTER TABLE items ADD COLUMN {column} {ddl}")
@@ -296,6 +324,47 @@ class Database:
         )
         await self.conn.commit()
         return Status(from_status) if from_status else Status.INGESTED
+
+    async def hold(self, item_id: int, error: str) -> int:
+        """Back a `TooEarly` item off in HOURS, without touching `attempts`.
+
+        The story may still be true -- the web just has not caught up yet --
+        so this is not a failure and must not spend any of `attempts`'s
+        budget against `max_attempts` (unlike `record_failure`, above). Backs
+        off on the separate `holds` counter instead, per `HOLD_BACKOFF_BASE`
+        (2h, then 4h -- D165, see its module-level comment for why this is
+        not a measured figure).
+
+        The increment is `holds = holds + 1`, a SQL expression relative to
+        whatever is currently stored, not `record_failure`'s read-then-write
+        (a Python-computed absolute value passed in as a parameter) -- so the
+        count itself can never lose an update even under concurrent holds on
+        the same item. `RETURNING holds` reads back the count from that same
+        atomic statement, not a separate `SELECT` before or after it, so there
+        is no window in which a concurrent hold could make this call size its
+        own backoff off a value that was already stale the instant it landed.
+
+        Returns the post-increment `holds` count, always the true stored
+        value. Does NOT check `HOLD_CEILING` -- that is the caller's job.
+        `research.py`'s `TooEarly` raise site (T186) holds `item.holds`
+        already, from the Item it claimed, and must compare that to
+        `HOLD_CEILING` BEFORE deciding whether to raise `TooEarly` again or
+        raise `NeedsInput` instead. This method holds unconditionally: it is
+        the mechanism the caller's decision is built on, not the policy
+        itself.
+        """
+        rows = await self.conn.execute_fetchall(
+            "UPDATE items SET holds = holds + 1 WHERE id=? RETURNING holds",
+            (item_id,),
+        )
+        new_holds = rows[0]["holds"] if rows else 0
+        delay = HOLD_BACKOFF_BASE * (2 ** max(new_holds - 1, 0))
+        await self.conn.execute(
+            "UPDATE items SET last_error=?, next_attempt_at=? WHERE id=?",
+            (error[:2000], (datetime.now(timezone.utc) + delay).isoformat(), item_id),
+        )
+        await self.conn.commit()
+        return new_holds
 
     async def update_fields(self, item_id: int, fields: dict) -> None:
         """Persist field values without changing status.

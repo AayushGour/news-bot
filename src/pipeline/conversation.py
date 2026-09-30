@@ -228,7 +228,13 @@ async def handle_answer(
         return "posting"
 
     await db.add_message(item.id, "operator", text, "telegram")
-    await db.transition(item.id, resume, {"answer": text, "question": None})
+    # holds=0: an operator's answer is a fresh attempt, same reasoning as a
+    # requeue to TRIAGED (requeue.py) -- an old hold count must not carry
+    # into research run on new input. Not cleared by /post above (no
+    # re-gather happens there), and not part of transition()'s own always-
+    # reset list (T185: holds must survive an ordinary transition()).
+    await db.transition(item.id, resume,
+                        {"answer": text, "question": None, "holds": 0})
     if bot:
         await bot.send_message(
             chat_id=settings.operator_user_id,

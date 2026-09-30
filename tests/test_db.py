@@ -1,6 +1,9 @@
+import asyncio
+from datetime import datetime, timedelta, timezone
+
 import pytest
 
-from pipeline.db import Database
+from pipeline.db import HOLD_CEILING, Database
 from pipeline.models import Status
 
 
@@ -293,3 +296,214 @@ async def test_priority_does_not_resurrect_a_halted_item(db):
     await db.set_priority(ids[0], 9)
 
     assert [i.id for i in await db.claim_items(CLAIMABLE, limit=10)] == [ids[1]]
+
+
+# --- T185: db.hold() -- a hold is not a failure ------------------------------
+#
+# The killer (D153): record_failure's minutes curve gave a starved item three
+# minutes total before FAILED. `hold()` is the separate, hours-scale mechanism
+# for TooEarly, on its own `holds` counter that never touches `attempts`.
+
+async def test_holds_defaults_to_zero_on_insert(db):
+    i = await db.insert_item(source="dm", source_chat_id=1, source_msg_id=1, raw_text="x")
+    assert (await db.get_item(i)).holds == 0
+
+
+async def test_record_failure_minutes_curve_is_pinned(db):
+    """AC2: a plain Retryable's backoff must stay byte-identical to before
+    T185 -- pinned against a real clock, not the (possibly mutated)
+    HOLD_BACKOFF_BASE constant, so a future accidental import of that
+    constant into record_failure would still be caught here."""
+    i = await db.insert_item(source="dm", source_chat_id=1, source_msg_id=1, raw_text="x")
+
+    before = datetime.now(timezone.utc)
+    await db.record_failure(i, "boom", max_attempts=5)
+    after = datetime.now(timezone.utc)
+    next_at = datetime.fromisoformat((await db.get_item(i)).next_attempt_at)
+    assert before + timedelta(minutes=1) <= next_at <= after + timedelta(minutes=1)
+
+    before = datetime.now(timezone.utc)
+    await db.record_failure(i, "boom", max_attempts=5)
+    after = datetime.now(timezone.utc)
+    next_at = datetime.fromisoformat((await db.get_item(i)).next_attempt_at)
+    assert before + timedelta(minutes=2) <= next_at <= after + timedelta(minutes=2)
+
+
+async def test_hold_backs_off_in_hours_not_minutes(db):
+    """D165's own figure, hardcoded here rather than imported from
+    HOLD_BACKOFF_BASE -- a test that computed its expectation from the same
+    constant it is meant to police could not catch that constant being
+    wrong."""
+    i = await db.insert_item(source="dm", source_chat_id=1, source_msg_id=1, raw_text="x")
+
+    before = datetime.now(timezone.utc)
+    await db.hold(i, "too early")
+    after = datetime.now(timezone.utc)
+
+    next_at = datetime.fromisoformat((await db.get_item(i)).next_attempt_at)
+    assert before + timedelta(hours=2) <= next_at <= after + timedelta(hours=2)
+    assert next_at > after + timedelta(minutes=30), "nowhere near record_failure's curve"
+
+
+async def test_hold_does_not_touch_attempts(db):
+    i = await db.insert_item(source="dm", source_chat_id=1, source_msg_id=1, raw_text="x")
+    await db.hold(i, "too early")
+    item = await db.get_item(i)
+    assert item.holds == 1
+    assert item.attempts == 0
+
+
+async def test_hold_and_attempts_are_independent_counters(db):
+    """D172/D176: a fixture whose two compared quantities are EQUAL cannot
+    prove they are separate. Two record_failures (attempts=2) against one
+    hold (holds=1) so the values genuinely differ."""
+    i = await db.insert_item(source="dm", source_chat_id=1, source_msg_id=1, raw_text="x")
+    await db.record_failure(i, "transient a", max_attempts=5)
+    await db.record_failure(i, "transient b", max_attempts=5)
+    await db.hold(i, "too early")
+
+    item = await db.get_item(i)
+    assert item.attempts == 2
+    assert item.holds == 1
+    assert item.attempts != item.holds
+
+
+async def test_hold_returns_the_post_increment_count(db):
+    """T186's contract: hold() returns the true stored count, not a stale
+    read -- the caller can trust it without a follow-up query."""
+    i = await db.insert_item(source="dm", source_chat_id=1, source_msg_id=1, raw_text="x")
+    assert await db.hold(i, "e1") == 1
+    assert await db.hold(i, "e2") == 2
+
+
+async def test_hold_keeps_doubling_past_the_ceiling_without_refusing(db):
+    """HOLD_CEILING is the CALLER's cutoff (T186), not hold()'s own: this
+    method must hold unconditionally so the ceiling decision can live
+    entirely at the raise site. Proven past HOLD_CEILING=2 by a third call
+    still returning a sane, further-doubled delay rather than refusing or
+    crashing."""
+    i = await db.insert_item(source="dm", source_chat_id=1, source_msg_id=1, raw_text="x")
+
+    for n, expected_hours in enumerate((2, 4, 8), start=1):
+        before = datetime.now(timezone.utc)
+        new_holds = await db.hold(i, f"attempt {n}")
+        after = datetime.now(timezone.utc)
+        assert new_holds == n
+        next_at = datetime.fromisoformat((await db.get_item(i)).next_attempt_at)
+        assert before + timedelta(hours=expected_hours) <= next_at <= after + timedelta(
+            hours=expected_hours
+        )
+    assert HOLD_CEILING == 2, "D165: two holds, not three -- the third above is past it"
+
+
+async def test_concurrent_holds_on_the_same_item_both_count(db):
+    """The atomic increment's whole point: `holds = holds + 1` inside the
+    UPDATE, not record_failure's read-then-write, so two holds racing on one
+    item cannot lose an update."""
+    i = await db.insert_item(source="dm", source_chat_id=1, source_msg_id=1, raw_text="x")
+    await asyncio.gather(db.hold(i, "race a"), db.hold(i, "race b"))
+    assert (await db.get_item(i)).holds == 2
+
+
+async def test_holds_survives_a_successful_transition(db):
+    """T185 AC3: `holds` is deliberately absent from transition()'s own
+    hardcoded reset list (unlike `attempts`) -- an ordinary stage advance
+    that does not mention `holds` in its fields must leave it untouched."""
+    i = await db.insert_item(source="dm", source_chat_id=1, source_msg_id=1, raw_text="x")
+    await db.transition(i, Status.TRIAGED)
+    await db.hold(i, "too early")
+    assert (await db.get_item(i)).holds == 1
+
+    await db.transition(i, Status.RESEARCHED, {"brief": None})
+    item = await db.get_item(i)
+    assert item.holds == 1, "an ordinary transition must not silently zero holds"
+    assert item.attempts == 0, "attempts still resets to 0, as always"
+
+
+async def test_hold_then_requeue_then_hold_again(db):
+    """A held item requeued back to TRIAGED gets a genuinely fresh budget,
+    not a count that keeps accumulating across unrelated research attempts."""
+    from pipeline.requeue import requeue
+
+    i = await db.insert_item(source="dm", source_chat_id=1, source_msg_id=1, raw_text="x")
+    await db.transition(i, Status.TRIAGED)
+    await db.hold(i, "too early")
+    await db.hold(i, "still too early")
+    assert (await db.get_item(i)).holds == 2
+
+    await requeue(db, i, Status.TRIAGED)
+    assert (await db.get_item(i)).holds == 0, "requeue to TRIAGED zeroes the budget"
+
+    before = datetime.now(timezone.utc)
+    new_holds = await db.hold(i, "too early again")
+    after = datetime.now(timezone.utc)
+    assert new_holds == 1, "the fresh hold starts counting from zero, not from 2"
+    next_at = datetime.fromisoformat((await db.get_item(i)).next_attempt_at)
+    assert before + timedelta(hours=2) <= next_at <= after + timedelta(hours=2)
+
+
+async def test_hold_writes_a_timezone_aware_next_attempt_at(db):
+    """UTC has no DST transitions, so the only real hazard here is a future
+    accidental switch to a naive `datetime.now()`: claim_items compares
+    `next_attempt_at` as a STRING against `now_iso()`'s tz-aware format, and
+    a naive string is a lexical PREFIX of the aware one at the same instant
+    -- it would sort as earlier and let a held item through before its time."""
+    i = await db.insert_item(source="dm", source_chat_id=1, source_msg_id=1, raw_text="x")
+    await db.hold(i, "too early")
+    next_at = (await db.get_item(i)).next_attempt_at
+    assert next_at.endswith("+00:00"), "must be tz-aware like now_iso(), not naive local time"
+
+
+async def test_hold_excludes_the_item_from_claim_items_until_it_resumes(db):
+    """AC4: a held item stays in TRIAGED (never NEEDS_INPUT -- see
+    conversation.py's own halting rule) so it is claimable again unaided,
+    the moment its own backoff passes -- exactly like an ordinary
+    record_failure backoff, via the same `next_attempt_at` column and the
+    same `idx_items_status` index."""
+    i = await db.insert_item(source="dm", source_chat_id=1, source_msg_id=1, raw_text="x")
+    await db.transition(i, Status.TRIAGED)
+    await db.hold(i, "too early")
+
+    assert (await db.get_item(i)).status == Status.TRIAGED, "not NEEDS_INPUT"
+    assert await db.claim_items([Status.TRIAGED]) == [], "excluded while held"
+
+    await db.clear_backoff(i)
+    claimed = await db.claim_items([Status.TRIAGED])
+    assert [c.id for c in claimed] == [i], "resumes unaided once next_attempt_at passes"
+
+
+async def test_migration_adds_holds_to_an_existing_database(tmp_path):
+    """Same shape as test_migration_adds_theme_to_an_existing_database above:
+    build the real prior schema (everything except `holds`) and confirm the
+    upgrade path, not a toy table."""
+    import re
+
+    import aiosqlite
+
+    from pipeline.db import SCHEMA
+
+    prior = re.sub(
+        r"^\s*-- A `TooEarly`.*\n(?:\s*--.*\n)*\s*holds\s+INTEGER NOT NULL DEFAULT 0,\n",
+        "", SCHEMA, flags=re.MULTILINE,
+    )
+    assert "holds" not in prior, "prior schema should not declare holds"
+
+    path = tmp_path / "old.db"
+    async with aiosqlite.connect(path) as conn:
+        await conn.executescript(prior)
+        await conn.execute(
+            "INSERT INTO items (source, source_chat_id, source_msg_id, created_at,"
+            " status, status_updated_at) VALUES"
+            " ('channel', -1, 1, '2026-01-01', 'ingested', '2026-01-01')"
+        )
+        await conn.commit()
+
+    upgraded = await Database(path).connect()
+    rows = await upgraded.conn.execute_fetchall("PRAGMA table_info(items)")
+    assert "holds" in {r["name"] for r in rows}
+
+    # The pre-existing row reads holds=0 -- factually true, it has been held
+    # zero times, so no data migration is needed on top of the schema one.
+    item = await upgraded.get_item(1)
+    assert item is not None and item.holds == 0
+    await upgraded.close()

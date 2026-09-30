@@ -14,7 +14,7 @@ from typing import Any, Awaitable, Callable
 
 from .conversation import NeedsInput, ask
 from .db import Database
-from .errors import Recompose, Retryable, Retryforever, Terminal
+from .errors import Recompose, Retryable, Retryforever, Terminal, TooEarly
 from .models import WORKER_HALTS, Item, Status
 
 log = logging.getLogger(__name__)
@@ -133,6 +133,17 @@ class Worker:
                                f"Shorten it."},
                 detail=str(exc),
             )
+
+        except TooEarly as exc:
+            # The story may be true; the web just has not caught up yet. Not
+            # a failure -- `attempts` must not move -- so this backs off on
+            # `db.hold()`'s separate, hours-scale `holds` counter instead of
+            # `record_failure`'s minutes curve. `hold()` does not check
+            # HOLD_CEILING; the raise site (research.py, T186) already
+            # decided this hold was warranted by reading `item.holds` itself
+            # before choosing to raise TooEarly rather than NeedsInput.
+            new_holds = await self.db.hold(item.id, str(exc))
+            log.info("item %s held (holds=%d): %s", item.id, new_holds, exc)
 
         except Retryforever as exc:
             # Infrastructure down. Not this item's fault — do not spend an attempt.

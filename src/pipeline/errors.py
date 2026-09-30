@@ -54,6 +54,28 @@ class BadCompletion(Retryable):
     """
 
 
+class TooEarly(Retryable):
+    """The story may be true; the web just has not caught up to it yet.
+
+    A type, not a message: the same stage raises both a genuinely bad query
+    plan (``research.py:354``, "query planner produced no usable queries" —
+    worth retrying in seconds) and starvation on a breaking story (worth
+    retrying in hours), so a stage-declared policy cannot tell the two apart
+    on its own — the raise site decides which one this is by choosing which
+    type to raise. ``BadCompletion``'s own docstring records that a string
+    match already failed once in this codebase; this is a type match for the
+    same reason.
+
+    A ``Retryable``, not a ``Retryforever`` — following ``RateLimited``'s
+    recorded precedent (above): anything that does not handle ``TooEarly``
+    explicitly still falls through to ``worker.py``'s generic
+    ``except Exception``, which defers via ``db.record_failure``'s existing
+    minutes-scale backoff rather than crashing. Only a handler that knows
+    this type by name (``worker.py``'s ``except TooEarly``) gets the
+    hours-scale ``db.hold()`` behaviour instead.
+    """
+
+
 class Terminal(PipelineError):
     """Will never succeed without human intervention. Do not retry.
 

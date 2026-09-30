@@ -95,6 +95,14 @@ class Item:
     #: oldest-first exactly as before.
     priority: int = 0
     attempts: int = 0
+    #: A `TooEarly` hold's own counter, separate from `attempts` (T185/D181):
+    #: `attempts` resets to 0 on every successful `transition()`, so it
+    #: cannot carry a budget across a stage's normal retry cycles, and it is
+    #: shared with every other `Retryable` against `max_attempts` — a hold
+    #: sharing it would silently spend a real item's failure budget on
+    #: waiting for the web to catch up. Survives `transition()`; zeroed only
+    #: by `requeue.py`'s TRIAGED entry and by an operator's answer.
+    holds: int = 0
     next_attempt_at: str | None = None
     last_error: str | None = None
 

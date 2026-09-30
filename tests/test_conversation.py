@@ -321,6 +321,39 @@ async def test_the_question_is_recorded_before_the_answer(db, settings):
     assert [m["role"] for m in await db.messages_for(i)] == ["pipeline", "operator"]
 
 
+# --- T185: an operator's answer is a fresh attempt, holds resets ------------
+
+async def test_an_answer_zeroes_the_hold_budget(db, settings):
+    """A hold that has already fired must not survive into the retry the
+    operator's own answer asks for -- same reasoning as a requeue to
+    TRIAGED (requeue.py), via the transition() fields dict this branch
+    already writes, at +0 extra db calls."""
+    i, item = await _waiting(db)
+    await db.hold(i, "too early")
+    assert (await db.get_item(i)).holds == 1
+
+    bot = FakeBot()
+    await ask(db, bot, settings, await db.get_item(i), "Which one?", Status.TRIAGED)
+    await handle_answer(_message("the postgres one"), db, settings, bot)
+
+    assert (await db.get_item(i)).holds == 0
+
+
+async def test_post_does_not_zero_the_hold_budget(db, settings):
+    """/post sends what is already gathered without re-researching, so a
+    hold count earned by getting there must not be silently erased."""
+    i, item = await _waiting(db)
+    await db.transition(i, Status.TRIAGED, {"research": [{"claim": "c", "sources": ["u"]}]})
+    await db.hold(i, "too early")
+    assert (await db.get_item(i)).holds == 1
+
+    bot = FakeBot()
+    await ask(db, bot, settings, await db.get_item(i), "Which one?", Status.TRIAGED)
+    await handle_answer(_message("/post"), db, settings, bot)
+
+    assert (await db.get_item(i)).holds == 1, "/post does not re-gather, so holds is untouched"
+
+
 async def test_carried_work_is_persisted_when_parking(db, settings):
     bot = FakeBot()
     i = await db.insert_item(source="dm", source_chat_id=1, source_msg_id=1,

@@ -1,5 +1,6 @@
+from datetime import datetime, timedelta, timezone
 
-from pipeline.errors import Recompose, Retryable, Retryforever, Terminal
+from pipeline.errors import Recompose, Retryable, Retryforever, Terminal, TooEarly
 from pipeline.models import Status
 from pipeline.worker import Worker
 
@@ -96,6 +97,70 @@ async def test_retryforever_defers_without_consuming_attempts(db):
     item = await db.get_item(i)
     assert item.status == Status.INGESTED
     assert item.attempts == 0
+
+
+# --- TooEarly: a hold is not a failure (T185) --------------------------------
+#
+# A breaking story with a thin web is not the same shape as an unusable
+# completion. record_failure's minutes curve gave a starved item three minutes
+# total before FAILED (D153) -- TooEarly routes to db.hold()'s separate,
+# hours-scale backoff instead, on a counter (`holds`) that never touches
+# `attempts`.
+
+async def test_tooearly_holds_in_hours_without_consuming_attempts(db):
+    i = await _seed(db, msg_id=20)
+
+    def boom(item):
+        raise TooEarly("only 1 of 5 researchers produced notes")
+
+    before = datetime.now(timezone.utc)
+    await Worker(db, {Status.INGESTED: (boom, Status.TRIAGED)}).tick()
+    after = datetime.now(timezone.utc)
+
+    item = await db.get_item(i)
+    assert item.status == Status.INGESTED, "stays put -- not FAILED, not NEEDS_INPUT"
+    assert item.attempts == 0, "a hold must not spend the attempts budget"
+    assert item.holds == 1
+
+    next_at = datetime.fromisoformat(item.next_attempt_at)
+    assert before + timedelta(hours=2) <= next_at <= after + timedelta(hours=2), (
+        "TooEarly must back off on the hours scale (D165), not "
+        "record_failure's minutes curve"
+    )
+
+
+async def test_tooearly_is_generic_to_whichever_stage_raises_it(db):
+    """The worker does not care that TooEarly happens to originate in
+    research today -- it is a type, not a research-specific hook. Raised
+    here from a made-up COMPOSED stage to prove the handler has no
+    stage-specific assumption baked in."""
+    i = await _seed(db, Status.COMPOSED, msg_id=21)
+
+    def boom(item):
+        raise TooEarly("not this stage's business why")
+
+    await Worker(db, {Status.COMPOSED: (boom, Status.RENDERED)}).tick()
+
+    item = await db.get_item(i)
+    assert item.status == Status.COMPOSED
+    assert item.holds == 1
+    assert item.attempts == 0
+
+
+async def test_a_plain_retryable_is_unaffected_by_tooearly_existing(db):
+    """TooEarly is a Retryable subclass, so a plain Retryable raise must keep
+    landing in the generic except-Exception path and record_failure's
+    minutes curve -- not be swept up by the new except TooEarly clause."""
+    i = await _seed(db, msg_id=22)
+
+    def boom(item):
+        raise Retryable("ordinary transient failure")
+
+    await Worker(db, {Status.INGESTED: (boom, Status.TRIAGED)}).tick()
+
+    item = await db.get_item(i)
+    assert item.holds == 0, "an ordinary Retryable must never touch holds"
+    assert item.attempts == 1
 
 
 async def test_unclassified_exception_is_treated_as_retryable(db):
