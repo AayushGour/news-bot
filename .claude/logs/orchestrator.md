@@ -145,3 +145,5 @@
   - Mutants killed: 10 (conversion off, any vs all, bullets kept, dict join off, empty filter, required off, facts not a table type, facts fields, thead condition, th content).
   - Reviewer REJECT (bounce 1): doodle th rule stripped notes-table heading padding; fixed + static test. Security CLEAR.
   - `pytest -q`: 4660 passed before the fix; tester PASS (logs/tester.md#T383).
+- 2026-11-20 [T384] architect design returned (design/T384-element-slides.md); board split T384a-j; D317-D322 recorded; awaiting user go + open questions
+- 2026-11-22 [T384] element slides done: T384a-h,j tester PASS (suite 4758 passed, golden 24, e2e 16); T384i deferred by user; T385 follow-up (scaffold margin); awaiting user OK to commit/deploy

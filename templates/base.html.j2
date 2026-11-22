@@ -9,6 +9,7 @@
   :root{
     --bg:{{ theme.bg }}; --fg:{{ theme.fg }}; --muted:{{ theme.muted }};
     --accent:{{ theme.accent }}; --accent2:{{ theme.accent2 }};
+    --accent-in:{{ theme.accent }}; --accent2-in:{{ theme.accent2 }};  /* tones derive from these (a var cannot mix itself) */
     --card:{{ theme.card }}; --rule:{{ theme.rule }};
     --font:{{ theme.font }};
     --mono:{{ theme.mono if theme.mono else "ui-monospace, Menlo, 'JetBrains Mono', monospace" }};
@@ -100,7 +101,9 @@
   .inset{border-radius:16px;overflow:hidden;background:var(--card);
          max-height:390px;display:flex;align-items:center;justify-content:center;
          padding:10px}
-  .inset img{max-width:100%;max-height:370px;width:auto;height:auto;
+  /* 350, not 370: a themed 5px border takes 10px of the 390 box, and a tall image
+     at 370 was clipped there (overflow guard -> Recompose) */
+  .inset img{max-width:100%;max-height:350px;width:auto;height:auto;
              object-fit:contain;display:block}
   /* A photographic background is the most graphic treatment available, but it
      only works if the headline unambiguously wins. Three things make that true:
@@ -129,8 +132,49 @@
         color-mix(in srgb, var(--bg) 66%, transparent) 100%);
   }
   .slide.has-bg > *:not(.bg){position:relative;z-index:2}
+  .slide.has-bg > .meter{position:absolute}  /* signal's progress meter stays pinned to the top edge */
   .slide.has-bg h1,.slide.has-bg h2{text-shadow:0 4px 30px rgba(0,0,0,.55)}
   .slide.has-bg .sub{color:var(--fg);opacity:.92}
+
+  /* Hero: the content image leads any non-photo slide. It is the only .body child
+     that can give up height, so long text squeezes the image before it ever
+     reaches the overflow guard. contain, never cover (as .photo). */
+  .hero{flex:0 1 420px;min-height:160px;max-height:420px}
+  .hero img{max-height:100%;min-height:0;max-width:100%}
+  .slide[data-shrink="1"] .hero{flex-basis:300px}
+
+  /* Tones (operator-set bg.tone): the slide's own custom properties are swapped,
+     so every element follows with no per-element rules. Accent keeps the theme's
+     hue, pushed light or dark enough to read on the tone. The theme's decoration
+     that paints its own background (aurora mesh, sketchbook paper glow) is
+     switched off, and the few hardcoded text colours on accent fills are fixed. */
+  .slide.tone-dark{
+    --bg:#101218; --fg:#F5F7FA; --muted:#A9B1BF; --card:#1B1F28; --rule:#5B6475;
+    --accent:color-mix(in srgb,var(--accent-in) 50%,#fff);
+    --accent2:color-mix(in srgb,var(--accent2-in) 50%,#fff);
+    background:var(--bg);
+  }
+  .slide.tone-light{
+    --bg:#F6F4EE; --fg:#14161B; --muted:#4A515E; --card:#FFFFFF; --rule:#7A808C;
+    --accent:color-mix(in srgb,var(--accent-in) 50%,#000);
+    --accent2:color-mix(in srgb,var(--accent2-in) 50%,#000);
+    background:var(--bg);
+  }
+  .slide[class*="tone-"]::before{content:none}
+  .tone-dark.style-sketchbook .kicker,.tone-dark.style-sketchbook .fmark,
+  .tone-dark.style-newsprint .codeblock .lang{color:#101218}
+  .tone-light.style-aurora ol.flow .n,.tone-light.style-aurora .mdbody ol>li::before{color:#fff}
+  .tone-dark.style-newsprint .codeblock,.tone-light.style-newsprint .codeblock{background:var(--card)}
+  /* A tone over a photo: muted and accent text cannot be guaranteed over arbitrary
+     pixels, so they follow the foreground there. */
+  .has-bg.tone-dark,.has-bg.tone-light{
+    --muted:color-mix(in srgb,var(--fg) 88%,var(--bg));
+    --accent:var(--fg); --accent2:var(--fg);
+  }
+  /* translucent cards, so a frame (aurora, tidal, blockprint) does not hide the photo */
+  .has-bg.tone-dark{--card:rgba(27,31,40,.62)}
+  .has-bg.tone-light{--card:rgba(255,255,255,.7)}
+  .has-bg.tone-light h1,.has-bg.tone-light h2{text-shadow:0 4px 30px rgba(255,255,255,.5)}
 
   .style-blockprint .photo,.style-blockprint .inset{
     border-radius:0;border:5px solid var(--fg);box-shadow:8px 8px 0 var(--fg)}
@@ -506,8 +550,8 @@
 
   /* ============== DOODLE — marker on pure white, text only ==============
      Signature: a hand-lettered headline, one red hand-drawn stroke under it,
-     and nothing else. No kicker (the markup skips it), no cards, borders,
-     colour fields or images (slide images are not rendered for this style).
+     and little else. No kicker (the markup skips it), no cards, borders or
+     colour fields; images only in the taped frame / paper backdrop below.
      Everything is centred and the whitespace is the design.
      Fonts, bundled locally so the render never needs the network:
        Shantell Sans (variable, OFL 1.1, github.com/google/fonts ofl/shantellsans) - headlines
@@ -629,6 +673,32 @@
   .style-doodle .repobullets li{font-size:44px;line-height:1.26}
   .style-doodle ol.flow .n,.style-doodle .fmark{font-size:64px}
   .style-doodle .badge,.style-doodle .stars{font-size:42px}
+
+  /* Doodle images: a taped, slightly tilted frame; a background photo is a faded
+     paper backdrop. Tones are ignored (the template never emits them here). */
+  .style-doodle .photo,.style-doodle .inset{
+    position:relative;overflow:visible;background:#fff;padding:16px;
+    max-width:calc(100% - 80px);  /* room for the tape: the overflow guard counts it */
+    border:4px solid var(--fg);
+    border-radius:255px 15px 225px 15px/15px 225px 15px 255px;
+    box-shadow:6px 7px 0 rgba(17,17,17,.12);transform:rotate(-1.2deg);
+  }
+  .style-doodle .inset{transform:rotate(1deg)}
+  .style-doodle .photo img,.style-doodle .inset img{border-radius:6px}
+  .style-doodle .photo img{max-height:600px}
+  .style-doodle .photo::before,.style-doodle .photo::after,
+  .style-doodle .inset::before,.style-doodle .inset::after{
+    content:"";position:absolute;width:150px;height:42px;top:-22px;
+    background:rgba(250,226,140,.78);box-shadow:0 1px 2px rgba(17,17,17,.15);
+  }
+  .style-doodle .photo::before,.style-doodle .inset::before{left:-30px;transform:rotate(-32deg)}
+  .style-doodle .photo::after,.style-doodle .inset::after{right:-30px;transform:rotate(30deg)}
+  .style-doodle .hero{flex-basis:380px;max-height:380px}
+  .style-doodle .hero img{max-height:100%}  /* beats .photo img above: the hero yields height first */
+  .style-doodle .bg img{filter:grayscale(.35) sepia(.25) contrast(.9) brightness(1.05);opacity:.22;transform:none}
+  .style-doodle.has-bg::after{background:rgba(255,252,244,.72)}
+  .style-doodle.has-bg h1,.style-doodle.has-bg h2{text-shadow:none}
+  .style-doodle.has-bg .sub{opacity:1}
 
   /* ================== AURORA — soft gradient glass =================
      Signature: a frosted card floating on a mesh gradient. The 2026 soft
@@ -773,17 +843,22 @@
   .style-doodle[data-shrink="1"] .mdbody th{font-size:28px}
   .style-doodle[data-shrink="1"] .mdbody td,.style-doodle[data-shrink="1"] .mdbody td:first-child,
   .style-doodle[data-shrink="1"] .mdbody td:last-child{font-size:32px;padding:8px 10px}
+  .style-doodle[data-shrink="1"] .hero{flex-basis:280px}
 
 </style>
 {% endautoescape %}
+{% import 'elements.html.j2' as el %}
 {% set style = theme.style if theme.style else 'signal' %}
 {% for s in slides %}
 {% set pos = loop.index %}
 {% set field = theme.palette[loop.index0 % theme.palette|length] if theme.palette else None %}
-{# doodle is text-only by design: no photo, no background image. #}
-{% set bg = s.image_uri if s.image_mode == 'background' and s.image_uri and style != 'doodle' else None %}
-<div class="slide style-{{ style }}{{ ' has-bg' if bg else '' }}" id="slide-{{ loop.index0 }}"
-     {% if field %}style="background:{{ field }}"{% endif %}>
+{# Backdrop: the operator's bg photo, else the legacy background-mode image. A tone
+   replaces the palette's inline colour (inline would beat the class); doodle ignores tones. #}
+{% set bg = s.bg_uri or (s.image_uri if s.image_mode == 'background' else None) %}
+{% set tone = s.bg_tone if style != 'doodle' else None %}
+{% set content = s.image_uri if s.type != 'photo' and s.image_mode in ('hero', 'inset') else None %}
+<div class="slide style-{{ style }}{{ ' has-bg' if bg else '' }}{{ ' tone-' ~ tone if tone else '' }}" id="slide-{{ loop.index0 }}"
+     {% if field and not tone %}style="background:{{ field }}"{% endif %}>
   {% if bg %}<div class="bg"><img src="{{ bg }}" alt=""></div>{% endif %}
 
   {% if style == 'signal' %}
@@ -803,10 +878,9 @@
 
   {% if style in ('blockprint', 'aurora') %}<div class="frame">{% endif %}
   <div class="body{% if s.type in ('hook', 'takeaway') %} center{% endif %}">
+    {% if content and s.image_mode == 'hero' %}{{ el.image(s, 'photo hero') }}{% endif %}
     {% include 'slides/' ~ s.type ~ '.html.j2' %}
-    {% if s.image_mode == 'inset' and s.image_uri and s.type != 'photo' and style != 'doodle' %}
-      <div class="inset"><img src="{{ s.image_uri }}" alt=""></div>
-    {% endif %}
+    {% if content and s.image_mode == 'inset' %}{{ el.image(s, 'inset') }}{% endif %}
   </div>
   {% if style in ('blockprint', 'aurora') %}</div>{% endif %}
 

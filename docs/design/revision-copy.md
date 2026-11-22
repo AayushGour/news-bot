@@ -270,7 +270,7 @@ is code-owned fixed text, never model text. Marker is chosen by outcome, not by 
 | | add_slide | `✓ New slide after {n} — added` |
 | | remove_slide | `✓ Slide {n} (was) — removed` |
 | | reorder | `✓ Slide order — changed` |
-| | set_theme | `✓ Theme — now {name}` (text-only theme and the deck has a photo slide: add `; photos won't show on this theme`) |
+| | set_theme | `✓ Theme — now {name}` |
 | | remove_image | `✓ {S} image — removed` |
 | | replace_image | `✓ {S} image — replaced` |
 | | research | `✓ Research — new findings added` |

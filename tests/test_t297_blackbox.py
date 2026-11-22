@@ -366,8 +366,6 @@ def test_ac5_valid_theme_pins_copy(picks):
     names = render.available_themes()
     assert names
     for n in names:
-        if n in render.TEXT_ONLY_THEMES:
-            continue
         st = set_theme(item, A("set_theme", theme=n))
         assert st.outcome.code is APPLIED and st.outcome.reason == "", n
         assert st.item.theme_pin == n and st.item is not item and st.deck is None
@@ -383,19 +381,6 @@ def test_ac5_bad_theme_dropped(picks, bad):
     assert st.outcome.code is OutcomeCode.DROPPED_INVALID, (bad, st.outcome)
     assert st.item is item and item.theme_pin == "signal"
 
-
-def test_ac5_text_only_theme_on_photo_deck_warns(picks):
-    assert render.TEXT_ONLY_THEMES
-    iid, _, slides = picks["news_photo"]
-    item = _item(slides=copy.deepcopy(slides))
-    for n in render.TEXT_ONLY_THEMES:
-        st = set_theme(item, A("set_theme", theme=n))
-        assert st.outcome.code is APPLIED and st.outcome.reason == "text_only_theme_with_photo"
-        assert st.item.theme_pin == n and item.theme_pin is None
-    # no photo -> no warning
-    iid, _, slides = picks["news_nophoto"]
-    st = set_theme(_item(slides=copy.deepcopy(slides)), A("set_theme", theme=next(iter(render.TEXT_ONLY_THEMES))))
-    assert st.outcome.code is APPLIED and st.outcome.reason == ""
 
 
 # ----------------------------------------------------------------------- AC6

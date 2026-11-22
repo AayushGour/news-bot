@@ -385,3 +385,175 @@ Architect/PM: note the new assets dir and the `/` behaviour change in project re
 5. `/post` equivalent: not built ("Not now").
 6. Attn order stays newest-first on the list with an explicit Oldest sort control; Overview shows "Waiting longest".
 7. Dark theme and the new shell/charts are specified, not yet rendered; the tester verifies visually (and may adjust tints within the contrast floor).
+
+
+## T384 slide images and backgrounds
+
+Owner: ux-designer. Task T384d. Feeds T384e (senior-dev). Source: `.claude/design/T384-element-slides.md` §3 + user answers (doodle gets images; bg = dark + light + photo). All CSS goes in `templates/base.html.j2`; class names are per-element (`.hero`, `.tone-*`, `.has-bg`), none keyed to a slide type. Contrast numbers computed with WCAG 2.x relative luminance (script: scratchpad `c.py`, `s.py`, `a.py`, `d.py`). NOT yet rendered (local file/http serving was blocked in this session) - the contact-sheet in section 5 is the first visual check; see risks.
+
+### 1. Tones (`.slide.tone-dark`, `.slide.tone-light`)
+
+Markup contract: the slide gets `tone-dark|light` when `bg.tone` is in BG_TONES, and the template does NOT emit the inline palette `background:` for it (inline would beat the class). Doodle never gets a tone class.
+
+One value set for all 11 non-doodle themes (a tone is a neutral surface; the theme still supplies type, ornament, accent hue). Accent is derived from the theme's own accent, so each theme keeps its colour identity. Needs one new root var (the alias avoids a self-reference cycle):
+
+```css
+:root{ /* add next to --accent */ --accent-in:{{ theme.accent }}; --accent2-in:{{ theme.accent2 }}; --on-accent:#FFFDF7 /* keep today's literal */; }
+
+.slide.tone-dark{
+  --bg:#101218; --fg:#F5F7FA; --muted:#A9B1BF; --card:#1B1F28; --rule:#5B6475;
+  --accent: color-mix(in srgb,var(--accent-in)  50%,#fff);
+  --accent2:color-mix(in srgb,var(--accent2-in) 50%,#fff);
+  --on-accent:#101218;
+  background:var(--bg);               /* beats .style-aurora's gradient (0,2,0 vs 0,1,0) */
+}
+.slide.tone-light{
+  --bg:#F6F4EE; --fg:#14161B; --muted:#4A515E; --card:#FFFFFF; --rule:#8A8F99;
+  --accent: color-mix(in srgb,var(--accent-in)  50%,#000);
+  --accent2:color-mix(in srgb,var(--accent2-in) 50%,#000);
+  --on-accent:#FFFFFF;
+  background:var(--bg);
+}
+/* the few hardcoded colours that a tone would otherwise break */
+.slide[class*="tone-"]::before{content:none}                    /* sketchbook paper texture is a white glow */
+.style-sketchbook .kicker,.style-sketchbook .fmark{color:var(--on-accent)}   /* was #FFFDF7 */
+.style-newsprint .codeblock .lang{color:var(--on-accent)}                    /* was #fff */
+.style-aurora ol.flow .n,.style-aurora .mdbody ol>li::before{color:var(--on-accent)}  /* was #1A1033 */
+.tone-dark.style-newsprint .codeblock,.tone-light.style-newsprint .codeblock{background:var(--card)} /* was #E4E6EA */
+```
+Default `--on-accent` per theme must equal the literal it replaces (`#FFFDF7`/`#fff`/`#1A1033`) so non-tone renders stay pixel-identical: set it as `--on-accent` on `.style-sketchbook`, `.style-newsprint`, `.style-aurora` respectively, `#FFFDF7` otherwise. (Smallest alternative: only add the 4 tone-scoped overrides `.tone-dark.style-sketchbook .kicker{color:#101218}` etc. - same result, no `--on-accent` var; dev's call.)
+
+Contrast (WCAG ratio; AA needs 4.5 text, 3 large/non-text):
+
+| Pair | tone-dark | tone-light |
+|---|---|---|
+| fg / bg | 17.4 | 16.5 |
+| muted / bg | 8.7 | 7.3 |
+| fg / card | 15.4 | 18.1 |
+| muted / card | 7.6 | 8.0 |
+| rule / bg (non-text, table and divider lines) | 3.14 | 2.95 (decorative dividers; table rows also separated by spacing) |
+| on-accent / accent fill, worst over 11 themes x 2 accents | 5.0 | 5.4 |
+
+Accent text / bg (50% mix), per theme, accent1 / accent2:
+
+| theme | dark | light |
+|---|---|---|
+| aurora | 14.1 / 14.5 | 5.6 / 5.3 |
+| blockprint | 5.0 / 5.0 | 18.5 / 18.5 |
+| carbon | 12.9 / 13.5 | 6.0 / 5.8 |
+| ember | 11.6 / 13.1 | 7.3 / 6.3 |
+| manuscript | 8.0 / 8.4 | 13.1 / 11.8 |
+| newsprint | 6.2 / 7.4 | 16.5 / 12.0 |
+| orchid | 11.9 / 11.5 | 7.4 / 7.4 |
+| riso | 5.3 / 5.3 | 18.2 / 18.2 |
+| signal | 10.8 / 9.6 | 8.4 / 9.9 |
+| sketchbook | 11.6 / 8.2 | 7.5 / 12.5 |
+| tidal | 15.1 / 14.1 | 4.9 / 5.7 |
+
+Minimum 4.9 everywhere, so accent text passes AA at any size. Black-on-white themes (blockprint, riso) go grey-accent on dark (5.0) - acceptable, their accent equals ink anyway.
+
+### 2. Hero image on non-photo slides
+
+Draw `.photo.hero` as the FIRST child of `.body` (above the headline, so a thumb-stopping image leads) on any slide whose `image_mode == 'hero'` and `type != 'photo'`. Photo slides unchanged (no `.hero`). Inset stays last child.
+
+```css
+.hero{flex:0 1 420px;min-height:160px;max-height:420px}   /* wins over .photo's 660 */
+.hero img{max-height:100%;min-height:0;max-width:100%}      /* still contain, never cover */
+```
+Why it is safe with the overflow guard: `.hero` is the only `.body` child with `flex-shrink` slack (min 160px), so when text is long the image gives up height first; layout only reaches `data-shrink=1` and then `Recompose` once the hero is at 160px and text still overflows. Add `.slide[data-shrink="1"] .hero{flex-basis:300px}` (mirrors the existing `.photo` 480 step). Budget at 1350 canvas (body ~1030px after padding/kicker/footer): 420 hero + 36 gap + h2 (2 lines, 150) + 36 + 3 bullets (~270) = ~910, fits; hook/h1 slides (3 lines 300) fit via shrink to ~300. Per-theme frames come for free from existing `.style-X .photo` rules (blockprint border, sketchbook sketchy border, aurora hairline). Hero + inset on one slide is allowed by the model but the inset is hidden when a hero exists (`{% if s.image_mode == 'inset' %}` already excludes it - modes are exclusive; no extra rule).
+Empty/error: missing file never reaches the template (render.with_image_uris drops it), so there is no broken-image state.
+
+### 3. Backdrop photo + tone + content image
+
+Rules (all already follow from `--bg`, which the existing `.has-bg::after` scrim mixes in, so a tone makes the scrim dark or light automatically):
+- `.has-bg` set when a backdrop exists (`bg.image`, else `image` with `image_mode=='background'`); `bg.tone` and a content image (`hero`/`inset`) may co-exist: backdrop = layer 0, scrim = 1, content = 2. Content image keeps its `.photo/.inset` card (opaque `--card`), so it never competes with the backdrop for contrast.
+- Existing scrim is kept as is. Its weakest point is the top edge, combined alpha 0.69 (radial 0.42 over linear 0.46). Worst case = white photo under tone-dark / black photo under tone-light.
+- One addition, tone-scoped only (so old `has-bg` goldens stay identical):
+
+```css
+.has-bg.tone-dark,.has-bg.tone-light{
+  --muted:color-mix(in srgb,var(--fg) 88%,var(--bg));   /* muted tokens are too faint over a photo */
+  --accent:var(--fg); --accent2:var(--fg);              /* accent text cannot be guaranteed over arbitrary pixels */
+}
+.has-bg.tone-light h1,.has-bg.tone-light h2{text-shadow:0 4px 30px rgba(255,255,255,.5)}  /* base shadow is black */
+```
+Worst-case contrast over the weakest scrim point (alpha 0.69, extreme photo):
+
+| | fg | muted (token) | muted (88% fg fix) |
+|---|---|---|---|
+| tone-dark over pure white photo | 6.2 | 3.1 FAIL | 4.9 |
+| tone-light over pure black photo | 7.6 | 3.4 FAIL | 5.5 |
+
+Accent text over a photo reached only 3.3 (dark) / 4.4 (light) at best, hence accent = fg there (fills such as bullets and bars then render in fg; non-text 3:1 is met). Cost: monochrome look on tone + photo slides; stated trade for "AA over any photo".
+A `bg.image` with NO tone is today's behaviour (theme palette scrim); its muted tokens can dip below 4.5 on extreme photos (pre-existing; `.sub` already uses fg). Optional hardening: drop the `.tone-*` qualifier from the muted line - changes the existing background golden, so T384a baseline must be re-blessed; default is not to.
+
+### 4. Doodle (paper / hand-drawn): images, no tones
+
+Doodle ignores `bg.tone` (template never emits the class). It renders: content/hero/photo images in a taped, slightly rotated sketchy frame; `bg.image` / `image_mode=background` as a faded paper backdrop. Remove the `style != 'doodle'` guards (photo.html.j2, base `bg` and `inset` conditions). No new assets.
+
+```css
+/* frame: reuses the sketchbook idea (uneven radii) with doodle ink */
+.style-doodle .photo,.style-doodle .inset{
+  position:relative;overflow:visible;background:#fff;padding:16px;
+  border:4px solid var(--fg);
+  border-radius:255px 15px 225px 15px/15px 225px 15px 255px;
+  box-shadow:6px 7px 0 rgba(17,17,17,.12);
+  transform:rotate(-1.2deg);
+}
+.style-doodle .photo img,.style-doodle .inset img{border-radius:6px}
+/* two pieces of tape; decorative, aria-irrelevant (no text) */
+.style-doodle .photo::before,.style-doodle .photo::after,
+.style-doodle .inset::before,.style-doodle .inset::after{
+  content:"";position:absolute;width:150px;height:42px;top:-22px;
+  background:rgba(250,226,140,.78);box-shadow:0 1px 2px rgba(17,17,17,.15);
+}
+.style-doodle .photo::before,.style-doodle .inset::before{left:-30px;transform:rotate(-32deg)}
+.style-doodle .photo::after,.style-doodle .inset::after{right:-30px;transform:rotate(30deg)}
+.style-doodle .inset{transform:rotate(1deg)}            /* alternate tilt so a stack of two does not look stamped */
+.style-doodle .hero{flex-basis:380px;max-height:380px}  /* doodle headlines are 112px, leave more room */
+.style-doodle[data-shrink="1"] .hero{flex-basis:280px}
+
+/* backdrop: paper-tinted, faded, no blur needed */
+.style-doodle .bg img{filter:grayscale(.35) sepia(.25) contrast(.9) brightness(1.05);opacity:.22;transform:none}
+.style-doodle.has-bg::after{background:rgba(255,252,244,.72)}   /* replaces the theme-bg gradient scrim */
+.style-doodle.has-bg h1,.style-doodle.has-bg h2{text-shadow:none}
+.style-doodle.has-bg .sub{opacity:1}
+```
+Contrast over the doodle backdrop (photo 22% over white, 72% paper scrim; extremes): ink #111 16.1-18.6, muted #2E2E2E 11.6-13.4. Doodle accent red #E0453A is 3.5-4.1 here (4.13 on plain white today): it is only used at large sizes (>=32px marker/stat text), so 3:1 large-text AA holds; do not use it for small text. Rotation 1.2deg and tape overhang (-30px) stay inside the 84px side padding; the tape sits on the white margin, never over text because the hero is a flex child above the headline (gap 40px >= tape overhang 22px).
+Remove `TEXT_ONLY_THEMES` and the doodle copy warning as per the design doc section 3; no theme exclusion remains.
+
+### 5. Contact-sheet checklist (dev T384e self-check, tester T384j sign-off, ux-designer visual sign-off)
+
+Render each combination from one fixture deck (point with bullets, hook/h1, stat, compare table, chart, code), 1080x1350, look at every one:
+
+| # | Combination | Themes |
+|---|---|---|
+| A | No tone, no image (regression) | all 12, pixel-identical to T384a golden |
+| B | tone-dark, no image | 11 (not doodle) |
+| C | tone-light, no image | 11 |
+| D | hero image (point + hook + chart + code slide) | 12 (doodle frame) |
+| E | inset image | 12 |
+| F | bg photo only (no tone) | 12 (doodle = faded paper) |
+| G | bg photo + tone-dark; bg photo + tone-light | 11 each |
+| H | bg photo + tone + hero image together | aurora, blockprint, sketchbook, newsprint, signal, + doodle (no tone) |
+| I | extreme photos: all-white and all-black photo under G | 3 themes (carbon, riso, aurora) |
+| J | long text + hero (forces shrink): headline 3 lines + 4 bullets | 12; confirm hero shrinks first, no Recompose for a normal-length slide |
+| K | `bg:{tone:"dark"}` on a doodle deck | doodle: identical to A |
+
+Pass criteria (testable):
+1. Every text/bg pair measured in the screenshot (headline, bullets, sub, kicker, footer, table cells, stat label) >= 4.5:1 (>= 3:1 for >= 24px regular or >= 18.66px bold); spot-check with sampled pixels on B, C, G, I.
+2. No hardcoded-colour breakage: sketchbook kicker/fmark, newsprint codeblock + `.lang`, aurora flow numbers readable on B and C.
+3. No texture or gradient bleeding through a tone: sketchbook no white glow, aurora no mesh gradient (B, C).
+4. Hero: image fully visible (contain, no crop), headline and all bullets visible, footer not overlapped; content never clipped by `.body` overflow.
+5. G/H: backdrop recognisably a photograph (not solid), headline text not on top of a content image.
+6. Doodle D/E/F: frame rotated <= 1.5deg, tape not overlapping text, image inside the 84px side padding; F backdrop pale and readable.
+7. Keyboard/AT: images carry `alt=""` (decorative; the headline is the content) - unchanged contract; nothing is conveyed only by tone colour.
+8. A-row output byte-identical to T384a golden for slides without tone/new image fields.
+
+### Open risks
+- Not visually prototyped (browser could not open local files/serve scratch HTML here); every value above is computed, not eyeballed. Expect to tune tape size, hero basis (420/380) and the 50% accent mix on first contact sheet; the contrast table is the guard rail when tuning.
+- Accent = fg on tone + photo slides drops colour identity there; alternative (raise scrim floor to ~0.85) would darken the photo more. Decision for the user if the monochrome look is disliked.
+- `color-mix` already used in the template (Chromium renderer), so no new browser dependency.
+- Rule colour is 2.95 on tone-light (just under 3:1); decorative only. Darken `--rule` to `#7A808C` (3.6) if a table must keep visible separators.
+- Pre-existing: muted tokens on theme-palette + background photo may drop under 4.5 on extreme photos (carbon/signal/ember); left untouched to keep goldens.
+- Hero inside `.style-blockprint .frame`/aurora `.frame`: flex-shrink path unmeasured there (frame has its own padding 56-64px, ~120px less height); the J row must be checked on these two first.

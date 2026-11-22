@@ -13,10 +13,10 @@ from pipeline.deck_shape import CLOSING_TYPES, MAX_SLIDES, MIN_SLIDES
 from pipeline.models import Item, Status
 from pipeline.revision import structural as s
 from pipeline.revision.model import Action, OutcomeCode
-from pipeline.stages.render import TEXT_ONLY_THEMES, available_themes, wanted_theme
+from pipeline.stages.render import available_themes, wanted_theme
 
 THEMES = available_themes()
-NON_TEXT_ONLY = next(t for t in THEMES if t not in TEXT_ONLY_THEMES)
+NAMED_THEME = THEMES[0]
 
 
 def mk(t: str, i: int, **kw) -> dict:
@@ -292,10 +292,10 @@ def item(**kw) -> Item:
 
 def test_set_theme_pins_on_a_copy():
     it = item()
-    r = s.set_theme(it, A("set_theme", theme=NON_TEXT_ONLY.upper()))
+    r = s.set_theme(it, A("set_theme", theme=NAMED_THEME.upper()))
     assert r.deck is None
     assert r.outcome.code is OutcomeCode.APPLIED and r.outcome.reason == ""
-    assert r.item.theme_pin == NON_TEXT_ONLY and it.theme_pin is None
+    assert r.item.theme_pin == NAMED_THEME and it.theme_pin is None
 
 
 def test_set_theme_matches_case_insensitively_and_pins_the_canonical_name():
@@ -310,35 +310,23 @@ def test_set_theme_unknown_invalid():
 
 
 def test_set_theme_same_pin_unchanged():
-    it = item(theme_pin=NON_TEXT_ONLY)
-    assert s.set_theme(it, A("set_theme", theme=NON_TEXT_ONLY)).outcome.code is OutcomeCode.UNCHANGED
+    it = item(theme_pin=NAMED_THEME)
+    assert s.set_theme(it, A("set_theme", theme=NAMED_THEME)).outcome.code is OutcomeCode.UNCHANGED
 
 
-def test_text_only_theme_with_photo_is_applied_with_warning():
-    t = sorted(TEXT_ONLY_THEMES)[0]
+def test_doodle_on_a_photo_deck_is_an_ordinary_theme_change():
     it = item(slides=[mk("hook", 0), mk("photo", 1), mk("follow", 2)])
-    r = s.set_theme(it, A("set_theme", theme=t))
-    assert (r.outcome.code, r.outcome.reason) == (OutcomeCode.APPLIED, s.WARN_TEXT_ONLY_THEME)
-    assert r.item.theme_pin == t
-
-
-def test_text_only_theme_without_photo_has_no_warning():
-    t = sorted(TEXT_ONLY_THEMES)[0]
-    assert s.set_theme(item(), A("set_theme", theme=t)).outcome.reason == ""
-
-
-def test_set_theme_uses_in_flight_slides_over_item_slides():
-    t = sorted(TEXT_ONLY_THEMES)[0]
-    r = s.set_theme(item(), A("set_theme", theme=t), slides=[mk("photo", 1)])
-    assert r.outcome.reason == s.WARN_TEXT_ONLY_THEME
+    r = s.set_theme(it, A("set_theme", theme="doodle"))
+    assert (r.outcome.code, r.outcome.reason) == (OutcomeCode.APPLIED, "")
+    assert r.item.theme_pin == "doodle"
 
 
 # ---- render precedence (T283) -------------------------------------------
 
 def test_wanted_theme_pin_beats_setting_and_composer():
-    it = item(theme="composer", theme_pin=NON_TEXT_ONLY)
+    it = item(theme="composer", theme_pin=NAMED_THEME)
     for cfg in ("rotate", "random", "other", ""):
-        assert wanted_theme(it, cfg) == NON_TEXT_ONLY
+        assert wanted_theme(it, cfg) == NAMED_THEME
 
 
 def test_wanted_theme_unpinned_path_is_unchanged():

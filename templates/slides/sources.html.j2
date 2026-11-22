@@ -1,2 +1,3 @@
+{% import 'elements.html.j2' as el %}
 <h2>{{ s.headline }}</h2>
-{% if s.urls %}<div class="srcs">{% for u in s.urls %}<div>{{ u }}</div>{% endfor %}</div>{% endif %}
+{{ el.urls(s) }}

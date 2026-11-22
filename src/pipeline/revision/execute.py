@@ -32,6 +32,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field, replace
+from pathlib import Path
 from typing import Any
 
 from ..errors import Retryable, Retryforever
@@ -39,7 +40,7 @@ from ..integrity import material_text
 from ..models import Item
 from ..stages.compose import research_source_urls
 from . import fetch, structural
-from .model import Action, Op, Outcome, OutcomeCode, execution_order
+from .model import BG_PHOTO, Action, Op, Outcome, OutcomeCode, execution_order
 from .structural import Deck
 from .text_edit import add_slide, edit_slide, rewrite_caption
 
@@ -70,10 +71,12 @@ class _Round:
     def __init__(
         self, *, item: Item, deck: Deck, caption: str, theme_pin: str | None, note: str,
         llm: Any, http: Any, settings: Any, themes: Sequence[str], skip_search: bool,
+        attachment: str | None = None,
     ) -> None:
         self.item, self.llm, self.http, self.settings = item, llm, http, settings
         self.deck, self.caption, self.theme_pin = deck, caption, theme_pin
         self.note, self.themes, self.skip_search = note, list(themes), skip_search
+        self.attachment = attachment  # operator photo path; structural re-checks it is inside media_dir
         self.new_notes: list[dict] = []
         self.outcomes: list[Outcome] = []
         self.targeted: set[int] = set()
@@ -144,6 +147,29 @@ class _Round:
         self.deck = step.deck
         self.done(step.outcome)
 
+    async def _set_background(self, a: Action) -> None:
+        # "background photo of X": if the search for X found nothing, do not quietly make some
+        # other picture (the slide's old one) the backdrop; leave the slide and say why.
+        if a.bg == BG_PHOTO and any(
+            o.op == Op.REPLACE_IMAGE.value and o.slide == a.slide and o.code is OutcomeCode.NOT_FOUND
+            for o in self.outcomes
+        ):
+            self.done(Outcome(a.op, OutcomeCode.NOT_FOUND, a.slide, a.ask, structural.REASON_NO_BG_PHOTO))
+            return
+        pool = (self.item.extracted or {}).get("image_descriptions") or []
+        step = structural.set_background(
+            self.deck, a, media_root=Path(self.settings.media_dir), attachment=self.attachment, pool=pool,
+        )
+        self.deck = step.deck
+        self.done(step.outcome)
+
+    async def _place_image(self, a: Action) -> None:
+        step = structural.place_image(
+            self.deck, a, media_root=Path(self.settings.media_dir), attachment=self.attachment,
+        )
+        self.deck = step.deck
+        self.done(step.outcome)
+
     async def _edit_slide(self, a: Action) -> None:
         slide, out = await edit_slide(
             self.llm, self.ctx(), self.view(), a, self.material(), self.note, self.settings
@@ -183,9 +209,7 @@ class _Round:
         self.done(step.outcome)
 
     async def _set_theme(self, a: Action) -> None:
-        step = structural.set_theme(
-            self.ctx(), a, slides=self.deck.slides, themes=self.themes or None
-        )
+        step = structural.set_theme(self.ctx(), a, themes=self.themes or None)
         if step.outcome.code is OutcomeCode.APPLIED and step.item is not None:
             self.theme_pin = step.item.theme_pin
         self.done(step.outcome)
@@ -237,6 +261,8 @@ _HANDLERS: dict[str, Callable[[_Round, Action], Awaitable[None]]] = {
     Op.FIX_FACT.value: _Round._fix_fact,
     Op.REPLACE_IMAGE.value: _Round._replace_image,
     Op.REMOVE_IMAGE.value: _Round._remove_image,
+    Op.SET_BACKGROUND.value: _Round._set_background,
+    Op.PLACE_IMAGE.value: _Round._place_image,
     Op.EDIT_SLIDE.value: _Round._edit_slide,
     Op.ADD_SLIDE.value: _Round._add_slide,
     Op.REWRITE_CAPTION.value: _Round._rewrite_caption,
@@ -262,14 +288,16 @@ _assert_registry_complete()
 async def execute_round(
     actions: Sequence[Action], *, item: Item, deck: Deck, caption: str, theme_pin: str | None,
     note: str, llm: Any, http: Any, settings: Any, themes: Sequence[str],
-    skip_search: bool = False,
+    skip_search: bool = False, attachment: str | None = None,
 ) -> RoundResult:
     """Run ``actions`` (already validated, grounded and confirmed) against ``deck``.
 
     ``item`` supplies the research, raw text and source; its ``slides``/``caption``/
     ``theme_pin`` are NOT read (the working copies are the arguments). Nothing the
-    caller passed is mutated."""
+    caller passed is mutated. ``attachment`` is the operator's photo path (``request.attachment``,
+    written by the bot in T384h); ``place_image`` / ``set_background(photo)`` use it, and
+    ``structural`` refuses any path that is not a file inside ``media_dir``."""
     return await _Round(
         item=item, deck=deck, caption=caption, theme_pin=theme_pin, note=note, llm=llm,
-        http=http, settings=settings, themes=themes, skip_search=skip_search,
+        http=http, settings=settings, themes=themes, skip_search=skip_search, attachment=attachment,
     ).run(actions)

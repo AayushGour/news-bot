@@ -21,7 +21,6 @@ from pipeline.publish.theme_guard import KEPT_NOTE, RETHEMED_NOTE, ensure_distin
 from pipeline.requeue import fields_to_clear
 from pipeline.stages import render as render_mod
 from pipeline.stages.render import (
-    TEXT_ONLY_THEMES,
     available_themes,
     render,
     resolve_theme_path,
@@ -29,7 +28,6 @@ from pipeline.stages.render import (
 
 THEMES = available_themes()
 HOOK = [{"type": "hook", "headline": "x"}]
-PHOTO = [{"type": "hook", "headline": "x"}, {"type": "photo", "headline": "y"}]
 
 
 def _item(item_id=1, slides=HOOK, **kw) -> Item:
@@ -80,13 +78,6 @@ def test_avoid_never_empties_the_set(tmp_path):
     assert resolve_theme_path("rotate", tmp_path, 3, avoid=frozenset({"only"})).stem == "only"
 
 
-def test_avoid_is_dropped_before_the_text_only_exclusion(tmp_path):
-    (tmp_path / "doodle.json").write_text("{}")
-    (tmp_path / "a.json").write_text("{}")
-    got = resolve_theme_path("random", tmp_path, 1, exclude=TEXT_ONLY_THEMES, avoid=frozenset({"a"}))
-    assert got.stem == "a"  # not doodle, even though a was the avoided one
-
-
 def test_a_named_theme_ignores_avoid():
     assert resolve_theme_path("signal", avoid=frozenset({"signal"})).stem == "signal"
 
@@ -114,14 +105,6 @@ async def test_pin_and_named_theme_win_over_last_published(db, settings, tmp_pat
     assert pinned["rendered_theme"] == "signal"
     named = await render(_item(3), _s(settings, tmp_path, "signal"), db=db)
     assert named["rendered_theme"] == "signal"
-
-
-async def test_photo_deck_still_avoids_doodle(db, settings, tmp_path, fake_worker):
-    cfg = _s(settings, tmp_path, "random")
-    for item_id in range(1001, 1060):
-        await _published(db, THEMES[item_id % len(THEMES)], minutes_ago=2000 - item_id)
-        out = await render(_item(item_id, PHOTO), cfg, db=db)
-        assert out["rendered_theme"] not in TEXT_ONLY_THEMES
 
 
 # --------------------------------------------------------------------- db

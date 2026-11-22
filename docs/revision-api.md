@@ -117,7 +117,7 @@ past the cap; the action was not attempted, outcome `not_found`), `model_unusabl
 unusable twice; kept as is, outcome `unchanged`), `global_op`. T299's fetch codes
 (`no_results`, `not_answered`, `source_unverified`, `no_candidates`, `no_usable_image`, `same_image`,
 `image_unchecked`) and T297's structural codes (`min_slides`, `max_slides`, `hook_slide`, `bodyless`,
-`cta_dropped`, `closing_clamp`, `already_removed`, `text_only_theme_with_photo`) also reach the record.
+`cta_dropped`, `closing_clamp`, `already_removed`) also reach the record.
 
 T366: a typed slide with none of its required content (e.g. a `notes` slide with no `body`) is `rejected_integrity` with the closed reason `empty_slide`.
 

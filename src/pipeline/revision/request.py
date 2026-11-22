@@ -65,6 +65,10 @@ class Surface(StrEnum):
 K_ORIGIN, K_NOTE, K_SLIDE, K_REASON, K_SURFACE, K_AT = (
     "origin", "note", "slide", "reason", "surface", "at"
 )
+#: Absolute path of an operator photo sent with the note (written by the bot, T384h; inside
+#: media_dir). Read by the revise stage, which hands it to the executors; never trusted as a path
+#: until ``structural`` has checked it is a real file inside media_dir.
+K_ATTACHMENT = "attachment"
 K_NOTIFIED = "notified"  # the deferral message was sent (one per request)
 K_BLOCKED_SINCE = "blocked_since"  # first EnginesBlocked deferral (the cap's clock)
 K_PENDING = "pending_confirm"
@@ -89,7 +93,7 @@ TOKEN_BYTES = 4  # 8 hex chars: fits Telegram's 64-byte callback data beside a v
 
 def new_request(
     *, origin: Origin | str, note: str | None = None, slide: int | None = None,
-    reason: str | None = None, surface: Surface | str,
+    reason: str | None = None, surface: Surface | str, attachment: str | None = None,
 ) -> dict[str, Any]:
     """The ``revision_request`` payload. An operator request with a blank note is a
     /skip (the legacy ``note or None``). A skip/overflow carries no operator note."""
@@ -99,16 +103,19 @@ def new_request(
         origin = Origin.SKIP
     if origin is Origin.SKIP:
         text = None
-    return {
+    request = {
         K_ORIGIN: origin.value, K_NOTE: text, K_SLIDE: slide, K_REASON: reason,
         K_SURFACE: Surface(surface).value, K_AT: now_iso(),
     }
+    if attachment:
+        request[K_ATTACHMENT] = attachment
+    return request
 
 
 async def request_revision(
     db: Database, item: Item, *, origin: Origin | str, note: str | None = None,
     slide: int | None = None, reason: str | None = None, surface: Surface | str,
-    detail: str | None = None,
+    detail: str | None = None, attachment: str | None = None,
 ) -> bool:
     """Move ``item`` (the caller's snapshot) to ``REVISION_REQUESTED`` with a new
     request. Guarded on the snapshot's status AND ``status_updated_at``
@@ -121,7 +128,7 @@ async def request_revision(
     REVISION_REQUESTED is refused (False): the stage may be mid-run."""
     if item.status is Status.REVISION_REQUESTED:
         return False  # the worker may be running it right now; a second request would race the stage
-    request = new_request(origin=origin, note=note, slide=slide, reason=reason, surface=surface)
+    request = new_request(origin=origin, note=note, slide=slide, reason=reason, surface=surface, attachment=attachment)
     old = item.revision_request or {}
     replaced = [*(old.get(K_SUPERSEDED) or []), *([pc[P_TOKEN]] if (pc := pending_confirm(old)) else [])]
     if replaced:
@@ -138,7 +145,7 @@ async def request_revision(
 def action_to_dict(a: Action) -> dict[str, Any]:
     return {
         "op": a.op, "ask": a.ask, "slide": a.slide, "instruction": a.instruction,
-        "query": a.query, "theme": a.theme, "order": list(a.order),
+        "query": a.query, "theme": a.theme, "order": list(a.order), "bg": a.bg,
     }
 
 
@@ -152,7 +159,7 @@ def action_from_dict(d: Any) -> Action | None:
         return Action(
             op=d["op"], ask=int(d.get("ask", 0)), slide=int(d.get("slide", 0)),
             instruction=str(d.get("instruction", "")), query=str(d.get("query", "")),
-            theme=str(d.get("theme", "")), order=order,
+            theme=str(d.get("theme", "")), order=order, bg=str(d.get("bg", "")),
         )
     except (TypeError, ValueError):
         return None

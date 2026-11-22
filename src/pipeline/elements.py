@@ -1,0 +1,62 @@
+"""Slide element registry: which fields each element owns, which elements a slide type uses.
+
+A leaf module (imports nothing from the pipeline, like ``deck_shape``) so the composer,
+renderer and revision package share one vocabulary. ``compose`` derives
+``SLIDE_TYPE_FIELDS`` from ``PRESETS`` + ``ELEMENTS`` and re-exports ``IMAGE_MODES``.
+
+``headline`` is on every slide and is not listed. Field order inside an element and
+element order inside a preset are load-bearing: they fix the order of the model schema
+and prompt, so change them only deliberately.
+"""
+
+from __future__ import annotations
+
+#: How a reusable image may be placed on a slide.
+IMAGE_MODES = ["hero", "inset", "background"]
+#: The mode whose image is drawn as the slide's backdrop (legacy: before ``bg.image``).
+IMAGE_MODE_BACKDROP = "background"
+
+#: Slide-level background (operator-set): {"tone": one of BG_TONES, "image": path}.
+BG_KEY = "bg"
+BG_TONE_KEY = "tone"
+BG_IMAGE_KEY = "image"
+BG_TONES = ("dark", "light")
+
+#: Element name -> the slide fields it owns.
+ELEMENTS: dict[str, tuple[str, ...]] = {
+    "sub": ("sub",),
+    "bullets": ("bullets",),
+    "stat": ("stat",),
+    "table": ("rows", "left_title", "right_title"),
+    "tiles": ("tiles",),
+    "chart": ("series", "unit"),
+    "caption": ("caption",),
+    "markdown": ("body",),
+    "code": ("code", "lang"),  # legacy (T362): stored decks only
+    "steps": ("steps",),
+    "quote": ("quote", "attribution"),
+    "repo_card": ("owner", "name", "url", "stars", "language"),
+    "logo": ("logo",),
+    "links": ("links",),
+    "urls": ("urls",),
+}
+
+#: Slide type -> its elements, in render order. Today's types ARE the presets.
+PRESETS: dict[str, tuple[str, ...]] = {
+    "hook": ("sub",),
+    "point": ("bullets", "stat", "sub"),
+    "facts": ("table", "sub"),
+    "kpi": ("tiles",),
+    "chart": ("chart", "caption"),
+    "notes": ("markdown", "caption"),
+    "code": ("code", "caption"),
+    "flow": ("steps",),
+    "compare": ("table",),
+    "quote": ("quote",),
+    "photo": ("caption",),
+    "repo": ("repo_card", "sub", "bullets", "logo"),
+    "links": ("links", "sub"),
+    "takeaway": ("sub",),
+    "sources": ("urls",),
+    "follow": ("sub",),
+}

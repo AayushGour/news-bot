@@ -41,6 +41,7 @@ from ..budget import (
 )
 from ..config import PLANNER_TIMEOUT_S, Settings
 from ..deck_shape import CLOSING_TYPES
+from ..elements import BG_KEY
 from ..errors import BadCompletion, PipelineError, Retryforever
 from .model import (
     ACTION_SPECS,
@@ -89,7 +90,7 @@ _SCAFFOLD_CHARS = 1200
 #: separately, local paths (``image``, ``logo``), and link lists that are not
 #: wording. Everything else is flattened generically so a new slide type needs
 #: no change here (rule 3).
-_DIGEST_SKIP = frozenset({"type", "headline", "image", "logo", "url", "urls", "links", "pct"})
+_DIGEST_SKIP = frozenset({"type", "headline", "image", "logo", "url", "urls", "links", "pct", BG_KEY})
 
 # Block ids, and the labels the prompt uses for them.
 _ID_NOTE, _ID_DECK, _ID_CAPTION, _ID_CLAIMS, _ID_FEEDBACK = (
@@ -281,7 +282,7 @@ def user_prompt(
 def _raw(a: Action, ask: int) -> dict[str, Any]:
     return {
         "op": a.op, "ask": ask, "slide": a.slide, "instruction": a.instruction,
-        "query": a.query, "theme": a.theme, "order": list(a.order),
+        "query": a.query, "theme": a.theme, "order": list(a.order), "bg": a.bg,
     }
 
 
@@ -314,11 +315,18 @@ def _rule_items(rules: Sequence[Action]) -> list[tuple[Action, str]]:
     return [(a, a.spec.label) for a in rules]
 
 
+#: Rules ops left out of the ALREADY HANDLED list: the planner cannot plan them anyway, and
+#: naming "background" there could make it skip the replace_image a "background photo of X" needs.
+_UNPLANNED_HANDLED = frozenset({Op.SET_BACKGROUND.value, Op.PLACE_IMAGE.value})
+
+
 def _handled(rules: Sequence[Action]) -> list[str]:
     """Code-built, operator-vocabulary list of what the rules already took, so the
     planner does not re-plan it (no note text in it: labels, numbers, theme names)."""
     out: list[str] = []
     for a in rules:
+        if a.op in _UNPLANNED_HANDLED:
+            continue
         detail = f" {a.slide}" if a.slide else f" {a.theme}" if a.theme else ""
         out.append(f"{a.spec.label}{detail}")
     return list(dict.fromkeys(out))
@@ -439,6 +447,7 @@ async def plan_revision(
     *,
     settings: Settings | None = None,
     nonce: str | None = None,
+    has_attachment: bool = False,
 ) -> RevisionPlan:
     """Plan a revision. At most ``MAX_PLAN_ATTEMPTS`` model calls; 0 when the
     rules front end fully explains the note.
@@ -446,13 +455,14 @@ async def plan_revision(
     ``feedback`` is round 2's "what the check step found unsatisfied".
     ``settings`` sizes the deck budget to the good model's context; without it
     nothing is cut, so production callers (T301) MUST pass it. ``nonce`` is for tests (fingerprinting); production leaves it
-    to be drawn per call.
+    to be drawn per call. ``has_attachment``: the operator sent a photo with the note
+    (``place_image`` is only ever parsed then).
 
     Raises ``PlanFailed`` (no structurally valid answer twice) and lets
     ``Retryforever``/``ConfigFault`` through (a planner timeout is one).
     """
     themes = list(themes)
-    rules, explained = parse_rules(note, deck, themes)
+    rules, explained = parse_rules(note, deck, themes, has_attachment=has_attachment)
     if explained:
         plan = rules_plan(rules)
         log.info("revision plan: rules only, %d action(s), 0 model calls", len(plan.actions))

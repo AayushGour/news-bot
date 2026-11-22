@@ -10,7 +10,6 @@ from pathlib import Path
 
 from pipeline.stages.render import (
     FONTS_DIR,
-    TEXT_ONLY_THEMES,
     resolve_theme_path,
     available_themes,
     build_html,
@@ -64,24 +63,28 @@ def test_no_kicker_is_rendered():
     assert 'class="slug"' not in html
 
 
-def test_images_are_never_rendered():
+def test_images_render_in_the_doodle_frame():
+    """Doodle draws content images (T384e); only the repo logo stays out."""
     html = _html()
-    assert "<img" not in html, "photo, inset, logo and background all stay out"
-    assert 'class="photo"' not in html and 'class="bg"' not in html
-    # the photo slide degrades to its caption text
+    assert html.count("<img") == 1 and 'class="photo"' in html
     assert "Ph" in html and "cap" in html
 
 
-def test_background_image_mode_is_ignored():
+def test_background_image_mode_is_a_faded_backdrop():
     html = _html([{"type": "hook", "headline": "H", "image": IMG,
                    "image_mode": "background"}])
-    assert "slide style-doodle has-bg" not in html and "<img" not in html
+    assert "slide style-doodle has-bg" in html and 'class="bg"' in html
 
 
-def test_inset_image_on_a_text_slide_is_dropped():
-    html = _html([{"type": "point", "headline": "P", "image": IMG,
-                   "image_mode": "inset"}])
-    assert "<img" not in html and 'class="inset"' not in html
+def test_inset_and_hero_images_are_drawn_on_a_text_slide():
+    for mode, cls in (("inset", 'class="inset"'), ("hero", 'class="photo hero"')):
+        html = _html([{"type": "point", "headline": "P", "image": IMG, "image_mode": mode}])
+        assert cls in html, mode
+
+
+def test_tones_are_ignored_on_doodle():
+    html = _html([{"type": "point", "headline": "P", "bullets": ["b"], "bg": {"tone": "dark"}}])
+    assert "tone-" not in html.split("</style>", 1)[1]
 
 
 def test_repo_logo_is_dropped():
@@ -146,27 +149,17 @@ def test_doodle_underline_skips_empty_tokens_and_keeps_spacing():
     assert str(doodle_underline("   ")) == "   "
 
 
-def test_random_and_rotate_skip_text_only_themes_when_a_deck_has_a_photo():
+def test_random_and_rotate_can_pick_doodle():
     themes = ROOT / "config" / "themes"
     for name in ("random", "rotate"):
-        picked = {resolve_theme_path(name, themes, item_id=i,
-                                     exclude=TEXT_ONLY_THEMES).stem
-                  for i in range(60)}
-        assert "doodle" not in picked and len(picked) > 3, name
-        # without the exclusion, the whole set (doodle included) is reachable
         assert "doodle" in {resolve_theme_path(name, themes, item_id=i).stem
                             for i in range(60)}, name
 
 
-def test_a_pinned_doodle_is_honoured_even_with_a_photo():
+def test_choice_is_deterministic_per_item():
     themes = ROOT / "config" / "themes"
-    assert resolve_theme_path("doodle", themes, exclude=TEXT_ONLY_THEMES).stem == "doodle"
-
-
-def test_choice_is_deterministic_per_item_with_exclusion():
-    themes = ROOT / "config" / "themes"
-    a = resolve_theme_path("random", themes, 7, exclude=TEXT_ONLY_THEMES)
-    assert a == resolve_theme_path("random", themes, 7, exclude=TEXT_ONLY_THEMES)
+    a = resolve_theme_path("random", themes, 7)
+    assert a == resolve_theme_path("random", themes, 7)
 
 
 def _render_theme_name(settings, tmp_path, monkeypatch, slides, theme_setting, item_id):
@@ -190,20 +183,13 @@ def _render_theme_name(settings, tmp_path, monkeypatch, slides, theme_setting, i
     return "doodle" if "style-doodle" in html.split("<div class=\"slide", 1)[1] else "other"
 
 
-def test_render_never_gives_a_photo_deck_to_doodle_under_random(
-        settings, tmp_path, monkeypatch):
+def test_render_gives_a_photo_deck_to_doodle_under_random(settings, tmp_path, monkeypatch):
     photo_deck = [{"type": "hook", "headline": "H"},
                   {"type": "photo", "headline": "P", "image": IMG, "image_mode": "inset"}]
-    text_deck = [{"type": "hook", "headline": "H"}]
-    # find an item id that lands on doodle when unrestricted
     ids = [i for i in range(1, 200)
            if resolve_theme_path("random", ROOT / "config" / "themes", i).stem == "doodle"]
     assert ids
-    i = ids[0]
-    assert _render_theme_name(settings, tmp_path, monkeypatch, text_deck, "random", i) == "doodle"
-    assert _render_theme_name(settings, tmp_path, monkeypatch, photo_deck, "random", i) == "other"
-    # explicit pin still honoured
-    assert _render_theme_name(settings, tmp_path, monkeypatch, photo_deck, "doodle", i) == "doodle"
+    assert _render_theme_name(settings, tmp_path, monkeypatch, photo_deck, "random", ids[0]) == "doodle"
 
 
 def test_doodle_shrink_rules_come_after_every_generic_shrink_rule():
@@ -224,14 +210,6 @@ def test_doodle_underline_only_considers_the_first_three_words():
     # all early words tie: the earliest wins, the long late word is ignored
     assert str(doodle_underline("A B C Supercalifragilistic")) == \
         '<span class="ul">A</span> B C Supercalifragilistic'
-
-
-def test_excluding_every_theme_falls_back_to_the_full_list():
-    themes = ROOT / "config" / "themes"
-    everything = frozenset(available_themes(themes))
-    for name in ("random", "rotate", ""):
-        got = resolve_theme_path(name, themes, item_id=3, exclude=everything)
-        assert got is not None and got.stem in everything, name
 
 
 def test_doodle_shrink_pins_the_headline_sizes():

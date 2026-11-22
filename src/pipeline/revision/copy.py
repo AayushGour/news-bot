@@ -60,7 +60,8 @@ from .structural import (
     REASON_HOOK,
     REASON_MAX_SLIDES,
     REASON_MIN_SLIDES,
-    WARN_TEXT_ONLY_THEME,
+    REASON_NO_ATTACHMENT,
+    REASON_NO_BG_PHOTO,
 )
 
 log = logging.getLogger(__name__)
@@ -326,12 +327,12 @@ OUTCOME_COPY: Mapping[tuple[OutcomeCode, str | None, str | None], Row] = {
     (OutcomeCode.APPLIED, Op.REMOVE_SLIDE, None): _r(Mark.OK, "{Sw} — removed"),
     (OutcomeCode.APPLIED, Op.REORDER, None): _r(Mark.OK, "Slide order — changed"),
     (OutcomeCode.APPLIED, Op.SET_THEME, None): _r(Mark.OK, "Theme — now {name}"),
-    (OutcomeCode.APPLIED, Op.SET_THEME, WARN_TEXT_ONLY_THEME): _r(
-        Mark.OK, "Theme — now {name}; photos won't show on this theme"),
     (OutcomeCode.APPLIED, Op.REMOVE_IMAGE, None): _r(Mark.OK, "{S} — removed"),
     (OutcomeCode.APPLIED, Op.REPLACE_IMAGE, None): _r(Mark.OK, "{S} — replaced"),
     (OutcomeCode.APPLIED, Op.REPLACE_IMAGE, REASON_IMAGE_UNCHECKED): _r(
         Mark.UNKNOWN, "{S} — replaced, but I couldn't check the new photo; please look at it"),
+    (OutcomeCode.APPLIED, Op.SET_BACKGROUND, None): _r(Mark.OK, "{S} — set"),
+    (OutcomeCode.APPLIED, Op.PLACE_IMAGE, None): _r(Mark.OK, "{S} — your photo placed"),
     (OutcomeCode.APPLIED, Op.RESEARCH, None): _r(Mark.OK, "Research — new findings added"),
     (OutcomeCode.APPLIED, Op.FIX_FACT, None): _r(Mark.OK, "{S} — figure checked and corrected"),
     (OutcomeCode.APPLIED, Op.REWRITE_CAPTION, None): _r(Mark.OK, "Caption — rewritten"),
@@ -340,6 +341,8 @@ OUTCOME_COPY: Mapping[tuple[OutcomeCode, str | None, str | None], Row] = {
     # ---- unchanged
     (OutcomeCode.UNCHANGED, CODE_ANY, None): _r(Mark.BAD, "{S} — came out the same; kept as is"),
     (OutcomeCode.UNCHANGED, Op.FIX_FACT, None): _r(Mark.BAD, "{S} — no change made"),
+    (OutcomeCode.UNCHANGED, Op.SET_BACKGROUND, None): _r(Mark.NEUTRAL, "{S} — it was already like that"),
+    (OutcomeCode.UNCHANGED, Op.PLACE_IMAGE, None): _r(Mark.NEUTRAL, "{S} — that photo is already there"),
     (OutcomeCode.UNCHANGED, Op.SET_THEME, None): _r(Mark.NEUTRAL, "Theme — it was already that one"),
     (OutcomeCode.UNCHANGED, CODE_ANY, REASON_ALREADY_REMOVED): _r(Mark.NEUTRAL, "{L} was already removed."),
     (OutcomeCode.UNCHANGED, Op.REPLACE_IMAGE, REASON_SAME_IMAGE): _r(
@@ -353,6 +356,10 @@ OUTCOME_COPY: Mapping[tuple[OutcomeCode, str | None, str | None], Row] = {
         Mark.BAD, "{S} — no photo found; kept the old one"),
     (OutcomeCode.NOT_FOUND, Op.REPLACE_IMAGE, REASON_NO_USABLE_IMAGE): _r(
         Mark.BAD, "{S} — found photos, but none were usable; kept the old one"),
+    (OutcomeCode.NOT_FOUND, Op.SET_BACKGROUND, REASON_NO_BG_PHOTO): _r(
+        Mark.BAD, "{S} — no photo to use; send one as a reply to the preview, or ask for 'a photo of X as the background on slide N'"),
+    (OutcomeCode.NOT_FOUND, Op.PLACE_IMAGE, REASON_NO_ATTACHMENT): _r(
+        Mark.BAD, "{S} — no photo came with your note; send it as a reply to the preview"),
     (OutcomeCode.NOT_FOUND, Op.RESEARCH, None): _r(Mark.BAD, "Research — nothing useful found"),
     (OutcomeCode.NOT_FOUND, Op.RESEARCH, REASON_NO_RESULTS): _r(Mark.BAD, "Research — nothing useful found"),
     (OutcomeCode.NOT_FOUND, Op.RESEARCH, REASON_NOT_ANSWERED): _r(
@@ -388,6 +395,8 @@ OUTCOME_COPY: Mapping[tuple[OutcomeCode, str | None, str | None], Row] = {
     (OutcomeCode.REFUSED_INVARIANT, Op.REORDER, REASON_HOOK): _r(
         Mark.BAD, "Slide order — unchanged: the first slide stays first, closing slides stay last"),
     (OutcomeCode.REFUSED_INVARIANT, Op.REMOVE_IMAGE, REASON_BODYLESS): _r(
+        Mark.BAD, "{S} — not removed: it's all that slide has"),
+    (OutcomeCode.REFUSED_INVARIANT, Op.SET_BACKGROUND, REASON_BODYLESS): _r(
         Mark.BAD, "{S} — not removed: it's all that slide has"),
     (OutcomeCode.REFUSED_INVARIANT, CODE_ANY, REASON_CTA_DROPPED): _r(
         Mark.BAD, "{S} — not done: it would have removed a slide you didn't ask to remove"),
@@ -453,8 +462,8 @@ EXECUTOR_REASONS: frozenset[str] = frozenset({
     REASON_NO_RESULTS, REASON_NOT_ANSWERED, REASON_SOURCE_UNVERIFIED, REASON_NO_CANDIDATES,
     REASON_NO_USABLE_IMAGE, REASON_SAME_IMAGE, REASON_IMAGE_UNCHECKED,
     REASON_MIN_SLIDES, REASON_MAX_SLIDES, REASON_HOOK, REASON_BODYLESS, REASON_CTA_DROPPED,
-    REASON_CLOSING_CLAMP, REASON_ALREADY_REMOVED, WARN_TEXT_ONLY_THEME,
-    REASON_EMPTY_SLIDE,
+    REASON_CLOSING_CLAMP, REASON_ALREADY_REMOVED,
+    REASON_EMPTY_SLIDE, REASON_NO_ATTACHMENT, REASON_NO_BG_PHOTO,
 })
 
 
@@ -493,7 +502,7 @@ _NOUN_BY_OP: Mapping[str, str] = {
     Op.RESEARCH: "Research",
     Op.FULL_RECOMPOSE: "Whole deck",
 }
-_IMAGE_OPS = frozenset({Op.REMOVE_IMAGE, Op.REPLACE_IMAGE})
+_IMAGE_OPS = frozenset({Op.REMOVE_IMAGE, Op.REPLACE_IMAGE, Op.PLACE_IMAGE})
 #: What a collapsed "✓ N changes applied: ..." names for an op that has no slide.
 _SHORT_BY_OP: Mapping[str, str] = {
     Op.REORDER: "slide order", Op.SET_THEME: "theme", Op.REWRITE_CAPTION: "caption",
@@ -508,6 +517,8 @@ _ALSO_DOING: Mapping[str, str] = {
     Op.SET_THEME: "theme changed",
     Op.REMOVE_IMAGE: "slide {n} image removed",
     Op.REPLACE_IMAGE: "slide {n} image replaced",
+    Op.SET_BACKGROUND: "slide {n} background set",
+    Op.PLACE_IMAGE: "your photo on slide {n}",
     Op.RESEARCH: "new research added",
     Op.FIX_FACT: "slide {n} figure checked",
     Op.REWRITE_CAPTION: "caption rewritten",
@@ -577,6 +588,8 @@ def _values(ctx: _Ctx, op: str, slide: int, *, name: str, headline: bool) -> dic
         subject = f"New slide after {ctx.num.new(slide)}" if slide > 0 else "New slide"
     elif op in _IMAGE_OPS:
         subject = f"{plain} image"
+    elif op == Op.SET_BACKGROUND:
+        subject = f"{plain} background"
     else:
         subject = plain
     themes = _themes_text(ctx.themes)

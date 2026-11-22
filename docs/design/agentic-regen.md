@@ -82,8 +82,8 @@ structural, with reorder applied last.
 Conflicts are resolved in code and every drop is logged (rule 7):
 - edit and remove on the same slide → the edit is dropped.
 - two edits on the same slide → their instructions are merged into one call.
-- a theme in `TEXT_ONLY_THEMES` while the deck has a photo slide → applied (D242: an explicit pin is
-  honoured) and the report warns that images will not show.
+- doodle is an ordinary theme since T384e (it draws images): `set_theme` on a photo deck is a plain
+  applied pin; the old text-only-theme warning is gone.
 
 ## 4. Planner (`revision/plan.py`)
 

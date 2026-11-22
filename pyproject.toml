@@ -46,6 +46,8 @@ asyncio_mode = "auto"
 testpaths = ["tests"]
 pythonpath = ["src"]
 filterwarnings = ["ignore::DeprecationWarning"]
+markers = ["golden: pixel-golden slide render baseline (slow, opt-in: -m golden)"]
+addopts = "-m 'not golden'"
 
 [tool.ruff]
 target-version = "py313"

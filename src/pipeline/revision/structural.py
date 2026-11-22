@@ -20,16 +20,21 @@ import copy
 import logging
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
+from pathlib import Path
 
 from ..deck_shape import CLOSING_TYPES, MAX_SLIDES, MIN_SLIDES
+from ..elements import BG_IMAGE_KEY, BG_KEY, BG_TONE_KEY, BG_TONES, IMAGE_MODE_BACKDROP
 from ..models import Item
+from ..retention import contained
 from ..stages.compose import REQUIRED_BODY_FIELDS, drop_duplicate_ctas, ensure_closing_slide
-from ..stages.render import TEXT_ONLY_THEMES, available_themes
+from ..stages.render import available_themes
+from .fetch import DEFAULT_IMAGE_MODE, HOOK_IMAGE_MODE
 from .model import (
+    BG_NONE,
+    BG_PHOTO,
     HOOK_TYPE,
     IMAGE_KEY,
     IMAGE_MODE_KEY,
-    PHOTO_TYPE,
     Action,
     Op,
     Outcome,
@@ -41,7 +46,6 @@ from .model import (
 log = logging.getLogger(__name__)
 
 #: ``Outcome.reason`` strings. Closed; T303 maps them to operator copy.
-WARN_TEXT_ONLY_THEME = "text_only_theme_with_photo"  # applied, but photo slides lose their picture
 REASON_MIN_SLIDES = "min_slides"
 REASON_MAX_SLIDES = "max_slides"
 REASON_HOOK = "hook_slide"
@@ -49,6 +53,8 @@ REASON_BODYLESS = "bodyless"
 REASON_CTA_DROPPED = "cta_dropped"  # the CTA pass would have deleted a slide nobody asked to delete
 REASON_CLOSING_CLAMP = "closing_clamp"  # adding a closing slide would have trimmed the body
 REASON_ALREADY_REMOVED = "already_removed"
+REASON_NO_ATTACHMENT = "no_attachment"  # place_image with no (usable) operator photo
+REASON_NO_BG_PHOTO = "no_bg_photo"  # set_background(photo) found no picture to use
 REASON_NO_IMAGE = Reason.NO_IMAGE.value
 REASON_CLOSING = Reason.CLOSING_SLIDE.value
 REASON_TARGET_REMOVED = Reason.TARGET_REMOVED.value
@@ -213,6 +219,144 @@ def remove_image(deck: Deck, action: Action, *, is_dm: bool, source_urls: Sequen
     return _commit(deck, action, pairs, is_dm=is_dm, source_urls=source_urls)
 
 
+# --------------------------------------------------------------------------
+# Background and operator photo (T384f). Slide-local: no closing-pass needed, so no ``_commit``.
+# --------------------------------------------------------------------------
+
+#: ``image_descriptions`` ratings a pool picture may have to serve as a backdrop (design s.5).
+POOL_BG_RATINGS = ("background", "hero")
+
+
+def _slide_target(deck: Deck, action: Action) -> tuple[int, dict] | Step:
+    """(position, working copy of the slide), or the refusing Step: absent target, code-owned slide."""
+    if (gone := _missing(deck, action)) is not None:
+        return gone
+    pos = deck.position(action.slide_id)
+    if _is_closing(deck.slides[pos]):
+        return Step(_out(action, OutcomeCode.REFUSED_INVARIANT, REASON_CLOSING), deck)
+    return pos, copy.deepcopy(deck.slides[pos])
+
+
+def _with_slide(deck: Deck, pos: int, slide: dict) -> Deck:
+    slides = list(deck.slides)
+    slides[pos] = slide
+    return replace(deck, slides=tuple(slides))
+
+
+def _usable_file(raw: object, media_root: Path) -> str | None:
+    """``raw`` as a resolved path string if it is a regular file inside ``media_root``, else None.
+
+    The one trust gate for every path this module puts on a slide that did not come from the slide
+    itself (the operator's attachment, a pool image): relative paths, symlinks, ``..`` and
+    anything outside media_dir are refused (``retention.contained``)."""
+    if not isinstance(raw, str) or not raw:
+        return None
+    path = contained(raw, media_root)
+    return str(path) if path is not None and path.is_file() else None
+
+
+def _bodyless(slide: dict) -> bool:
+    return not any(slide.get(f) for f in REQUIRED_BODY_FIELDS.get(slide.get("type"), ()))
+
+
+def _backdrop(slide: dict) -> dict:
+    bg = slide.get(BG_KEY)
+    return dict(bg) if isinstance(bg, dict) else {}
+
+
+def _used_images(deck: Deck) -> set[str]:
+    used: set[str] = set()
+    for s in deck.slides:
+        used.add(s.get(IMAGE_KEY) or "")
+        used.add(_backdrop(s).get(BG_IMAGE_KEY) or "")
+    return used
+
+
+def _pool_photo(deck: Deck, pool: Sequence[dict], media_root: Path) -> str | None:
+    """The first picture the post brought that is rated for a backdrop and is on no slide yet."""
+    used = _used_images(deck)
+    for entry in pool:
+        if not isinstance(entry, dict) or entry.get("usable") not in POOL_BG_RATINGS:
+            continue
+        if (path := _usable_file(entry.get("path"), media_root)) and path not in used:
+            return path
+    return None
+
+
+def set_background(
+    deck: Deck, action: Action, *, media_root: Path, attachment: str | None = None,
+    pool: Sequence[dict] = (),
+) -> Step:
+    """Set slide ``action.slide_id``'s ``bg`` (``action.bg``: photo | dark | light | none).
+
+    ``dark`` / ``light`` set ``bg.tone``. ``none`` removes ``bg`` and a legacy backdrop (an image
+    with ``image_mode: background``). ``photo`` sets ``bg.image`` from, in order: the request's
+    attachment; the slide's own image (moved to the backdrop); the first unused ``pool`` picture
+    rated background/hero; else ``NOT_FOUND``. ``attachment`` and pool paths must be files inside
+    ``media_root``. Nothing else on the slide changes; the deck is not re-finalised."""
+    target = _slide_target(deck, action)
+    if isinstance(target, Step):
+        return target
+    pos, slide = target
+    bg = _backdrop(slide)
+    if action.bg in BG_TONES:
+        if bg.get(BG_TONE_KEY) == action.bg:
+            return Step(_out(action, OutcomeCode.UNCHANGED), deck)
+        bg[BG_TONE_KEY] = action.bg
+    elif action.bg == BG_NONE:
+        legacy = slide.get(IMAGE_MODE_KEY) == IMAGE_MODE_BACKDROP and slide.get(IMAGE_KEY)
+        if not bg and not legacy and BG_KEY not in slide:
+            return Step(_out(action, OutcomeCode.UNCHANGED), deck)
+        slide.pop(BG_KEY, None)
+        bg = {}
+        if legacy:
+            slide.pop(IMAGE_KEY, None)
+            slide.pop(IMAGE_MODE_KEY, None)
+            if _bodyless(slide):
+                return Step(_out(action, OutcomeCode.REFUSED_INVARIANT, REASON_BODYLESS), deck)
+    elif action.bg == BG_PHOTO:
+        photo = _usable_file(attachment, media_root)
+        if photo is None and (own := slide.get(IMAGE_KEY)):
+            moved = {k: v for k, v in slide.items() if k not in (IMAGE_KEY, IMAGE_MODE_KEY)}
+            if not _bodyless(moved):  # a photo slide's only picture cannot become its backdrop
+                photo, slide = own, moved
+        if photo is None:
+            photo = _pool_photo(deck, pool, media_root)
+        if photo is None:
+            return Step(_out(action, OutcomeCode.NOT_FOUND, REASON_NO_BG_PHOTO), deck)
+        if bg.get(BG_IMAGE_KEY) == photo:
+            return Step(_out(action, OutcomeCode.UNCHANGED), deck)
+        bg[BG_IMAGE_KEY] = photo
+    else:  # validate_plan guards this; a stored hostile plan must still not reach the slide
+        return Step(_out(action, OutcomeCode.DROPPED_INVALID, Reason.MISSING_ARG.value), deck)
+    if bg:
+        slide[BG_KEY] = bg
+    return Step(_out(action, OutcomeCode.APPLIED), _with_slide(deck, pos, slide))
+
+
+def place_image(deck: Deck, action: Action, *, media_root: Path, attachment: str | None) -> Step:
+    """Put the operator's attached photo on slide ``action.slide_id`` as its content image.
+
+    The mode is ``replace_image``'s default when the slide has none (hook -> background, else
+    inset). No usable attachment (absent, not a file, outside ``media_root``) -> ``NOT_FOUND``
+    with ``REASON_NO_ATTACHMENT``; nothing is written."""
+    target = _slide_target(deck, action)
+    if isinstance(target, Step):
+        return target
+    pos, slide = target
+    photo = _usable_file(attachment, media_root)
+    if photo is None:
+        if attachment:
+            log.warning("revision: attachment refused (not a file inside media_dir)")
+        return Step(_out(action, OutcomeCode.NOT_FOUND, REASON_NO_ATTACHMENT), deck)
+    if slide.get(IMAGE_KEY) == photo:
+        return Step(_out(action, OutcomeCode.UNCHANGED), deck)
+    slide[IMAGE_KEY] = photo
+    if not slide.get(IMAGE_MODE_KEY):
+        slide[IMAGE_MODE_KEY] = HOOK_IMAGE_MODE if slide.get("type") == HOOK_TYPE else DEFAULT_IMAGE_MODE
+    return Step(_out(action, OutcomeCode.APPLIED), _with_slide(deck, pos, slide))
+
+
 def insert_slide(
     deck: Deck, action: Action, new_slide: dict, *, is_dm: bool, source_urls: Sequence[str],
 ) -> Step:
@@ -243,14 +387,12 @@ def insert_slide(
 
 
 def set_theme(
-    item: Item, action: Action, *, slides: Sequence[dict] | None = None, themes: Sequence[str] | None = None,
+    item: Item, action: Action, *, themes: Sequence[str] | None = None,
 ) -> Step:
     """Pin ``action.theme`` on a COPY of ``item`` (``theme_pin``, D256).
 
-    ``themes`` defaults to ``render.available_themes()``. A text-only theme on a
-    deck with a photo slide is honoured, with ``WARN_TEXT_ONLY_THEME`` as the
-    outcome reason. The returned ``Step.item`` is the copy; persisting it is the
-    stage's job. ``Step.deck`` is None (this op never touches slides).
+    ``themes`` defaults to ``render.available_themes()``. The returned
+    ``Step.item`` is the copy; persisting it is the stage's job. ``Step.deck`` is None (this op never touches slides).
     """
     names = list(available_themes() if themes is None else themes)
     wanted = (action.theme or "").strip().lower()
@@ -259,13 +401,7 @@ def set_theme(
         return Step(_out(action, OutcomeCode.DROPPED_INVALID, REASON_BAD_THEME), None, item)
     if item.theme_pin == chosen:
         return Step(_out(action, OutcomeCode.UNCHANGED), None, item)
-    deck_slides = item.slides if slides is None else slides
-    warn = chosen in TEXT_ONLY_THEMES and any(s.get("type") == PHOTO_TYPE for s in deck_slides or ())
-    return Step(
-        _out(action, OutcomeCode.APPLIED, WARN_TEXT_ONLY_THEME if warn else ""),
-        None,
-        replace(item, theme_pin=chosen),
-    )
+    return Step(_out(action, OutcomeCode.APPLIED), None, replace(item, theme_pin=chosen))
 
 
 #: Op -> executor for the deck-shaped structural ops, so T301 dispatches without an if-ladder.

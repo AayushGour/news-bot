@@ -28,6 +28,7 @@ from enum import StrEnum
 from typing import Any
 
 from ..deck_shape import CLOSING_TYPES, MAX_SLIDES
+from ..elements import BG_TONES
 from ..limits import TELEGRAM_TEXT_LIMIT
 
 log = logging.getLogger(__name__)
@@ -75,6 +76,10 @@ HOOK_TYPE = "hook"
 IMAGE_KEY = "image"
 IMAGE_MODE_KEY = "image_mode"  # travels with IMAGE_KEY (compose._COMMON_FIELDS)
 PHOTO_TYPE = "photo"
+#: ``set_background``'s closed argument: a photo backdrop, a tone (elements.BG_TONES), or none.
+BG_PHOTO = "photo"
+BG_NONE = "none"
+BG_CHOICES: tuple[str, ...] = (BG_PHOTO, *BG_TONES, BG_NONE)
 
 
 # --------------------------------------------------------------------------
@@ -90,6 +95,8 @@ class Op(StrEnum):
     SET_THEME = "set_theme"
     REMOVE_IMAGE = "remove_image"
     REPLACE_IMAGE = "replace_image"
+    SET_BACKGROUND = "set_background"
+    PLACE_IMAGE = "place_image"
     RESEARCH = "research"
     FIX_FACT = "fix_fact"
     REWRITE_CAPTION = "rewrite_caption"
@@ -117,6 +124,7 @@ class Arg(StrEnum):
     QUERY = "query"
     THEME = "theme"
     ORDER = "order"
+    BG = "bg"  # RULES-only ops use it; the planner schema and prompt never carry it
 
 
 class Source(StrEnum):
@@ -369,6 +377,22 @@ _SPEC_LIST: tuple[ActionSpec, ...] = (
         example_args={"slide": 3, "query": "<the chip> close-up photo"},
     ),
     ActionSpec(
+        Op.SET_BACKGROUND, Kind.STRUCTURAL, (Arg.SLIDE, Arg.BG),
+        "set one slide's background: a photo, a dark or light tone, or none",
+        "background", needs_slide_ref=True, source=Source.RULES, key_args=(Arg.SLIDE, Arg.BG),
+        example_note="dark background on slide 3",
+        example_asks=("dark background on slide 3",),
+        example_args={"slide": 3, "bg": "dark"},
+    ),
+    ActionSpec(
+        Op.PLACE_IMAGE, Kind.STRUCTURAL, (Arg.SLIDE,),
+        "put the operator's attached photo on one slide",
+        "place photo", needs_slide_ref=True, source=Source.RULES, key_args=(Arg.SLIDE,),
+        example_note="slide 3",  # with an attached photo (parse_rules has_attachment)
+        example_asks=("place photo",),
+        example_args={"slide": 3},
+    ),
+    ActionSpec(
         Op.RESEARCH, Kind.FETCH, (Arg.QUERY,),
         "look up new facts on the web",
         "research", triggers=(_RESEARCH_WORDS,), researches=True, affirmative=True, key_args=(Arg.QUERY,),
@@ -433,6 +457,7 @@ class Action:
     query: str = ""
     theme: str = ""
     order: tuple[int, ...] = ()
+    bg: str = ""
 
     @property
     def spec(self) -> ActionSpec:
@@ -523,10 +548,14 @@ _ARG_SCHEMA: Mapping[Arg, dict[str, Any]] = {
     Arg.QUERY: {"type": "string"},
     Arg.THEME: {"type": "string"},
     Arg.ORDER: {"type": "array", "items": {"type": "integer"}, "maxItems": MAX_ORDER_ITEMS},
+    Arg.BG: {"type": "string", "enum": list(BG_CHOICES)},
 }
 _ARG_DEFAULTS: Mapping[Arg, Any] = {
-    Arg.SLIDE: 0, Arg.INSTRUCTION: "", Arg.QUERY: "", Arg.THEME: "", Arg.ORDER: [],
+    Arg.SLIDE: 0, Arg.INSTRUCTION: "", Arg.QUERY: "", Arg.THEME: "", Arg.ORDER: [], Arg.BG: "",
 }
+#: The args the PLANNER sees (schema + examples): every arg except the rules-only ``bg``, so the
+#: planner schema and prompt stay byte-identical (pinned by tests/revision/test_background.py).
+_MODEL_ARGS: tuple[Arg, ...] = tuple(arg for arg in Arg if arg is not Arg.BG)
 
 
 def build_plan_schema() -> dict[str, Any]:
@@ -535,7 +564,7 @@ def build_plan_schema() -> dict[str, Any]:
         "op": {"type": "string", "enum": list(MODEL_OPS)},
         "ask": {"type": "integer"},
     }
-    for arg in Arg:
+    for arg in _MODEL_ARGS:
         props[arg.value] = dict(_ARG_SCHEMA[arg])
     return {
         "type": "object",
@@ -582,7 +611,7 @@ EXAMPLE_DECK: tuple[dict[str, Any], ...] = (
 
 def _example_plan(op: str, asks: Sequence[str], args: Mapping[str, Any]) -> dict[str, Any]:
     action: dict[str, Any] = {"op": op, "ask": 0}
-    for arg in Arg:
+    for arg in _MODEL_ARGS:
         action[arg.value] = args.get(arg.value, _ARG_DEFAULTS[arg])
     return {"asks": list(asks), "global": False, "actions": [action]}
 
@@ -906,6 +935,11 @@ def _check_action(raw: Any, deck: Sequence[Mapping[str, Any]], themes: Mapping[s
             if name not in themes:
                 return drop(op, 0, Reason.BAD_THEME, name[:40])
             kw["theme"] = themes[name]
+        elif arg is Arg.BG:
+            choice = v.strip().lower() if isinstance(v, str) else ""
+            if choice not in BG_CHOICES:
+                return drop(op, slide_no, Reason.MISSING_ARG, "bg")
+            kw["bg"] = choice
         elif arg is Arg.ORDER:
             ok = isinstance(v, list) and all(_as_int(x) is not None for x in v)
             if not ok or sorted(v) != list(range(1, n + 1)):
@@ -1125,6 +1159,8 @@ _RULES_OP_PHRASES: Mapping[str, re.Pattern[str]] = {
     Op.FULL_RECOMPOSE.value: re.compile(_WHOLE_DECK_WORDS, re.I),
     Op.REORDER.value: re.compile(r"\b(?:swap|switch|exchange|move|reorder)\b", re.I),
     Op.SET_THEME.value: re.compile(r"\b(?:theme|style)\b", re.I),
+    Op.SET_BACKGROUND.value: re.compile(r"\b(?:background|bg)\b", re.I),
+    Op.PLACE_IMAGE.value: re.compile(_IMAGE_WORDS, re.I),
 }
 
 
@@ -1213,6 +1249,34 @@ _RM_IMG_RE = re.compile(
     rf"{_IMAGE_WORDS}\s+(?:on|from|of|in)\s+slide\s+{_N}\b",
     re.I,
 )
+#: Background phrasings (T384f). Every pattern is anchored on a mandatory word, with no two
+#: quantified spaces adjacent (see the note on the shared fragments).
+_BG_WORD = r"(?:background|bg)"
+_PIC_WORD = r"(?:photo|image|picture|pic)"
+_ONE_SLIDE = rf"(?:slide|page|card|panel)\s+{_N}"  # one numbered slide (no ranges: one slide per op)
+_BG_TONE_WORDS: Mapping[str, str] = {"dark": "dark", "black": "dark", "light": "light", "white": "light"}
+#: "remove the background on slide 2", "plain background on slide 2".
+_BG_NONE_RE = re.compile(
+    rf"\b(?:{_REMOVE_VERBS}\s+(?:the\s+)?|(?:plain|default|no)\s+){_BG_WORD}(?:\s+{_PIC_WORD})?"
+    rf"\s+(?:on|for|of|in)\s+(?:the\s+)?{_ONE_SLIDE}\b",
+    re.I,
+)
+#: "dark background on slide 3", "dark photo background on slide 1", "photo background for
+#: slide 2" (``via`` = on/for/of/in), and the compact caption forms "bg slide 3" / "background 3".
+_BG_RE = re.compile(
+    rf"\b(?:(?P<tone>dark|black|light|white)\s+)?(?:(?P<pic>{_PIC_WORD})\s+)?{_BG_WORD}"
+    rf"(?:\s+(?P<pic2>{_PIC_WORD}))?"
+    rf"(?:\s+(?P<via>on|for|of|in)\s+(?:the\s+)?(?:slide|page|card|panel)\s+#?(?P<n_via>\d{{1,3}})"
+    rf"|\s+(?:slide\s+)?#?(?P<n_short>\d{{1,3}}))\b",
+    re.I,
+)
+#: "background photo of Jensen Huang on slide 1" / "use a photo of X as the background on slide 1":
+#: the planner's replace_image finds the photo; this marks the slide for the backdrop hand-off.
+_BG_FROM_SEARCH_RE = re.compile(
+    rf"\b(?:{_BG_WORD}\s+{_PIC_WORD}\s+of|as\s+(?:the\s+)?{_BG_WORD})\b", re.I
+)
+#: A bare slide reference, with an attached photo: "slide 3" puts the photo there.
+_BARE_SLIDE_RE = re.compile(rf"(?<!\w)(?:slide|page|card|panel)\s+{_N}\b", re.I)
 _FILLER = frozenset(
     """please pls and then also plus the a an it just can you could would thanks thank ok okay
     hey so to for me i""".split()
@@ -1237,9 +1301,10 @@ _BACK_REF_RE = re.compile(r"\b(?:it|its|this\s+one|that\s+one|both|them|they|the
 
 
 def _positional_rules(
-    text: str, n: int, add: Callable[..., None]
+    text: str, n: int, add: Callable[..., None], *, short_bg: bool = False,
 ) -> tuple[str, frozenset[int]]:
-    """Match swap / move / remove-image phrases in ``text`` (the one place they are matched).
+    """Match swap / move / remove-image / background phrases in ``text`` (the one place they are matched).
+    ``short_bg`` allows the caption-only short form ("bg 3"); only a note sent with a photo may use it.
 
     Calls ``add(op, **args)`` per phrase and returns ``(text with the phrases blanked,
     the slides those phrases named as the thing acted on)``. ``ground`` uses both to tell a
@@ -1295,6 +1360,35 @@ def _positional_rules(
         add(Op.REMOVE_IMAGE, slide=int(m.group(1)))
         named.add(int(m.group(1)))
         blank(m)
+    for m in list(_BG_NONE_RE.finditer(text)):
+        if is_negated(text, m.start()):
+            continue
+        add(Op.SET_BACKGROUND, slide=int(m.group(1)), bg=BG_NONE)
+        named.add(int(m.group(1)))
+        blank(m)
+    for m in list(_BG_RE.finditer(text)):
+        if is_negated(text, m.start()):
+            continue
+        if m.group("n_short") and not short_bg:
+            continue  # "background 2 is busy": the short form is only a photo-reply caption
+        slide = int(m.group("n_via") or m.group("n_short"))
+        tone = _BG_TONE_WORDS.get((m.group("tone") or "").lower())
+        photo = bool(m.group("pic") or m.group("pic2"))
+        if not (tone or photo) and m.group("via"):
+            continue  # "the background on slide 2 is busy": a remark, not a command
+        if photo or not tone:  # a bare compact form ("bg slide 3") means the photo
+            add(Op.SET_BACKGROUND, slide=slide, bg=BG_PHOTO)
+        if tone:
+            add(Op.SET_BACKGROUND, slide=slide, bg=tone)
+        named.add(slide)
+        blank(m)
+    if (m := _BG_FROM_SEARCH_RE.search(text)) and not is_negated(text, m.start()):
+        # The picture itself comes from the planner's replace_image (IMAGE runs before STRUCTURAL);
+        # the slide is NOT marked consumed, so that replace_image stays grounded.
+        slides = _numeric_refs(text)
+        if len(slides) == 1 and 1 <= slides[0] <= n:
+            add(Op.SET_BACKGROUND, slide=slides[0], bg=BG_PHOTO)
+        blank(m)
     return text, frozenset(named)
 
 
@@ -1336,7 +1430,7 @@ def theme_request_drop(note: str, themes: Iterable[str], rules: Iterable[Action]
 
 
 def parse_rules(
-    note: str, deck: Sequence[Mapping[str, Any]], themes: Iterable[str]
+    note: str, deck: Sequence[Mapping[str, Any]], themes: Iterable[str], *, has_attachment: bool = False,
 ) -> tuple[list[Action], bool]:
     """Deterministic front end for the explicit cases (D264).
 
@@ -1349,7 +1443,12 @@ def parse_rules(
     note names one slide; remove the image on slide N; "use the X theme" (a real
     theme name is required). A negated phrase ("don't delete slide 2"), a
     possessive ("slide 3's jargon") and "cut"/"trim" (edits, not removals) yield
-    nothing, and the leftover words keep the note from being fully explained. Returns ``(actions, fully_explained)``. ``fully_explained``
+    nothing, and the leftover words keep the note from being fully explained. Background
+    phrasings (T384f): "dark/light background on slide N", "dark photo background", "remove /
+    plain background on slide N" -> ``set_background``; "background photo of X on slide N"
+    -> ``set_background(photo)`` (the planner's ``replace_image`` finds X). With
+    ``has_attachment`` (an operator photo came with the note) a bare "slide N" ->
+    ``place_image``. Returns ``(actions, fully_explained)``. ``fully_explained``
     is True only when nothing is left of the note once the matched phrases and
     filler words are removed AND every parsed action validated; then the model
     is skipped. With a remainder, the returned actions are the part rules
@@ -1373,7 +1472,7 @@ def parse_rules(
         raw.append(a)
         asks.append(ACTION_SPECS[op.value].label)
 
-    text, _ = _positional_rules(text, n, add)
+    text, _ = _positional_rules(text, n, add, short_bg=has_attachment)
     recompose = ACTION_SPECS[Op.FULL_RECOMPOSE.value]
     scoped = bool(slide_references(note, deck)) or bool(re.search(_CAPTION_WORDS, note, re.I))
     if not (recompose.unscoped and scoped):
@@ -1395,6 +1494,10 @@ def parse_rules(
             name = (m.group("a") or m.group("b") or m.group("c")).lower()
             add(Op.SET_THEME, theme=name)
             blank(m)
+
+    if has_attachment and (m := _BARE_SLIDE_RE.search(text)) and not is_negated(text, m.start()):
+        add(Op.PLACE_IMAGE, slide=int(m.group(1)))
+        blank(m)
 
     if not raw:
         return [], False

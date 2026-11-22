@@ -202,6 +202,8 @@ async def test_rules_only_op_planned_by_the_model_is_dropped_and_never_executes(
         "reorder": dict(order=[1, 3, 2, 4, 5, 6, 7, 8]),
         "set_theme": dict(theme=THEMES[0]),
         "full_recompose": dict(instruction="redo"),
+        "set_background": dict(slide=3, bg="dark"),
+        "place_image": dict(slide=3),
     }[op]
     f = Fake(plan(act(op, **args)))
     # a note that mentions all the trigger words, so only RULES_ONLY can stop it

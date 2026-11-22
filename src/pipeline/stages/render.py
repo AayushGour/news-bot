@@ -20,8 +20,10 @@ from pathlib import Path
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 from markupsafe import Markup, escape
 
+from ..elements import BG_IMAGE_KEY, BG_KEY, BG_TONE_KEY, BG_TONES
 from ..errors import Recompose, Retryable
 from ..models import Item
+from ..retention import contained
 from ..rich_text import prepare_for_render
 
 log = logging.getLogger(__name__)
@@ -35,11 +37,6 @@ FONTS_DIR = THEMES_DIR.parent / "fonts"
 # The hook headline underlines one word; look only at the opening words so the
 # mark lands on the subject, not on something near the end.
 UNDERLINE_WINDOW = 3
-# Themes that never draw images. THEME=random/rotate must not hand one of these
-# a deck with a photo slide: that slide would become a headline about a picture
-# that is not there. An explicitly pinned theme is still honoured.
-TEXT_ONLY_THEMES = frozenset({"doodle"})
-PHOTO_SLIDE_TYPE = "photo"
 # Theme settings that mean "pick for me". Only these are narrowed by exclusions;
 # any other value is a name, i.e. a pin, and is honoured as written.
 AUTO_THEME_SETTINGS = ("random", "rotate", "")
@@ -66,24 +63,21 @@ def available_themes(themes_dir: Path | None = None) -> list[str]:
 
 
 def resolve_theme_path(name: str, themes_dir: Path | None = None,
-                       item_id: int = 0, exclude: frozenset[str] = frozenset(),
-                       avoid: frozenset[str] = frozenset()) -> Path | None:
+                       item_id: int = 0, avoid: frozenset[str] = frozenset()) -> Path | None:
     """Map a theme setting to a file.
 
     ``rotate`` cycles by item id rather than at random: a given item always
     renders the same way, so a regenerate does not silently change the look
     while the operator is comparing two previews.
 
-    ``exclude`` is a hard limit (text-only themes on a photo deck); ``avoid`` is
-    a preference (the last published theme, T358) that is dropped, before
-    ``exclude`` is, if honouring it would leave nothing to pick from.
+    ``avoid`` is a preference (the last published theme, T358) that is dropped
+    if honouring it would leave nothing to pick from.
     """
     directory = Path(themes_dir or THEMES_DIR)
     names = available_themes(directory)
     if name in AUTO_THEME_SETTINGS:
-        # Exclusions only narrow the automatic pick; a named theme is a pin.
-        names = ([n for n in names if n not in exclude | avoid]
-                 or [n for n in names if n not in exclude] or names)
+        # ``avoid`` only narrows the automatic pick; a named theme is a pin.
+        names = [n for n in names if n not in avoid] or names
     if not names:
         return None
     if name == "random":
@@ -112,16 +106,55 @@ def load_theme(path: Path | str | None) -> dict:
     return merged
 
 
-def with_image_uris(slides: list[dict]) -> list[dict]:
+DERIVED_URI_KEYS = ("image_uri", "logo_uri", "bg_uri", "bg_tone")
+
+
+def _valid_bg(raw, media_dir: Path | None) -> tuple[str | None, str | None]:
+    """``(tone, image_uri)`` from a stored ``bg``; anything unusable is dropped.
+
+    ``bg`` is operator-set and comes back out of storage, so it is untrusted
+    here: the tone must be in ``BG_TONES`` and the image must be a real file
+    inside ``media_dir`` (``retention.contained`` refuses relative paths,
+    symlinks and escapes). No ``media_dir`` means no image: fail closed.
+    """
+    if raw is None:
+        return None, None
+    if not isinstance(raw, dict):
+        log.warning("slide bg is not an object; dropping it")
+        return None, None
+    tone = raw.get(BG_TONE_KEY)
+    if tone is not None and tone not in BG_TONES:
+        log.warning("slide bg tone not allowed; dropping it")
+        tone = None
+    uri = None
+    path = raw.get(BG_IMAGE_KEY)
+    if path is not None:
+        try:
+            safe = contained(path, media_dir) if media_dir and isinstance(path, str) else None
+        except ValueError:  # e.g. a NUL byte in the path
+            safe = None
+        if safe is not None and safe.is_file():
+            uri = safe.as_uri()
+        else:
+            log.warning("slide bg image is outside the media dir or missing; dropping it")
+    return tone, uri
+
+
+def with_image_uris(slides: list[dict], media_dir: Path | None = None) -> list[dict]:
     """Turn image paths into file:// URIs Chromium will actually load.
 
     The page is served from a file:// URL, and a bare absolute path in src is
     not a valid URL there. A missing file drops the image rather than
-    rendering a broken-image icon into a published slide.
+    rendering a broken-image icon into a published slide. ``bg`` is validated
+    into ``bg_tone`` / ``bg_uri`` (see ``_valid_bg``); the template never sees
+    the raw dict.
     """
     out = []
     for slide in slides:
         entry = dict(slide)
+        # Computed here only: a stored slide may not smuggle in its own URI.
+        for key in DERIVED_URI_KEYS:
+            entry.pop(key, None)
         logo = entry.pop("logo", None)
         if logo and Path(logo).exists():
             entry["logo_uri"] = Path(logo).resolve().as_uri()
@@ -134,6 +167,12 @@ def with_image_uris(slides: list[dict]) -> list[dict]:
             else:
                 log.warning("image missing, dropping from slide: %s", path)
                 entry.pop("image_mode", None)
+
+        tone, uri = _valid_bg(entry.pop(BG_KEY, None), media_dir)
+        if tone:
+            entry["bg_tone"] = tone
+        if uri:
+            entry["bg_uri"] = uri
         out.append(entry)
     return out
 
@@ -158,14 +197,15 @@ def doodle_underline(headline: str) -> Markup:
     )
 
 
-def build_html(slides: list[dict], template_dir: Path, theme: dict) -> str:
+def build_html(slides: list[dict], template_dir: Path, theme: dict, media_dir: Path | None = None) -> str:
     env = Environment(
         loader=FileSystemLoader(str(template_dir)),
         autoescape=select_autoescape(["html", "j2"]),
     )
     env.filters["doodle_underline"] = doodle_underline
     return env.get_template("base.html.j2").render(
-        slides=with_image_uris(prepare_for_render(slides)), theme=theme, fonts_uri=FONTS_DIR.resolve().as_uri()
+        slides=with_image_uris(prepare_for_render(slides), media_dir), theme=theme,
+        fonts_uri=FONTS_DIR.resolve().as_uri(),
     )
 
 
@@ -214,24 +254,17 @@ async def render(item: Item, settings, db=None, out_dir: Path | None = None) -> 
         raise Retryable("nothing to render: item has no slides")
 
     wanted = wanted_theme(item, getattr(settings, "theme", ""))
-    has_photo = any(s.get("type") == PHOTO_SLIDE_TYPE for s in slides)
-    if has_photo and wanted in TEXT_ONLY_THEMES:
-        log.warning("item %s: text-only theme %r pinned on a deck with a photo slide", item.id, wanted)
     avoid = frozenset()
     if db is not None and wanted in AUTO_THEME_SETTINGS:
         last = await db.last_published_theme(exclude_id=item.id)
         avoid = frozenset({last}) if last else avoid
-    chosen = resolve_theme_path(
-        wanted, item_id=item.id,
-        exclude=TEXT_ONLY_THEMES if has_photo else frozenset(),
-        avoid=avoid,
-    )
+    chosen = resolve_theme_path(wanted, item_id=item.id, avoid=avoid)
     theme = load_theme(chosen or getattr(settings, "theme_path", None))
     # One handle, set once, wins over whatever each theme file carries.
     if getattr(settings, "handle", ""):
         theme["handle"] = settings.handle
     log.info("item %s rendering with theme %r", item.id, theme.get("name", "default"))
-    html = build_html(slides, Path(settings.template_dir), theme)
+    html = build_html(slides, Path(settings.template_dir), theme, Path(settings.media_dir))
 
     # as_uri() below requires an absolute path; a relative media_dir would
     # otherwise fail inside the subprocess with an opaque ValueError.

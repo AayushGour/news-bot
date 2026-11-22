@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+
 import json
 from dataclasses import replace
 
@@ -53,16 +55,16 @@ def ops(result):
 
 # ------------------------------------------------------------- registry / schema
 
-def test_registry_covers_exactly_the_eleven_ops():
+def test_registry_covers_exactly_the_thirteen_ops():
     assert list(ACTION_SPECS) == [o.value for o in Op]
-    assert len(ACTION_SPECS) == 11
+    assert len(ACTION_SPECS) == 13
 
 
 def test_schema_enum_and_properties_derive_from_registry():
     item = PLAN_SCHEMA["properties"]["actions"]["items"]
     assert item["properties"]["op"]["enum"] == list(m.MODEL_OPS)
     assert not set(item["properties"]["op"]["enum"]) & set(m.RULES_OPS)
-    assert set(item["properties"]) == {"op", "ask", *(a.value for a in m.Arg)}
+    assert set(item["properties"]) == {"op", "ask", *(a.value for a in m.Arg if a is not m.Arg.BG)}  # bg is rules-only: never offered
     assert item["required"] == list(item["properties"])  # every arg required
     assert item["additionalProperties"] is False
     assert PLAN_SCHEMA["properties"]["actions"]["maxItems"] == MAX_ACTIONS
@@ -124,7 +126,7 @@ def test_prompt_text_is_derived():
     lines = m.action_lines().splitlines()
     assert [ln.split(":")[0] for ln in lines] == list(m.MODEL_OPS)
     for op in m.RULES_OPS:
-        assert op not in m.action_lines() and op not in m.examples_text()
+        assert not re.search(rf"\b{op}\b", m.action_lines() + m.examples_text())
     assert m.examples_text().count("note: ") == len(PLANNER_EXAMPLES) + len(m.NEGATIVE_EXAMPLES)
 
 
@@ -410,7 +412,8 @@ def test_rules_only_ops_planned_by_the_model_are_always_dropped(action, note):
 
 
 def test_registry_marks_exactly_the_four_rules_only_and_two_confirm_ops():
-    assert set(m.RULES_OPS) == {"remove_slide", "reorder", "set_theme", "full_recompose"}
+    assert set(m.RULES_OPS) == {"remove_slide", "reorder", "set_theme", "full_recompose",
+                                "set_background", "place_image"}
     assert set(m.MODEL_OPS) == set(ACTION_SPECS) - set(m.RULES_OPS)
     assert {o for o, sp in ACTION_SPECS.items() if sp.needs_confirm} == {"remove_slide", "full_recompose"}
 
@@ -426,7 +429,8 @@ def test_needs_confirmation_selects_the_destructive_actions_only():
 @pytest.mark.parametrize("spec", [sp for sp in ACTION_SPECS.values() if sp.source is m.Source.RULES],
                          ids=lambda sp: sp.op.value)
 def test_rules_ops_examples_are_produced_by_the_rules_parser(spec):
-    acts, full = parse_rules(spec.example_note, EXAMPLE_DECK, THEMES)
+    acts, full = parse_rules(
+        spec.example_note, EXAMPLE_DECK, THEMES, has_attachment=spec.op is m.Op.PLACE_IMAGE)
     assert full and [a.op for a in acts] == [spec.op.value], spec.example_note
 
 

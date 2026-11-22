@@ -111,7 +111,7 @@ def test_the_named_fetch_and_structural_codes_are_all_mapped():
     named = {"search_blocked", "model_unusable", "global_op", "no_results", "not_answered",
              "source_unverified", "no_candidates", "no_usable_image", "same_image", "image_unchecked",
              "min_slides", "max_slides", "hook_slide", "bodyless", "cta_dropped", "closing_clamp",
-             "already_removed", "text_only_theme_with_photo", "empty_slide"}
+             "already_removed", "empty_slide"}
     assert named <= rc.EXECUTOR_REASONS
 
 

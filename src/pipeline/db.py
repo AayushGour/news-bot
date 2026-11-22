@@ -464,6 +464,13 @@ class Database:
         rows = await self.conn.execute_fetchall("SELECT * FROM items WHERE id=?", (item_id,))
         return self._to_item(rows[0]) if rows else None
 
+    async def get_item_by_approval_msg(self, message_id: int) -> Item | None:
+        """The item whose preview (the message with the buttons) has this Telegram id."""
+        rows = await self.conn.execute_fetchall(
+            "SELECT * FROM items WHERE approval_msg_id=? ORDER BY id DESC LIMIT 1", (message_id,)
+        )
+        return self._to_item(rows[0]) if rows else None
+
     async def claim_items(
         self, statuses: list[Status] | tuple[Status, ...], limit: int = 5
     ) -> list[Item]:

@@ -31,7 +31,7 @@ from ..revision.request import (
     pending_confirm,
     request_revision,
 )
-from . import dashboard
+from . import dashboard, photo_reply
 from .auth import operator_only
 
 log = logging.getLogger(__name__)
@@ -559,7 +559,8 @@ async def handle_pending_reply(
 
 
 async def _request_regen(
-    db: Database, pending: Pending, bot: Any, user_id: int, item_id: int, note: str
+    db: Database, pending: Pending, bot: Any, user_id: int, item_id: int, note: str,
+    attachment: str | None = None,
 ) -> str | None:
     """The operator's reply to the Regenerate prompt: a revision request. Written with
     ``request_revision`` (guarded on the item's status and timestamp), so an approve
@@ -570,7 +571,7 @@ async def _request_regen(
         item is not None and item.status in REGEN_FROM
         and await request_revision(
             db, item, origin=Origin.SKIP if skipped else Origin.OPERATOR,
-            note=note or None, surface=Surface.TELEGRAM,
+            note=note or None, surface=Surface.TELEGRAM, attachment=attachment,
         )
     )
     if not ok:
@@ -584,6 +585,43 @@ async def _request_regen(
         if item.status == Status.REVISION_CONFIRM and (mid := pending.take_confirm(item_id)):
             await _retire_confirm(bot, user_id, mid)
     return REGEN
+
+
+PHOTO = "photo"
+
+
+async def handle_photo_reply(
+    message: Any, db: Database, settings: Any, bot: Any, pending: Pending, download: Any,
+) -> str | None:
+    """A photo addressed to an item's preview: its caption names the slide, the photo rides in
+    the revision request. None when the message is not addressed to an item, so it falls through
+    to ordinary intake. Every refusal is one reply and leaves nothing on disk."""
+    if not photo_reply.carries_image(message):
+        return None
+    addressed = await photo_reply.addressed_item(message, db)
+    if addressed is None:
+        return None
+    item, note, by_reply = addressed
+    user_id = settings.operator_user_id
+
+    async def say(text: str) -> str:
+        await bot.send_message(user_id, text)
+        return PHOTO
+
+    if item.status not in REGEN_FROM:
+        if not by_reply:
+            return None  # an "<id>:" caption alone is no promise: it may be a new item's text
+        return await say(rcopy.ITEM_MOVED.format(id=item.id))
+    if not settings.revise_enabled:
+        return None if not by_reply else await say(photo_reply.REVISIONS_OFF)
+    if not note:
+        return await say(photo_reply.NEEDS_CAPTION)
+    saved = await photo_reply.save_photo(message, item, settings, download)
+    if isinstance(saved, str):
+        return await say(saved)
+    if await _request_regen(db, pending, bot, user_id, item.id, note, attachment=str(saved)) == MOVED:
+        saved.unlink(missing_ok=True)
+    return PHOTO
 
 
 async def _retire_confirm(bot: Any, chat_id: int, message_id: int) -> None:
@@ -700,6 +738,11 @@ def register_approval(
         if command_word((getattr(message, "text", None) or "").strip()) == dashboard.STATUS:
             await dashboard.send(bot, settings.operator_user_id, db)
             return dashboard.STATUS
+
+        # A photo replying to an item's preview is a revision, not a new item. Anything else with
+        # a photo (not addressed to an item) falls through to intake unchanged.
+        if (done := await handle_photo_reply(message, db, settings, bot, pending, dm_downloader(bot))):
+            return done
 
         # A reply the operator owes us takes precedence over new intake,
         # otherwise a caption edit would be ingested as a fresh item.

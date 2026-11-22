@@ -71,6 +71,31 @@ When a deck is ready you get a Telegram preview with the slides and caption:
 Approval is the only thing that publishes. Nothing reaches Instagram without
 it.
 
+### Images and backgrounds
+
+Type these as a **Regen** note (or reply to the preview):
+
+| You write | Result |
+|---|---|
+| `dark background on slide 3` / `light background on slide 3` | sets the slide's backdrop tone |
+| `dark photo background on slide 1` | photo backdrop, darkened; uses the slide's own picture, else an unused photo from the item (if none, the change is reported as not found) |
+| `remove the background on slide 2` | back to a plain background |
+| `background photo of Jensen Huang on slide 1` | searches the web for that photo and uses it as the backdrop |
+
+**Your own photo:** send a photo (or an image file) as a **reply to the preview
+message** (the one with the buttons) and put the slide in the caption:
+
+| Caption | Result |
+|---|---|
+| `slide 3` | the photo becomes slide 3's picture (on slide 1, the hook, it fills the backdrop) |
+| `bg slide 3` / `background 3` | the photo becomes slide 3's backdrop |
+
+You can also skip the reply and start the caption with the item id, `12: slide 3`.
+The caption is required; without it you get a hint and nothing is saved. Only
+jpeg, png or webp, up to 8 MB, at least 900 px on the long side and 500 px on the short side. The item must
+still be waiting for approval. A photo that is not a reply to a preview (and has
+no `<id>:` prefix) is still a new item, as before.
+
 ### When the pipeline asks you something
 
 An item can park in `needs_input` with a question — a subject it could not

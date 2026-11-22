@@ -69,6 +69,9 @@ from ..verify import run_advisory
 from .compose import compose
 from .render import available_themes
 
+#: The pool entry of a photo the operator sent (T384h).
+OPERATOR_PHOTO_DESCRIPTION = "operator photo"
+
 log = logging.getLogger(__name__)
 
 #: Why a run fell back to ``compose`` (recorded as ``run.cause``; copy §5.6 picks its line from it).
@@ -182,7 +185,7 @@ async def _revise(
         try:
             plan = await plan_revision(
                 llm, note, item.slides, item.caption or "", _claims(item.research), themes,
-                settings=settings,
+                settings=settings, has_attachment=bool(request.get(rq.K_ATTACHMENT)),
             )
         except PlanFailed as exc:
             if not exc.rules_actions:
@@ -420,6 +423,7 @@ async def _edit(
         res = await execute_round(
             round_actions, item=run_item, deck=Deck.of(slides), caption=caption, theme_pin=pin,
             note=note, llm=llm, http=http, settings=settings, themes=themes, skip_search=skip_search,
+            attachment=request.get(rq.K_ATTACHMENT),
         )
         if not skip_search and any(a.op in SEARCH_OPS for a in round_actions):
             request.pop(rq.K_BLOCKED_SINCE, None)  # got past search: the engines are back
@@ -461,6 +465,26 @@ async def _edit(
         item, request, plan, plan_failed, declined_rows, asks, outcomes, report, rounds,
         original, slides, ids, caption, pin, new_notes, llm, settings,
     )
+
+
+def _with_operator_photo(item: Item, attachment: str | None, slides: Sequence[dict]) -> dict | None:
+    """``item.extracted`` plus the operator's photo, when a slide now uses it and the pool does
+    not list it yet, so a later regenerate can keep it by index; else None."""
+    if not attachment:
+        return None
+    bg = [s.get("bg") for s in slides]
+    if attachment not in {s.get("image") for s in slides} | {b.get("image") for b in bg if isinstance(b, dict)}:
+        return None
+    extracted = dict(item.extracted or {})
+    pool = list(extracted.get("image_descriptions") or [])
+    if any(isinstance(d, dict) and d.get("path") == attachment for d in pool):
+        return None
+    pool.append({
+        "path": attachment, "description": OPERATOR_PHOTO_DESCRIPTION, "usable": "hero",
+        "why": "sent by the operator", "operator": True,
+    })
+    extracted["image_descriptions"] = pool
+    return extracted
 
 
 def _change_notes(outcomes: Sequence[Outcome], pin: str | None, old_pin: str | None) -> list[str]:
@@ -517,6 +541,8 @@ async def _persist(
         fields["research"] = research
     if slides_changed:
         fields["slides"] = slides
+        if extracted := _with_operator_photo(item, request.get(rq.K_ATTACHMENT), slides):
+            fields["extracted"] = extracted
     if caption_changed:
         fields["caption"] = caption
     if theme_changed:

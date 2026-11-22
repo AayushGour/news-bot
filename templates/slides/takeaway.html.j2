@@ -1,2 +1,3 @@
+{% import 'elements.html.j2' as el %}
 <h2>{{ s.headline }}</h2>
-{% if s.sub %}<div class="sub">{{ s.sub }}</div>{% endif %}
+{{ el.sub(s) }}

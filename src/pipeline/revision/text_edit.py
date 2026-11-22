@@ -37,6 +37,7 @@ from ..budget import (
     pack,
 )
 from ..deck_shape import CLOSING_TYPES, SLIDE_TYPES
+from ..elements import BG_KEY
 from ..rich_text import migrate_slide
 from ..integrity import check_deck, slide_backed, typed_numbers_in, unbacked_figures
 from ..stages.compose import (
@@ -67,7 +68,7 @@ MATERIAL_BUDGET_CHARS = 12_000
 #: Editorial: sampling temperature for a surgical edit (compose's retry uses 0.4).
 EDIT_TEMPERATURE = 0.2
 #: Fields the model never sees and never gets to set; reattached from the original.
-_UNSENT_FIELDS = (IMAGE_KEY, IMAGE_MODE_KEY, "logo")
+_UNSENT_FIELDS = (IMAGE_KEY, IMAGE_MODE_KEY, "logo", BG_KEY)
 #: Per-type fields that are researched DATA, not prose (D276): the model may not
 #: change them, so they are restored from the original after every edit (the same
 #: set compose restores from the research note, ``_restore_repo_facts``).

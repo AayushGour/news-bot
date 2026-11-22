@@ -425,15 +425,18 @@ def test_the_shared_wrapper_template_only_reads_common_fields():
     import re
     from pathlib import Path
 
+    from pipeline.elements import BG_KEY
     from pipeline.stages.compose import _COMMON_FIELDS
 
-    derived_from = {"image_uri": "image", "logo_uri": "logo"}
+    # bg_tone/bg_uri are derived by with_image_uris from the operator-set ``bg`` (T384e):
+    # not a model field (so not in _COMMON_FIELDS) but legal for the shared wrapper.
+    derived_from = {"image_uri": "image", "logo_uri": "logo", "bg_tone": BG_KEY, "bg_uri": BG_KEY}
     field_access = re.compile(r"(?<![\w.])s\.([A-Za-z_][A-Za-z0-9_]*)")
 
     path = Path(__file__).resolve().parents[2] / "templates" / "base.html.j2"
     source = path.read_text()
     used = {derived_from.get(f, f) for f in field_access.findall(source)}
-    legal = set(_COMMON_FIELDS) | {"headline", "type"}
+    legal = set(_COMMON_FIELDS) | {"headline", "type", BG_KEY}
     undeclared = used - legal
     assert not undeclared, (
         f"base.html.j2 reads {undeclared} unconditionally, but it renders "
@@ -2922,6 +2925,104 @@ async def test_regen_prompt_fits_num_ctx_good(fake_llm, settings, note_chars):
     limit = (settings.num_ctx_good - RESERVED_TOKENS) * CHARS_PER_TOKEN
     assert used <= limit, (used, limit)
     assert marker_present(fake_llm.calls[-1].user)  # both were actually cut
+
+
+def _usable_images(n: int, desc_chars: int = 40) -> list[dict]:
+    return [
+        {"path": f"/tmp/img{i}.png", "usable": "hero", "description": f"img{i}".ljust(desc_chars, "d")}
+        for i in range(n)
+    ]
+
+
+async def test_listing_holds_at_most_max_prompt_images(fake_llm, settings):
+    from pipeline.stages.compose import MAX_PROMPT_IMAGES
+
+    fake_llm.queue(_doc())
+    await compose(_item(extracted={"image_descriptions": _usable_images(MAX_PROMPT_IMAGES + 2)}),
+                  fake_llm, settings)
+    user = fake_llm.calls[-1].user
+    last = MAX_PROMPT_IMAGES - 1
+    assert f"[{last}] rating=hero" in user and f"[{last + 1}] rating=hero" not in user
+    assert f"img{last}" in user and f"img{last + 1}" not in user
+
+
+async def test_listing_truncates_long_image_descriptions(fake_llm, settings):
+    from pipeline.stages.compose import MAX_IMAGE_DESCRIPTION_CHARS
+
+    long = {"path": "/tmp/long.png", "usable": "hero", "description": "x" * 5000}
+    fake_llm.queue(_doc())
+    await compose(_item(extracted={"image_descriptions": [long]}), fake_llm, settings)
+    user = fake_llm.calls[-1].user
+    assert "x" * MAX_IMAGE_DESCRIPTION_CHARS in user
+    assert "x" * (MAX_IMAGE_DESCRIPTION_CHARS + 1) not in user
+
+
+async def test_cap_never_drops_operator_or_researched_photos(fake_llm, settings):
+    """Album images fill the cap first in the stored order; the operator's photo and the
+    researched background are appended later, so they must be offered before the cap."""
+    from pipeline.stages.compose import MAX_PROMPT_IMAGES
+
+    operator = {"path": "/tmp/op.png", "usable": "hero", "description": "operator photo",
+                "why": "sent by the operator", "operator": True}
+    background = {"path": "/tmp/bg.png", "usable": "background", "description": "Researched photograph: x",
+                  "why": "found", "researched": True}
+    album = _usable_images(MAX_PROMPT_IMAGES + 2)
+    fake_llm.queue(_doc())
+    await compose(_item(extracted={"image_descriptions": album + [operator, background]}),
+                  fake_llm, settings)
+    user = fake_llm.calls[-1].user
+    assert "[0] rating=hero — operator photo" in user
+    assert "Researched photograph: x" in user
+    assert f"[{MAX_PROMPT_IMAGES - 1}] rating=hero" in user
+
+
+def test_listing_is_counted_in_the_regen_budget(settings):
+    """The listing is in every compose prompt, so the notes/deck pool must shrink
+    by its length. Dropping it from the fixed part makes the pool too big."""
+    from pipeline.budget import CHARS_PER_TOKEN
+    from pipeline.stages.compose import _regen_budgets, images_block, prompt_images
+
+    notes = [{"name": f"r{i}", "claim": "c", "detail": "d" * 900, "sources": [f"https://a/{i}"]}
+             for i in range(3)]
+    base = _regen_item(intent="list", research=notes, brief="B" * 3000, regen_note="shorten")
+    with_images = _regen_item(intent="list", research=notes, brief="B" * 3000, regen_note="shorten",
+                              extracted={"image_descriptions": _usable_images(4, desc_chars=300)})
+    listing = images_block(prompt_images(with_images))
+    assert listing
+
+    def pool(item):
+        return sum(_regen_budgets(settings, item))
+
+    assert pool(base) - pool(with_images) >= len(listing) - CHARS_PER_TOKEN
+
+
+@pytest.mark.xfail(strict=True, reason=(
+    "T384g finding: the worst-case regen prompt overshoots num_ctx_good by ~420-510 chars "
+    "even with ZERO images, once the 4096-char operator note is present (scaffold margin / "
+    "pack overhead). Pending architect decision; _REGEN_SCAFFOLD_CHARS cannot move without "
+    "changing no-image regen budgets."))
+async def test_regen_prompt_with_max_images_fits_num_ctx_good(fake_llm, settings):
+    """Worst-case list regen with MAX_PROMPT_IMAGES full listings: SYSTEM + prompt + flat
+    schema (what ac6 measures) must stay inside num_ctx_good."""
+    import json
+
+    from pipeline.budget import CHARS_PER_TOKEN, RESERVED_TOKENS
+    from pipeline.stages.compose import MAX_PROMPT_IMAGES, SLIDES_SCHEMA_FLAT, SYSTEM
+
+    notes = [{"name": f"r{i}", "claim": "c", "detail": "d" * 9000, "sources": [f"https://a/{i}"],
+              "owner": "o", "url": f"https://github.com/o/r{i}"} for i in range(15)]
+    deck = [{"type": "repo", "owner": "o", "name": f"r{i}", "sub": "s" * 100,
+             "bullets": ["b" * 60] * 4} for i in range(10)]
+    fake_llm.queue(_doc())
+    await compose(
+        _regen_item(intent="list", research=notes, slides=deck, brief="B" * 3000,
+                    regen_note="shorten slide 3",
+                    extracted={"image_descriptions": _usable_images(MAX_PROMPT_IMAGES, desc_chars=3000)}),
+        fake_llm, settings)
+    user = fake_llm.calls[-1].user
+    assert f"[{MAX_PROMPT_IMAGES - 1}] rating=hero" in user
+    chars = len(SYSTEM) + len(user) + len(json.dumps(SLIDES_SCHEMA_FLAT))
+    assert chars <= (settings.num_ctx_good - RESERVED_TOKENS) * CHARS_PER_TOKEN, chars
 
 
 async def test_first_compose_list_notes_budget_is_unchanged(fake_llm, settings):

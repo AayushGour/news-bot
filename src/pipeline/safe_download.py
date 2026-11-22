@@ -234,6 +234,10 @@ def _decode(blob: bytes) -> Downloaded | Refusal:
     return Downloaded(blob, fmt, width, height)
 
 
+#: The one decoder, public: the operator's photo reply verifies a Telegram file with it too.
+decode_image = _decode
+
+
 @dataclass(frozen=True)
 class Policy:
     """What one kind of fetch accepts. The guards (address, redirects, streaming) are shared."""

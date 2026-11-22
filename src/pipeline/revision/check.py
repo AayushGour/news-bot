@@ -48,13 +48,14 @@ from typing import Any
 
 from ..budget import data_block, data_block_rule
 from ..coverage import judge_uncovered
+from ..elements import BG_KEY
 from .model import IMAGE_KEY, NoteRefs, Op, Outcome, OutcomeCode
 
 log = logging.getLogger(__name__)
 
 #: Keys whose values are local paths or layout numbers, never prose. They stay
 #: out of the judge's input (D262: no local path reaches a prompt).
-_NON_PROSE_KEYS = frozenset({IMAGE_KEY, "image_mode", "image_uri", "logo", "logo_uri", "pct"})
+_NON_PROSE_KEYS = frozenset({IMAGE_KEY, "image_mode", "image_uri", "logo", "logo_uri", "pct", BG_KEY})
 
 #: An outcome that means the action really ran.
 _ACTED_CODES = frozenset({OutcomeCode.APPLIED})

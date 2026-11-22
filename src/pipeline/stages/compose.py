@@ -28,6 +28,7 @@ from ..budget import (
     pack,
 )
 from ..conversation import NeedsInput
+from ..elements import BG_KEY, ELEMENTS, IMAGE_MODES, PRESETS
 from ..deck_shape import CLOSING_TYPES, MAX_SLIDES, MIN_SLIDES, SLIDE_TYPES  # noqa: F401  (re-exported)
 from ..rich_text import (
     BODY_MAX_CHARS,
@@ -60,8 +61,19 @@ _INLINE_HASHTAG = re.compile(r"#([A-Za-z][A-Za-z0-9_]*)")
 #: see compose()'s ``item.intent != "list"`` gate below.
 MAX_PROMPT_SOURCE_URLS = 8
 
-#: How a reusable image may be placed on a slide.
-IMAGE_MODES = ["hero", "inset", "background"]
+#: How many usable images the prompt offers the model, by index. Editorial, not
+#: a platform limit (a Telegram album can carry 10 media). It bounds the
+#: AVAILABLE IMAGES listing's share of the regen prompt budget; 8 is a judgement
+#: call, not measured from real post sizes. Changing it changes only how many
+#: images a deck may pick from.
+MAX_PROMPT_IMAGES = 8
+
+#: Per-image description chars in the listing. Editorial: a description is the
+#: vision transcript plus a one-sentence summary, and is otherwise unbounded. The
+#: fixed prompt already fills ~16k of the ~28.7k-char num_ctx_good budget, so
+#: an unbounded listing overflows even when the notes/deck pool is zero. 500
+#: leaves room for MAX_PROMPT_IMAGES full listings beside a 4096-char note.
+MAX_IMAGE_DESCRIPTION_CHARS = 500
 
 #: Visual treatments the composer may choose between, matched to story character.
 THEMES = ["signal", "newsprint", "blockprint", "aurora"]
@@ -201,22 +213,8 @@ TABLE_TYPES = ("facts", "compare")
 #: discriminated rather than just gated: a "compare" slide cannot carry
 #: "series" or "stars", because those names never appear here for "compare".
 SLIDE_TYPE_FIELDS: dict[str, tuple[str, ...]] = {
-    "hook": ("sub",),
-    "point": ("bullets", "stat", "sub"),
-    "facts": ("rows", "left_title", "right_title", "sub"),
-    "kpi": ("tiles",),
-    "chart": ("series", "unit", "caption"),
-    "notes": ("body", "caption"),
-    "code": ("code", "lang", "caption"),  # legacy (T362): stored decks only
-    "flow": ("steps",),
-    "compare": ("rows", "left_title", "right_title"),
-    "quote": ("quote", "attribution"),
-    "photo": ("caption",),
-    "repo": ("owner", "name", "url", "stars", "language", "sub", "bullets", "logo"),
-    "links": ("links", "sub"),
-    "takeaway": ("sub",),
-    "sources": ("urls",),
-    "follow": ("sub",),
+    kind: tuple(field for element in names for field in ELEMENTS[element])
+    for kind, names in PRESETS.items()
 }
 
 for _kind, _body in REQUIRED_BODY_FIELDS.items():
@@ -642,7 +640,7 @@ async def compose(item: Item, llm, settings=None) -> dict:
 
     source_urls = research_source_urls(item.research)
 
-    images = usable_images(item)
+    images = prompt_images(item)
     parts = []
 
     # Off by default until the eval says it helps. Prose rules in this prompt
@@ -661,12 +659,9 @@ async def compose(item: Item, llm, settings=None) -> dict:
         parts.append(block(item.intent, item.raw_text or ""))
 
     parts.append(f"BRIEF:\n{item.brief}")
-    if images:
-        listing = "\n".join(
-            f"[{i}] rating={img['usable']} — {img['description']}"
-            for i, img in enumerate(images)
-        )
-        parts.append(f"AVAILABLE IMAGES:\n{listing}")
+    images_part = images_block(images)
+    if images_part:
+        parts.append(images_part)
     if source_urls and item.intent != "list":
         # A list item's notes carry their own "url" field, restated in full
         # by _notes_block below — this flat, truncated-at-8 list would only
@@ -979,7 +974,7 @@ PREVIOUS_DECK_BUDGET_SHARE = 0.4
 #: file path (enumerate_items._attach_logos) — an OS username and layout the
 #: model neither needs nor should echo. ``image`` is handled separately (it
 #: becomes a listing index). Model-authored path validation is T308.
-_PREVIOUS_DECK_DROPPED_FIELDS = frozenset({"logo"})
+_PREVIOUS_DECK_DROPPED_FIELDS = frozenset({"logo", BG_KEY})
 #: Series points carry a renderer-computed ``pct`` (normalise_slides), not
 #: model-authored; enumerate_claims excludes it for the same reason.
 _PREVIOUS_DECK_DROPPED_POINT_FIELDS = frozenset({"pct"})
@@ -1025,6 +1020,7 @@ def _regen_budgets(settings, item: Item) -> tuple[int, int]:
     fixed = (
         len(SYSTEM) + len(json.dumps(SLIDES_SCHEMA_FLAT)) + len(item.brief or "")
         + len(item.regen_note or "")  # T301: an operator note can be 4096 chars (Telegram limit)
+        + len(images_block(prompt_images(item)))  # the listing is in every compose prompt
         + _REGEN_SCAFFOLD_CHARS
     )
     reserved = RESERVED_TOKENS + -(-fixed // CHARS_PER_TOKEN)
@@ -1113,6 +1109,31 @@ def usable_images(item: Item) -> list[dict]:
         if described.get("usable") in IMAGE_MODES and described.get("path"):
             out.append(described)
     return out
+
+
+def prompt_images(item: Item) -> list[dict]:
+    """The images the model may pick by index: ``usable_images`` capped at
+    MAX_PROMPT_IMAGES. The listing, the regen budget and the index-to-path map
+    in normalise_slides all read this one list, so an index the model sees is
+    the index that resolves. Deliberate picks (the operator's photo, the
+    researched background) are offered first, so the cap never drops them."""
+    usable = usable_images(item)
+    deliberate = [d for d in usable if d.get("operator") or d.get("researched")]
+    rest = [d for d in usable if not (d.get("operator") or d.get("researched"))]
+    return (deliberate + rest)[:MAX_PROMPT_IMAGES]
+
+
+def images_block(images: list[dict]) -> str:
+    """The AVAILABLE IMAGES prompt part, or "" when there is nothing to offer.
+    The one place this listing is built; its format is pinned by the
+    first-compose fingerprint in tests/revision/test_text_edit.py."""
+    if not images:
+        return ""
+    listing = "\n".join(
+        f"[{i}] rating={img['usable']} — {img['description'][:MAX_IMAGE_DESCRIPTION_CHARS]}"
+        for i, img in enumerate(images)
+    )
+    return f"AVAILABLE IMAGES:\n{listing}"
 
 
 def _cap_items(kind: str, field: str, raw: list, cap: int, clean) -> list:
