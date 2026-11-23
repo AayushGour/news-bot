@@ -147,3 +147,5 @@
   - `pytest -q`: 4660 passed before the fix; tester PASS (logs/tester.md#T383).
 - 2026-11-20 [T384] architect design returned (design/T384-element-slides.md); board split T384a-j; D317-D322 recorded; awaiting user go + open questions
 - 2026-11-22 [T384] element slides done: T384a-h,j tester PASS (suite 4758 passed, golden 24, e2e 16); T384i deferred by user; T385 follow-up (scaffold margin); awaiting user OK to commit/deploy
+- 2026-11-23 [T387] compose restart: unless-stopped -> always (app, dashboard, searxng); docker update --restart always on live pipeline-app/dashboard/searxng/minio, no restart (StartedAt unchanged); compose config -q ok; docs/architecture.md + docker-everything.md updated. Docker Desktop AutoStart=false flagged to user
+- 2026-11-23 [T386] channels table + /addchannel,/channels; senior-dev -> reviewer PASS (sec) -> nit \d{1,19} fixed by orchestrator -> tester PASS (logs/tester.md#T386), board done

@@ -41,7 +41,12 @@ async def _instant():
 
 
 class FakeListener:
+    watched: set = set()
+
     def __init__(self, *a, **k):
+        pass
+
+    async def load(self):
         pass
 
     def register(self):

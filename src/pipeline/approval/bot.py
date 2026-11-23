@@ -702,15 +702,46 @@ async def _say(answer: Any, text: str) -> None:
 # ---------------------------------------------------------------- wiring
 
 
+#: /channels buttons: "chx:{chat id}" removes that channel.
+REMOVE_CHANNEL = "chx"
+_CHANNEL_ID_RE = re.compile(r"-?\d{1,19}")
+
+
+async def channels_view(listener: Any) -> tuple[str, Any]:
+    """The /channels text and its keyboard: one removal button per channel."""
+    rows = await listener.channels()
+    if not rows:
+        return "I'm not watching any channels. /addchannel @name to add one.", None
+    text = "I watch these channels:\n" + "\n".join(f"• {r['title']} — {r['chat_id']}" for r in rows)
+    return text, to_markup([[(f"✕ {r['title'][:30]}", f"{REMOVE_CHANNEL}:{r['chat_id']}")] for r in rows])
+
+
+async def handle_channel_callback(callback: Any, listener: Any) -> str | None:
+    """A ✕ button: stop watching, answer the tap, redraw the list. None if not ours."""
+    kind, _, raw = (getattr(callback, "data", "") or "").partition(":")
+    if kind != REMOVE_CHANNEL or listener is None or not _CHANNEL_ID_RE.fullmatch(raw):
+        return None
+    removed = await listener.remove(int(raw))
+    await callback.answer("Stopped watching." if removed else "Already removed.")
+    text, markup = await channels_view(listener)
+    try:
+        await callback.message.edit_text(text, reply_markup=markup)
+    except Exception as exc:  # cosmetic
+        log.debug("channel list not redrawn (%s)", type(exc).__name__)
+    return REMOVE_CHANNEL
+
+
 def register_approval(
     dispatcher: Any, db: Database, settings: Any, bot: Any, pending: Pending,
-    channels: Callable[[], Awaitable[str]] | None = None,
+    listener: Callable[[], Any] | None = None,
 ) -> tuple:
     """Attach approval handlers. Returns them so tests can call them directly."""
-    from ..intake.bot_intake import command_word, dm_downloader, handle_dm
+    from ..intake.bot_intake import ADD_CHANNEL, CHANNELS, command_word, dm_downloader, handle_dm
 
     @operator_only(settings)
     async def on_callback(callback: Any) -> str | None:
+        if (done := await handle_channel_callback(callback, listener and listener())):
+            return done
         shown = await dashboard.handle(callback, db, bot, settings.operator_user_id)
         if shown:
             return shown
@@ -739,6 +770,16 @@ def register_approval(
             await dashboard.send(bot, settings.operator_user_id, db)
             return dashboard.STATUS
 
+        # Channel management, like /status, answers nothing and consumes nothing.
+        text = (getattr(message, "text", None) or "").strip()
+        if listener is not None and command_word(text) in (CHANNELS, ADD_CHANNEL):
+            if command_word(text) == ADD_CHANNEL:
+                await message.answer(await listener().add(text.partition(" ")[2]))
+            else:
+                view, markup = await channels_view(listener())
+                await message.answer(view, reply_markup=markup)
+            return CHANNELS
+
         # A photo replying to an item's preview is a revision, not a new item. Anything else with
         # a photo (not addressed to an item) falls through to intake unchanged.
         if (done := await handle_photo_reply(message, db, settings, bot, pending, dm_downloader(bot))):
@@ -762,7 +803,7 @@ def register_approval(
             await message.answer(text)
 
         return await handle_dm(message, db, settings, download=dm_downloader(bot),
-                               reply=reply, channels=channels)
+                               reply=reply)
 
     if dispatcher is not None:
         dispatcher.callback_query.register(on_callback)

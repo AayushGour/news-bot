@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 from pathlib import Path
 from typing import Any
 
@@ -25,6 +26,22 @@ BACKFILL_LIMIT = 20
 #: 686-691 sent their .mp4 to vision, it failed, and the post lost its picture.
 VIDEO_SUFFIXES = (".mp4", ".mov", ".webm", ".mkv")
 FRAME_TIMEOUT_S = 60
+
+UNNAMED = "(name unavailable: not joined, or a wrong id?)"
+
+#: /addchannel input (length is bounded by the patterns): strictly @name, a t.me/name link (a /123 post suffix is dropped), or an id.
+_NAME = r"([A-Za-z0-9_]{4,32})"
+_HANDLE = re.compile(rf"@{_NAME}")
+_LINK = re.compile(rf"https?://(?:www\.)?t\.me/{_NAME}(?:/\d+)?/?")
+_INVITE = re.compile(r"https?://(?:www\.)?t\.me/(?:\+|joinchat/)")
+_NUMERIC = re.compile(r"-?\d{1,19}")
+
+BAD_REF = "Send /addchannel followed by @name, a t.me/name link, or a numeric channel id."
+INVITE_REFUSED = ("That is a private invite link. Join it with the reader account first, "
+                  "then /addchannel <id>.")
+NOT_FOUND = ("I couldn't find that channel. If it is private, join it with the reader "
+             "account first, then /addchannel <id>.")
+NOT_A_CHANNEL = "That is not a channel or group I can watch."
 
 
 async def video_frame(video: Path) -> Path | None:
@@ -74,6 +91,7 @@ class ChannelListener:
         self.db = db
         self.client = client
         self.settings = settings
+        self.watched: set[int] = set()
 
     async def ingest(self, message: Any) -> int | None:
         if not is_usable(message):
@@ -106,27 +124,71 @@ class ChannelListener:
                      item_id, fields["source_chat_id"])
         return item_id
 
-    async def describe(self) -> str:
-        """The /channels reply: each watched channel's name and id."""
-        lines = []
-        for chat_id in self.settings.channel_ids:
-            try:
-                title = (await self.client.get_entity(chat_id)).title
-            except Exception:
-                title = "(name unavailable: not joined, or a wrong id?)"
-            lines.append(f"• {title} — {chat_id}")
-        if not lines:
-            return "I'm not watching any channels (CHANNEL_IDS is empty)."
-        return "I watch these channels:\n" + "\n".join(lines)
+    async def load(self) -> None:
+        """Startup: CHANNEL_IDS seeds the table once; from then on the table decides."""
+        await self.db.seed_channels(self.settings.channel_ids)
+        self.watched = {c["chat_id"] for c in await self.db.list_channels()}
+
+    async def channels(self) -> list[dict]:
+        """Watched channels; a seeded one with no title yet gets its name looked up."""
+        rows = await self.db.list_channels()
+        for row in rows:
+            if not row["title"]:
+                try:
+                    row["title"] = (await self.client.get_entity(row["chat_id"])).title
+                    await self.db.set_channel_title(row["chat_id"], row["title"])
+                except Exception:
+                    row["title"] = UNNAMED
+        return rows
+
+    async def add(self, text: str) -> str:
+        """The /addchannel reply. Joins a public channel with the reader account and starts
+        watching from its latest post. Replies carry no exception text."""
+        text = text.strip()
+        if _INVITE.match(text):
+            return INVITE_REFUSED
+        if m := (_HANDLE.fullmatch(text) or _LINK.fullmatch(text)):
+            target: str | int = m.group(1)
+        elif _NUMERIC.fullmatch(text):
+            target = int(text)
+        else:
+            return BAD_REF
+        try:
+            entity = await self.client.get_entity(target)
+        except Exception:
+            return NOT_FOUND
+        if not (getattr(entity, "broadcast", False) or getattr(entity, "megagroup", False)):
+            return NOT_A_CHANNEL
+        from telethon.utils import get_peer_id
+
+        chat_id, title = get_peer_id(entity), entity.title
+        if chat_id in self.watched:
+            return f"Already watching {title}."
+        try:
+            from telethon.tl.functions.channels import JoinChannelRequest
+
+            await self.client(JoinChannelRequest(entity))
+            latest = await self.client.get_messages(entity, limit=1)
+        except Exception as exc:
+            log.warning("could not join %s: %s", chat_id, exc)
+            return f"Couldn't join {title} ({type(exc).__name__})."
+        await self.db.add_channel(chat_id, title, latest[0].id if latest else 0)
+        self.watched.add(chat_id)
+        return f"Now watching {title}, from its next post."
+
+    async def remove(self, chat_id: int) -> bool:
+        self.watched.discard(chat_id)
+        return await self.db.remove_channel(chat_id)
 
     async def backfill(self, limit: int | None = None) -> int:
         """Replay messages posted while the process was down."""
         limit = limit if limit is not None else getattr(
             self.settings, "backfill_limit", BACKFILL_LIMIT)
         total = 0
-        for chat_id in self.settings.channel_ids:
+        for row in await self.db.list_channels():
+            chat_id = row["chat_id"]
             try:
-                last_seen = await self.db.max_source_msg_id(chat_id)
+                last_seen = max(await self.db.max_source_msg_id(chat_id), row["since_msg_id"])
                 messages = await self.client.get_messages(chat_id, limit=limit)
             except Exception as exc:
                 log.warning("backfill failed for %s: %s", chat_id, exc)
@@ -145,11 +207,14 @@ class ChannelListener:
         return total
 
     def register(self) -> None:
-        """Subscribe to live messages on the configured channels."""
+        """Subscribe to live messages; the watched set is checked per message so a
+        /addchannel or removal applies at once, without a restart."""
         from telethon import events
 
-        @self.client.on(events.NewMessage(chats=list(self.settings.channel_ids)))
+        @self.client.on(events.NewMessage())
         async def _on_new_message(event: Any) -> None:  # pragma: no cover - needs network
+            if event.chat_id not in self.watched:
+                return
             try:
                 await self.ingest(event.message)
             except Exception:

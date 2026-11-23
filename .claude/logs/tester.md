@@ -3710,3 +3710,14 @@ Note (non-blocking): a DM with media plus a >=40-char caption matching a recent 
   - s1 compose: fake LLM picks album image 1 hero on a point slide -> slide has image+hero, HTML `class="photo hero"` + file uri, no has-bg. s2 "dark background on slide 2" -> bg {tone:dark}, no planner call, `tone-dark` only on slide 2. s3 "background photo of Jensen Huang on slide 1" -> actions [replace_image applied, set_background applied], bg.image inside media_dir, image field removed, HTML `class="bg"`+uri+has-bg. s4 photo reply "bg slide 3" (real register_approval handler) -> op_ file, revise set_background {image: att}, operator entry in image_descriptions (pool 3 album + 1), later regen prompt has "[0] rating=hero — operator photo"; also "slide 2" -> inset. s5 doodle inset drawn (HTML + PNG differs from the same deck without image), tone ignored on doodle. s6 "shorten slide 2" keeps bg dark even when the fake model returns bg light. s7 pre-T384 golden deck (tests/golden) re-rendered on signal + doodle == golden PNGs pixel-exact. s8 usage.md rows: light, remove, dark photo (own image), `background 3` reply, `<id>: slide 3` prefix, no caption hint, too-small refused, nothing saved.
   - Mutation (scratchpad copy only, repo untouched): revise passes attachment=None -> 4 failed (test_4, test_4b, both test_8 caption); base.html drops tone class -> 3 failed (s2, s6, s8 dark photo); prompt_images puts operator last -> first run survived (album empty in s4), test strengthened with a 3-image album, re-run -> test_4 FAILED. Mutations never touched the repo.
   - docs/usage.md: 2 table cells clarified (dark photo background source order + not-found; `slide 3` on hook = backdrop).
+
+## T386
+- 2026-11-23 [T386] PASS. Added tests/test_t386_blackbox.py (26 tests, fake Telethon + real bot handlers + real ChannelListener.register() live handler + temp DB): AC1-6 green; docs/usage.md "Adding a channel" + docs/setup.md match behaviour (no wording change needed).
+```
+$ .venv/bin/python -m pytest -q -p no:cacheprovider tests/test_t386_blackbox.py
+26 passed in 1.35s
+$ .venv/bin/python -m pytest -q -p no:cacheprovider
+4842 passed, 44 skipped, 24 deselected, 3 xfailed, 58 warnings in 190.37s (0:03:10)
+$ .venv/bin/ruff check src tests
+All checks passed!
+```

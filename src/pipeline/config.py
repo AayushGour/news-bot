@@ -456,7 +456,6 @@ class Settings:
         "TELEGRAM_API_HASH",
         "TELEGRAM_BOT_TOKEN",
         "OPERATOR_USER_ID",
-        "CHANNEL_IDS",
     )
 
     #: Additionally required before anything can actually be published.

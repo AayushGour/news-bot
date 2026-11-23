@@ -5,7 +5,7 @@ goes wrong.
 
 ## Getting work in
 
-**Watched channel** — anything posted to a `CHANNEL_IDS` channel is ingested
+**Watched channel** — anything posted to a channel on your `/channels` list is ingested
 automatically. On reconnect the listener backfills what it missed, so an
 outage delays posts rather than losing them. The article a post links to is
 its main source, as with a link you DM, so a story too new for other coverage
@@ -314,29 +314,24 @@ continuation of a failing one.
 
 ## Adding a channel
 
-1. **Join the channel** with the Telegram account the worker reads through
-   (the one that logged in during setup, not the bot). Live posts arrive only
-   from channels that account has joined.
-2. **Find its id.** Open the channel at web.telegram.org/k: the address ends in
-   `#-1526709058`; insert `100` after the minus to get `-1001526709058`. Or
-   forward one of its posts to @RawDataBot and read `forward_from_chat.id`.
-3. **Add it to `.env`**, comma-separated, and restart:
+Channels are managed from the bot chat; there is no setting to edit.
 
-   ```
-   CHANNEL_IDS=-1001526709058,-100XXXXXXXXXX
-   ```
+- `/addchannel @name` (or `https://t.me/name`, or a numeric id such as
+  `-1001526709058`) joins a public channel with the reader account and starts
+  watching it. It starts from the next post: nothing already published is
+  pulled in.
+- `/channels` lists what is watched. Tap **✕** beside a channel to stop
+  watching it.
 
-   ```bash
-   docker compose up -d app
-   ```
+Changes apply immediately, no restart. A private invite link (`t.me/+...`) is
+refused: join the channel with the reader account yourself, then send
+`/addchannel <id>` (the id is in `/channels` once added, or from
+@RawDataBot's `forward_from_chat.id`). Users, bots and unknown names are
+refused too.
 
-On start the worker backfills up to `BACKFILL_LIMIT` (default 20) recent posts
-from a channel it has never seen, and each one becomes an item for your review.
-Set `BACKFILL_LIMIT=3` for that restart if you do not want twenty, and take the
-line out again afterwards: the same limit caps catch-up after downtime.
-
-Check: send `/channels` to the bot. A wrong id, or a channel the account has
-not joined, shows "name unavailable" there and logs `backfill failed for <id>`.
+An older `CHANNEL_IDS` line in `.env` is read once, on the first start after
+upgrading, to fill the list; after that the bot's list is the only source, so
+a channel you remove stays removed.
 
 ## Priority and ordering
 

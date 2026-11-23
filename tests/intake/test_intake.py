@@ -178,6 +178,7 @@ async def test_backfill_ingests_only_messages_newer_than_the_high_water_mark(db,
     await db.insert_item(
         source="channel", source_chat_id=-1001526709058, source_msg_id=5, raw_text="old"
     )
+    await db.seed_channels(settings.channel_ids)
     client = FakeTelethon([_tg_message(i) for i in (7, 6, 5, 4)])
 
     ingested = await ChannelListener(db, client, settings).backfill()
@@ -189,6 +190,7 @@ async def test_backfill_ingests_only_messages_newer_than_the_high_water_mark(db,
 
 async def test_backfill_is_safe_to_run_repeatedly(db, settings):
     """Restart replay must not duplicate. This is what the UNIQUE index is for."""
+    await db.seed_channels(settings.channel_ids)
     client = FakeTelethon([_tg_message(i) for i in (3, 2, 1)])
     listener = ChannelListener(db, client, settings)
 
@@ -246,32 +248,6 @@ async def test_start_lists_only_commands_that_work(db, settings):
     assert all(f"/{name}" in replies[0] for name, _ in MENU)
 
 
-async def test_channels_command_replies_with_the_watched_channels(db, settings):
-    replies = []
-
-    async def channels():
-        return "I watch these channels:\n• The Hacker News — -1001"
-
-    await handle_dm(_message(text="/channels@news_pi_ai_bot"), db, settings,
-                    reply=lambda t: _collect(replies, t), channels=channels)
-    assert replies == ["I watch these channels:\n• The Hacker News — -1001"]
-    assert await db.list_by_status(Status.INGESTED) == []
-
-
-async def test_channels_reaches_the_listener_through_the_bot(db, settings):
-    replies = []
-    message = _message(text="/channels")
-    message.answer = lambda t: _collect(replies, t)
-
-    async def channels():
-        return "listed"
-
-    _, on_message = register_approval(None, db, settings, SimpleNamespace(), Pending(),
-                                      channels=channels)
-    await on_message(message)
-    assert replies == ["listed"]
-
-
 async def test_a_command_is_not_taken_as_a_waiting_items_answer(db, settings):
     """T378 review: with one item waiting on a question, /channels resumed it
     with "/channels" as the operator's steer and the list was never sent."""
@@ -281,16 +257,17 @@ async def test_a_command_is_not_taken_as_a_waiting_items_answer(db, settings):
     await db.transition(i, Status.NEEDS_INPUT, {"question": "Which one?"})
     replies = []
     message = _message(text="/channels")
-    message.answer = lambda t: _collect(replies, t)
+    message.answer = lambda t, **kw: _collect(replies, t)
 
-    async def channels():
-        return "listed"
+    class Listener:
+        async def channels(self):
+            return []
 
     assert await handle_answer(message, db, settings) is None
     _, on_message = register_approval(None, db, settings, SimpleNamespace(), Pending(),
-                                      channels=channels)
+                                      listener=Listener)
     await on_message(message)
-    assert replies == ["listed"]
+    assert replies and "not watching" in replies[0]
     item = await db.get_item(i)
     assert item.status == Status.NEEDS_INPUT and not item.answer
 
@@ -299,21 +276,6 @@ async def test_post_with_nothing_waiting_says_so(db, settings):
     replies = []
     await handle_dm(_message(text="/post"), db, settings, reply=lambda t: _collect(replies, t))
     assert replies == ["Nothing is waiting on a question right now."]
-
-
-async def test_describe_names_each_channel_and_flags_an_unreachable_one(db):
-    class Client:
-        async def get_entity(self, chat_id):
-            if chat_id == -1002:
-                raise ValueError("Could not find the input entity")
-            return SimpleNamespace(title="The Hacker News")
-
-    listener = ChannelListener(db, Client(), SimpleNamespace(channel_ids=(-1001, -1002)))
-    text = await listener.describe()
-    assert "The Hacker News — -1001" in text
-    assert "name unavailable" in text and "-1002" in text
-    empty = ChannelListener(db, Client(), SimpleNamespace(channel_ids=()))
-    assert "CHANNEL_IDS is empty" in await empty.describe()
 
 
 async def test_the_command_menu_is_set_and_a_failure_is_not_fatal(caplog):

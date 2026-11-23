@@ -106,6 +106,17 @@ CREATE TABLE IF NOT EXISTS messages (
   at      TEXT    NOT NULL
 );
 
+-- Watched channels (T386). since_msg_id: a channel added from chat starts "from now",
+-- so backfill must not pull what was posted before it was added.
+CREATE TABLE IF NOT EXISTS channels (
+  chat_id       INTEGER PRIMARY KEY,
+  title         TEXT    NOT NULL DEFAULT '',
+  since_msg_id  INTEGER NOT NULL DEFAULT 0
+);
+
+-- Tiny key/value store; today only "channels_seeded" (CHANNEL_IDS is read once).
+CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+
 CREATE INDEX IF NOT EXISTS idx_messages_item ON messages(item_id, id);
 CREATE INDEX IF NOT EXISTS idx_items_status ON items(status, next_attempt_at);
 CREATE INDEX IF NOT EXISTS idx_items_hash   ON items(text_hash, created_at);
@@ -669,6 +680,39 @@ class Database:
             "SELECT MAX(source_msg_id) AS m FROM items WHERE source_chat_id=?", (chat_id,)
         )
         return (rows[0]["m"] or 0) if rows else 0
+
+    async def seed_channels(self, chat_ids) -> None:
+        """Insert the CHANNEL_IDS env list once. After that the table alone decides, so a
+        channel removed from chat does not come back on restart."""
+        done = await self.conn.execute_fetchall("SELECT 1 FROM meta WHERE key='channels_seeded'")
+        if done:
+            return
+        await self.conn.executemany(
+            "INSERT OR IGNORE INTO channels (chat_id) VALUES (?)", [(c,) for c in chat_ids])
+        await self.conn.execute("INSERT INTO meta (key, value) VALUES ('channels_seeded', '1')")
+        await self.conn.commit()
+
+    async def list_channels(self) -> list[dict]:
+        rows = await self.conn.execute_fetchall(
+            "SELECT chat_id, title, since_msg_id FROM channels ORDER BY rowid")
+        return [dict(r) for r in rows]
+
+    async def add_channel(self, chat_id: int, title: str, since_msg_id: int = 0) -> bool:
+        """False when it was already watched."""
+        cur = await self.conn.execute(
+            "INSERT OR IGNORE INTO channels (chat_id, title, since_msg_id) VALUES (?, ?, ?)",
+            (chat_id, title, since_msg_id))
+        await self.conn.commit()
+        return cur.rowcount == 1
+
+    async def set_channel_title(self, chat_id: int, title: str) -> None:
+        await self.conn.execute("UPDATE channels SET title=? WHERE chat_id=?", (title, chat_id))
+        await self.conn.commit()
+
+    async def remove_channel(self, chat_id: int) -> bool:
+        cur = await self.conn.execute("DELETE FROM channels WHERE chat_id=?", (chat_id,))
+        await self.conn.commit()
+        return cur.rowcount == 1
 
     async def status_counts_since(self, hours: int = 24) -> dict[str, int]:
         """Status histogram over recently created items, for the daily digest."""

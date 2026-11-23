@@ -88,12 +88,13 @@ def looks_truncated(message: Any) -> str | None:
 #: The menu Telegram shows when the operator types "/" (set at startup).
 MENU = (
     ("status", "Posts: processing, pending, complete, rejected"),
-    ("channels", "Channels I watch for stories"),
+    ("channels", "Channels I watch for stories (tap ✕ to remove)"),
+    ("addchannel", "Watch a channel: /addchannel @name"),
     ("help", "What I can do"),
     ("post", "Answer my question: post with what I have"),
     ("drop", "Answer my question: drop the item"),
 )
-CHANNELS = "/channels"
+CHANNELS, ADD_CHANNEL = "/channels", "/addchannel"
 
 #: Reaches here only when no item is waiting on a question (handle_answer runs first).
 NOTHING_WAITING = "Nothing is waiting on a question right now."
@@ -113,7 +114,7 @@ COMMANDS = {
         "Send text, a link, or an image. I research it, write slides, render "
         "them, and send a preview here with Approve / Regenerate / Caption / "
         "Reject.\n\n"
-        "I also watch the configured channel automatically."
+        "I also watch the channels from /channels; add more with /addchannel."
     ),
 }
 
@@ -176,15 +177,9 @@ async def handle_dm(
     settings: Any,
     download: Callable[[Any, Path], Awaitable[list[str]]] | None = None,
     reply: Callable[[str], Awaitable[None]] | None = None,
-    channels: Callable[[], Awaitable[str]] | None = None,
 ) -> int | None:
     """Turn an operator DM into an ``ingested`` item. Returns its id, or None."""
     text = message_text(message)
-
-    if channels is not None and command_word(text) == CHANNELS:
-        if reply:
-            await reply(await channels())
-        return None
 
     # Commands are instructions to the bot, not material to publish.
     canned = command_reply(text)

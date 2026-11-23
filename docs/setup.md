@@ -60,11 +60,10 @@ read arbitrary channels.
 ```
 TELEGRAM_API_ID=...
 TELEGRAM_API_HASH=...
-CHANNEL_IDS=-1001234567890
 ```
 
-`CHANNEL_IDS` is comma-separated. The account must have joined each channel;
-how to find an id is in [usage](usage.md#adding-a-channel).
+Channels to watch are added from the bot chat once it is running
+(`/addchannel`, see [usage](usage.md#adding-a-channel)); the reader account joins them.
 
 First run prompts for your phone number and a login code, then writes
 `secrets/telegram.session` (`TELEGRAM_SESSION_PATH` moves it). **That file is
@@ -418,7 +417,6 @@ Booleans accept `1/true/yes/on`; anything else is false.
 | `TELEGRAM_API_ID`, `TELEGRAM_API_HASH` | — | user-account API app, for reading the channel |
 | `TELEGRAM_BOT_TOKEN` | — | the approval bot; also accepts your DMs |
 | `OPERATOR_USER_ID` | — | the only account allowed to talk to the bot or press buttons |
-| `CHANNEL_IDS` | — | comma-separated channel ids to watch |
 
 ### Optional
 

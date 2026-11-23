@@ -141,7 +141,7 @@ Telegram queues bot updates for 24 h, and Telethon backfills up to
 **Restart and recreate behaviour (the lease).**
 - A graceful stop (`docker compose stop`, `down`) releases the lease, so the next `up` starts immediately.
 - `docker compose restart app` and `docker start pipeline-app` take over at once: the new process sees a fresh lease from the same kind, hostname and pid namespace, which is its own predecessor.
-- A `docker compose up --force-recreate` (new container, new hostname) within 120 s of an *unclean* death (OOM, `kill -9`, Docker Desktop crash) is refused until the old lease goes stale. The container exits non-zero and `restart: unless-stopped` retries, so it self-heals within about two minutes; do not delete the lease to speed it up while anything might still be running.
+- A `docker compose up --force-recreate` (new container, new hostname) within 120 s of an *unclean* death (OOM, `kill -9`, Docker Desktop crash) is refused until the old lease goes stale. The container exits non-zero and `restart: always` retries, so it self-heals within about two minutes; do not delete the lease to speed it up while anything might still be running.
 - Host-side liveness is clock-skew safe: the lease counts as live if either its `heartbeat_at` (VM clock) or the file's mtime (host side of the bind mount) is within 120 s. After a Mac sleep the VM clock can lag; the mtime keeps a live container fenced. A heartbeat more than 300 s in the future is treated as live and logged (`clock skew`); remove the file by hand only once you are sure the owner is gone.
 - Keep the `*.pre-docker-*` fence files (`data/app.db.pre-docker-<ts>`, `secrets/telegram.session.pre-docker-<ts>`) until T355 retires launchd; they are the rollback path.
 

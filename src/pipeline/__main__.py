@@ -349,9 +349,9 @@ async def _run(settings: Settings, stop: asyncio.Event) -> int:
     pending = Pending()
     token_store = TokenStore(settings.db_path.parent / "ig_token.json")
 
-    # /channels asks the listener, which exists by the time polling starts.
+    # /channels and /addchannel use the listener, which exists by the time polling starts.
     register_approval(dispatcher, db, settings, bot, pending,
-                      channels=lambda: listener.describe())
+                      listener=lambda: listener)
 
     registry = build_stage_registry(
         db=db, llm=llm, http=http, settings=settings, bot=bot,
@@ -390,13 +390,14 @@ async def _run(settings: Settings, stop: asyncio.Event) -> int:
         await telethon.disconnect()
         return 1
     listener = ChannelListener(db, telethon, settings)
+    await listener.load()
     listener.register()
 
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGINT, signal.SIGTERM):
         loop.add_signal_handler(sig, stop.set)
 
-    log.info("running — watching %s", list(settings.channel_ids))
+    log.info("running — watching %s", sorted(listener.watched))
     await set_command_menu(bot)
 
     tasks = [
