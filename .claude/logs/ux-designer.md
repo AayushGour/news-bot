@@ -3,3 +3,4 @@
 - 2026-11-07 [T322] dashboard UX audit (Playwright on a private DB copy, 8771) + .claude/design.md spec with 6 build packages UX-1..6, a11y AC; returned to orchestrator
 - 2026-11-07 [T322] rev2: redesigned .claude/design.md as admin-dashboard (app shell, Overview KPIs with DB-sourced queries, tokens light/dark, tables, gallery); re-cut packages UX-1..UX-7 with deps; folded senior-dev contrast/page()/test-string facts
 - 2026-11-20 [T384d] spec appended to design.md (tones, hero, scrim, doodle frame, contact sheet); contrast computed; not browser-rendered; → senior-dev T384e
+- 2026-11-23 [T388] design.md: chat-template draft flow, copy, /templates card, knob cuts (decoration, rule colour), AC; → architect

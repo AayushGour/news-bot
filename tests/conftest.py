@@ -348,3 +348,9 @@ def isolated_lease(tmp_path, monkeypatch):
     the real file would fail whenever the Docker worker is running.
     """
     monkeypatch.setenv("LEASE_PATH", str(tmp_path / "test-worker.lease"))
+
+
+@pytest.fixture(autouse=True)
+def isolated_themes_state(tmp_path, monkeypatch):
+    """No test may read a developer's data/themes.json (T388)."""
+    monkeypatch.setenv("THEMES_STATE_PATH", str(tmp_path / "test-themes.json"))

@@ -557,3 +557,85 @@ Pass criteria (testable):
 - Rule colour is 2.95 on tone-light (just under 3:1); decorative only. Darken `--rule` to `#7A808C` (3.6) if a table must keep visible separators.
 - Pre-existing: muted tokens on theme-palette + background photo may drop under 4.5 on extreme photos (carbon/signal/ember); left untouched to keep goldens.
 - Hero inside `.style-blockprint .frame`/aurora `.frame`: flex-shrink path unmeasured there (frame has its own padding 56-64px, ~120px less height); the J row must be checked on these two first.
+
+## T388 chat templates
+
+Single operator, private DM. Look only (never content). The model fills validated knobs; server validates, repairs, renders. Copy is plain, no emoji except the existing ✕.
+
+### Knob cuts (recommended)
+- Cut `decoration` (underline|bar|corner): each base lays out headings differently, so it is the likeliest to collide with layout; little look gained over `card` + `pattern`.
+- Cut `rule` colour: derive it from fg at low alpha (as the 6 bases already tint it).
+- `heading_weight`: keep only regular|bold (black reads the same on most fonts).
+- Keep the rest. Final set: base, bg, fg, muted, accent, accent2, card colour, palette, font, heading_font, radius, card, heading_case, heading_weight, pattern, kickers.
+
+### States
+```
+IDLE -> /newtemplate [text]  -> COLLECT   (screenshots <=4, text kept as description)
+COLLECT -> "Draft it" button -> DRAFTING  (model call)
+DRAFTING -> ok -> REVIEW (album + buttons) | fail -> COLLECT (inputs kept)
+REVIEW -> Save -> IDLE | Revise -> REVISE | Discard -> IDLE
+REVISE (Pending slot waits for text; extra photos allowed) -> text -> DRAFTING
+any state -> 30 min idle -> IDLE (message below)  | restart -> IDLE, silent
+```
+`/newtemplate` while a draft is open: "A draft is already open. Finish it or tap Discard." (buttons of the current step re-sent). Edit on a card enters COLLECT with the base template as starting point; Save overwrites.
+
+### Copy: draft flow
+- /newtemplate, no text: "Send up to 4 screenshots of the look you want and say what to copy (colours, fonts, background). Then tap Draft it." Button: `Draft it` `Cancel`.
+- /newtemplate with text: same message, first line "Got your description."
+- Photo(s) added (one ack per album, edited in place, not one per photo): "N screenshot(s) added (max 4). Add more, or tap Draft it." Buttons: `Draft it` `Cancel`.
+- Draft it with nothing at all: "Send a screenshot or describe the look first."
+- 5th photo: "That's 4 screenshots, the most I'll use. Extra ones ignored."
+- Bad image (not decodable / too big): "I couldn't read that image. Send it as a photo, not a file."
+- Working: "Drafting the template..." (replaced by the result; typing action while the model runs).
+- Preview album caption (first image only): "Preview: <name> (5 sample slides)".
+- Summary message (below album), two lines max:
+  `<name> · based on <base>`
+  `<font>/<heading_font> · bg #1A1033 · accent #FFB27D · <card> cards · <pattern>`
+  If repaired: "I adjusted the text colour for readability." (one short line, only when contrast fixed anything).
+  Buttons: `Save` `Revise` `Discard`.
+- Revise tapped: "What should change? Describe it, add screenshots, or type name: newname." (waits in Pending slot; item reply displaces it with the existing displaced message.)
+- Saved: "Saved <name>. It's in the rotation. /templates to manage it."
+- Discard: "Draft discarded."
+- Expired: "The template draft timed out. /newtemplate to start again."
+- Name override invalid: "Names are 2-24 characters: a-z, 0-9, dash. Kept <name>." Collision: silent numeric suffix, shown in the summary line.
+- Errors: model failed: "I couldn't draft that. Try again, or describe the look in words." (`Draft it` `Cancel` kept). Invalid output repaired: no message beyond the summary (unknown values fall back to base, summary shows the base). Unusable after repair: same as model failed. Render failed: "I drafted it but couldn't render the preview. Revise it or discard." (`Revise` `Discard`).
+
+### /templates list
+Header: "Templates (tap one to manage):". One button per row, 2 per line max, label ≤30 chars:
+`aurora` · `aurora (edited)` · `sunset (mine)` · `riso (hidden)`. Order: custom, edited, built-in, hidden last. Footer button row: `New template`. Empty custom set needs no special state (built-ins always exist). Callback `tpl:<verb>:<name>`, verbs: `open prev edit hide show reset del delc back new`; names ≤24 chars keep all under 64 bytes.
+
+Card (edits the list message in place):
+```
+sunset (mine)
+Custom · serif/sans · accent #FFB27D · outline cards
+[Preview] [Edit]
+[Hide]    [Delete]
+[Back]
+```
+Built-in: no Delete. Edited built-in adds `Reset`. Hidden shows `Unhide` instead of `Hide`. Buttons verb-first, ≤12 chars. Preview sends the 5-slide album and re-shows the card.
+
+### Confirmations (second tap, same message edited)
+- Delete: "Delete sunset for good? Posts already made keep their look." `Yes, delete` `Keep it`
+- Reset: "Reset aurora to the original look? Your edits are lost." `Yes, reset` `Keep it`
+- Hide (no confirm, reversible): toast "Hidden. It won't be picked." Unhide: "Back in rotation."
+- Hiding the last visible template: toast "Keep at least one template visible."
+- Unknown/removed name on tap: toast "That template is gone." and redraw the list.
+- Stale confirm after 30 s is harmless: the second tap just acts; Keep it returns to the card.
+
+### Readability and accessibility (server rules, testable)
+- fg/bg contrast ≥4.5; muted/bg ≥4.5 (fall back to fg at 70% if lower); accent text on bg ≥3.0 for large headings, else accent is only used on shapes. Check every palette entry against fg, not just bg.
+- Pattern is decorative and must stay subtle: max 8% opacity over bg, never behind text-dense cards (cards sit above the pattern). `grain` uses the same cap.
+- Card outline/shadow must not be the only separator: `flat` keeps spacing and the existing divider. Nothing is encoded by colour alone.
+- Font knobs only pick a family stack; sizes, line-height, and the existing minimum font floors in base.html.j2 are untouched. Heading `upper` case is allowed but long headings still wrap; no letter-spacing knob.
+- Kickers: ≤24 chars, plain text, escaped; empty value falls back to base label.
+- Bot UI: every button has a text label (no icon-only), toast text mirrors the result, callback taps always answered. Preview album has the summary line as the text equivalent of the look.
+
+### Acceptance criteria
+1. Album of 3 screenshots gives one ack, no model call until Draft it.
+2. A 5th screenshot is refused with the copy above; first four kept.
+3. Reply-to-item photo or "12:" photo during a draft still goes to item intake.
+4. Model returns bad hex / unknown enum: draft still previews with repaired values; summary shows effective values.
+5. fg #777 on bg #888 input: saved template has contrast ≥4.5.
+6. Delete and Reset need the second tap; Keep it changes nothing; Reset only on an edited built-in; Delete only on custom.
+7. All callback_data ≤64 bytes for a 24-char name.
+8. Idle 30 min: next tap on a draft button shows the expired message and nothing is saved.

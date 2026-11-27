@@ -12,12 +12,13 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import shutil
 import sqlite3
 from contextlib import closing, suppress
 from datetime import UTC, datetime
 from pathlib import Path
 
-from .config import Settings
+from .config import Settings, themes_state_path
 
 log = logging.getLogger("pipeline.backup")
 
@@ -30,6 +31,9 @@ BACKUP_FIRST_RUN_S = 120
 #: Seconds the backup waits on a locked source before giving up.
 SOURCE_LOCK_TIMEOUT_S = 30
 TMP_SUFFIX = ".tmp"
+#: Chat-template records (T388) are copied next to each DB backup, same stamp and retention.
+THEMES_BACKUP_PREFIX = "themes-"
+THEMES_BACKUP_SUFFIX = ".json"
 #: SQLite header bytes 18/19 (file format write/read version).
 HEADER_VERSION_OFFSET = 18
 HEADER_BYTES_NEEDED = 20
@@ -105,20 +109,43 @@ def write_backup(live: Path, out: Path) -> bool:
         return False
 
 
-def prune_backups(backup_dir: Path, keep: int = BACKUP_KEEP) -> list[Path]:
-    """Delete all but the newest ``keep`` ``app-<ts>.db`` files; return the deleted.
+def prune_backups(backup_dir: Path, keep: int = BACKUP_KEEP, *,
+                  prefix: str = BACKUP_PREFIX, suffix: str = BACKUP_SUFFIX) -> list[Path]:
+    """Delete all but the newest ``keep`` ``<prefix><ts><suffix>`` files; return the deleted.
     Timestamps sort lexically, so the name is the age. Other files are never touched."""
-    found = sorted(
-        p for p in backup_dir.glob(f"{BACKUP_PREFIX}*{BACKUP_SUFFIX}") if p.is_file())
+    found = sorted(p for p in backup_dir.glob(f"{prefix}*{suffix}") if p.is_file())
     doomed = found[:-keep] if keep > 0 else found
     for path in doomed:
         path.unlink(missing_ok=True)
     return doomed
 
 
+def copy_themes(themes: Path, out: Path) -> bool:
+    """Copy the template records to ``out`` atomically. A missing file is skipped
+    silently; a failure is logged (class only) and never raised."""
+    tmp = out.with_name(out.name + TMP_SUFFIX)
+    try:
+        if not themes.is_file():
+            return False
+        out.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(themes, tmp)
+        os.replace(tmp, out)
+        return True
+    except Exception as exc:  # noqa: BLE001 - a periodic job must not die
+        log.warning("themes backup failed (%s)", type(exc).__name__)
+        with suppress(OSError):
+            tmp.unlink(missing_ok=True)
+        return False
+
+
 def run_backup(db_path: Path, backup_dir: Path, *, now: datetime | None = None,
-               keep: int = BACKUP_KEEP) -> Path | None:
+               keep: int = BACKUP_KEEP, themes_path: Path | None = None) -> Path | None:
     stamp = (now or datetime.now(UTC)).strftime(BACKUP_TS_FORMAT)
+    if themes_path is not None and copy_themes(
+            themes_path,
+            backup_dir / f"{THEMES_BACKUP_PREFIX}{stamp}{THEMES_BACKUP_SUFFIX}"):
+        prune_backups(backup_dir, keep, prefix=THEMES_BACKUP_PREFIX,
+                      suffix=THEMES_BACKUP_SUFFIX)
     out = backup_dir / f"{BACKUP_PREFIX}{stamp}{BACKUP_SUFFIX}"
     if not write_backup(db_path, out):
         return None
@@ -128,4 +155,5 @@ def run_backup(db_path: Path, backup_dir: Path, *, now: datetime | None = None,
 
 async def backup_job(settings: Settings) -> None:
     """The ``_periodic`` body: run the blocking copy off the event loop."""
-    await asyncio.to_thread(run_backup, settings.db_path, settings.backup_dir)
+    await asyncio.to_thread(run_backup, settings.db_path, settings.backup_dir,
+                          themes_path=themes_state_path())

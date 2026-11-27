@@ -11,7 +11,7 @@
     --accent:{{ theme.accent }}; --accent2:{{ theme.accent2 }};
     --accent-in:{{ theme.accent }}; --accent2-in:{{ theme.accent2 }};  /* tones derive from these (a var cannot mix itself) */
     --card:{{ theme.card }}; --rule:{{ theme.rule }};
-    --font:{{ theme.font }};
+    --font:{{ theme.font }}; --head-font:{{ theme.head_font | default(theme.font) }};
     --mono:{{ theme.mono if theme.mono else "ui-monospace, Menlo, 'JetBrains Mono', monospace" }};
   }
   *{margin:0;padding:0;box-sizing:border-box}
@@ -557,7 +557,7 @@
        Shantell Sans (variable, OFL 1.1, github.com/google/fonts ofl/shantellsans) - headlines
        Patrick Hand  (OFL 1.1, github.com/google/fonts ofl/patrickhand)            - body
      Licence texts live next to the files in config/fonts/doodle. */
-  {% if theme.style == 'doodle' %}
+  {% if theme.style == 'doodle' or 'hand' in (theme.font_key, theme.head_font_key) %}
   @font-face{font-family:'Doodle Marker';font-weight:300 800;
     src:url('{{ fonts_uri }}/doodle/ShantellSans-Variable.ttf') format('truetype')}
   @font-face{font-family:'Doodle Hand';font-weight:400;
@@ -845,10 +845,40 @@
   .style-doodle[data-shrink="1"] .mdbody td:last-child{font-size:32px;padding:8px 10px}
   .style-doodle[data-shrink="1"] .hero{flex-basis:280px}
 
+  /* ---- T388 knob layer (chat-made templates). Every selector needs a .k-* class
+         on .slide, which only an edited or custom template carries, so built-ins
+         are untouched. Colours above are safe because they passed the hex check;
+         fonts because they come from a server-side constant; classes come only
+         from enum maps. ---- */
+  {% if theme.head_font %}.slide.slide :is(h1,h2){font-family:var(--head-font)}{% endif %}
+  .slide.k-radius-none{--radius:0px} .slide.k-radius-small{--radius:8px}
+  .slide.k-radius-medium{--radius:16px} .slide.k-radius-large{--radius:28px}
+  :is(.slide.k-radius-none,.slide.k-radius-small,.slide.k-radius-medium,.slide.k-radius-large)
+    :is(.tile,.stat,.codeblock,.photo,.inset){border-radius:var(--radius)}
+  :is(.slide.k-card-flat,.slide.k-card-outline,.slide.k-card-shadow,.slide.k-card-filled)
+    :is(.tile,.stat,.codeblock){border:0;box-shadow:none}
+  .slide.k-card-flat :is(.tile,.stat,.codeblock){background:var(--card)}
+  .slide.k-card-outline :is(.tile,.stat,.codeblock){background:transparent;border:3px solid var(--rule)}
+  .slide.k-card-shadow :is(.tile,.stat,.codeblock){background:var(--card);box-shadow:0 14px 40px rgba(0,0,0,.35)}
+  .slide.k-card-filled :is(.tile,.stat,.codeblock){background:color-mix(in srgb,var(--accent) 22%,var(--bg))}
+  .slide.k-case-upper :is(h1,h2){text-transform:uppercase}
+  .slide.k-case-lower :is(h1,h2){text-transform:lowercase}
+  .slide.k-case-as-is :is(h1,h2){text-transform:none}
+  .slide.k-weight-regular :is(h1,h2){font-weight:400}
+  .slide.k-weight-bold :is(h1,h2){font-weight:800}
+  /* pattern: an overlay behind all content (z-index -1 in the slide's own stacking context) */
+  .kpat{position:absolute;inset:0;z-index:-1;pointer-events:none;opacity:.07}
+  :is(.slide.k-pattern-dots,.slide.k-pattern-grid,.slide.k-pattern-lines,.slide.k-pattern-grain){isolation:isolate}
+  .slide.k-pattern-dots .kpat{background:radial-gradient(var(--fg) 2.5px,transparent 3px) 0 0/40px 40px}
+  .slide.k-pattern-grid .kpat{background:linear-gradient(var(--fg) 1px,transparent 1px) 0 0/60px 60px,linear-gradient(90deg,var(--fg) 1px,transparent 1px) 0 0/60px 60px}
+  .slide.k-pattern-lines .kpat{background:repeating-linear-gradient(135deg,var(--fg) 0 2px,transparent 2px 28px)}
+  .slide.k-pattern-grain .kpat{background:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='220' height='220'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.8'/></filter><rect width='100%25' height='100%25' filter='url(%23n)'/></svg>")}
+
 </style>
 {% endautoescape %}
 {% import 'elements.html.j2' as el %}
 {% set style = theme.style if theme.style else 'signal' %}
+{% set kc = theme.knob_classes or '' %}
 {% for s in slides %}
 {% set pos = loop.index %}
 {% set field = theme.palette[loop.index0 % theme.palette|length] if theme.palette else None %}
@@ -857,8 +887,9 @@
 {% set bg = s.bg_uri or (s.image_uri if s.image_mode == 'background' else None) %}
 {% set tone = s.bg_tone if style != 'doodle' else None %}
 {% set content = s.image_uri if s.type != 'photo' and s.image_mode in ('hero', 'inset') else None %}
-<div class="slide style-{{ style }}{{ ' has-bg' if bg else '' }}{{ ' tone-' ~ tone if tone else '' }}" id="slide-{{ loop.index0 }}"
+<div class="slide style-{{ style }}{{ ' has-bg' if bg else '' }}{{ ' tone-' ~ tone if tone else '' }}{{ ' ' ~ kc if kc else '' }}" id="slide-{{ loop.index0 }}"
      {% if field and not tone %}style="background:{{ field }}"{% endif %}>
+  {% if 'k-pattern-' in kc and 'k-pattern-none' not in kc %}<i class="kpat"></i>{% endif %}
   {% if bg %}<div class="bg"><img src="{{ bg }}" alt=""></div>{% endif %}
 
   {% if style == 'signal' %}

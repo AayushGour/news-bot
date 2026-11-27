@@ -3721,3 +3721,27 @@ $ .venv/bin/python -m pytest -q -p no:cacheprovider
 $ .venv/bin/ruff check src tests
 All checks passed!
 ```
+
+## T388a
+- 2026-11-24 [T388a] PASS. Blackbox tests/test_t388a_blackbox.py (46 tests: override/reset/hide/show/delete/last-visible, name traversal+reserved, corrupt/hostile file, restart reload, hypothesis any-JSON + contrast>=4.5 incl #777/#888, backup copy/skip/prune/backup_job). Mutation MIN_CONTRAST 4.5->3.0 turned suite red (reverted).
+  `pytest -q tests/test_theme_store.py tests/test_backup.py tests/test_theme_draft.py tests/test_t388a_blackbox.py` -> `148 passed in 1.67s`; `ruff check src tests` -> `All checks passed!`; config/themes git-clean.
+
+## T388c
+- 2026-11-24 [T388c] PASS. tests/test_t388c_blackbox.py (12 tests incl. hypothesis any-model-output -> valid Draft or ThemeDraftError; collisions -2/-3 within 24; edit builtin forces base; empty refused w/o call; caps; logs leak-free; no \Z in schema). T388a blackbox re-run unchanged-green.
+  `pytest -q tests/test_theme_draft.py tests/test_llm_role_routing.py tests/test_theme_store.py tests/test_t388a_blackbox.py tests/test_t388c_blackbox.py` -> 159 passed; `ruff check src tests` -> All checks passed!
+
+## T388b
+- 2026-11-24 [T388b] PASS. tests/test_t388b_blackbox.py (12: hidden never picked rotate/random over 59 items, set_theme refuses hidden, pin hidden/deleted rotates + warns, composer schema untouched/narrowed/all-4-hidden drops theme+required with SLIDES_SCHEMA unmutated, hostile '</style><script>' store never in HTML, edited built-in/reset, no-templates -> None, render_sample 5 PNGs unsaved draft + saved custom).
+  `pytest -q tests/stages tests/test_theme_*.py tests/test_t297_blackbox.py tests/test_t301_blackbox.py tests/test_t388b_blackbox.py` -> 925 passed, 25 skipped, 1 xfailed in 28.39s
+  `pytest -m golden tests/golden` -> 25 passed in 81.81s (git shows no modified existing golden files; only new slides_t388/ + test_template_golden.py untracked)
+  `ruff check src tests` -> All checks passed!
+
+## T388d
+- 2026-11-24 [T388d] PASS. tests/test_t388d_blackbox.py (11 tests; real handlers + real theme_store/draft/chat, fake bot/LLM; real headless Chromium render_sample in 2 tests: full flow album-of-3 -> Draft it -> 5-image preview -> revise -> Save -> in available_themes/rotation//templates; card preview). Covers card actions, last-visible refusal, routing matrix, expiry, cb<=64B, non-operator, no .tpl-* left, OSError save -> REVIEW + retry.
+  Reviewer nit confirmed: dev's test_double_tap_save_saves_and_announces_once is vacuous (mutation: deleting `d.state = DRAFTING` in save kept it green). My test_double_tap_save_is_meaningful_when_save_yields (patches store.save to await) goes red under that mutation; mutation reverted.
+  `pytest -q tests/approval tests/intake tests/test_t384_blackbox.py tests/test_t386_blackbox.py tests/test_t388d_blackbox.py` -> 435 passed in 25.85s; ruff -> All checks passed!
+  FULL suite `pytest -q -p no:cacheprovider` -> 5096 passed, 44 skipped, 27 deselected, 3 xfailed in 206.53s; `-m golden tests/golden` -> 25 passed in 80.05s (after removing a stray data/themes.json my own earlier draft of a test leaked via monkeypatch.undo(), which dropped the autouse THEMES_STATE_PATH isolation; the leak added a 'sunset' golden param and 2 goldens failed until removed; test fixed to use monkeypatch.context()).
+
+## T388e
+- 2026-11-24 [T388e] PASS after 3 wording fixes in docs/themes.md (header now "verified by tester, T278, T388"; screenshots: image files (PNG/JPEG documents) are accepted, unreadable refused with exact message [verified: image/png document -> "1 screenshot added"]; /newtemplate-while-open quotes the real message and "buttons of the current step"). Everything else checked vs theme_chat.py/theme_store/backup/template (12 bases, knob enums, 24-char kickers/names, 30 min expiry, hide-last refused, delete custom-only, reset edited-only, hourly backup copy, vision/good routing, screenshots deleted, pattern opacity .07). Anchors #managing-templates-from-chat and #making-one resolve; /templates + /newtemplate match bot_intake menu; .env.example adds only commented THEMES_STATE_PATH= (no secrets).
+  FULL `pytest -q -p no:cacheprovider` -> 5090 passed, 44 skipped, 25 deselected, 3 xfailed in 206.09s; `-m golden tests/golden` -> 25 passed; `ls data/themes.json` -> No such file.

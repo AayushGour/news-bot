@@ -53,6 +53,8 @@ rejected is a retry, and goes through. Channel reposts are dropped at triage.
 |---|---|
 | `/status` | every post by state: processing, pending, complete, rejected (dropped and failed count here too). Tap a tab or ◀️ ▶️ to page; tap a post to jump to it — the bot replies to that post's message, and tapping the quote scrolls the chat there. A channel post with no message in the chat yet opens the channel post instead |
 | `/channels` | lists the channels being watched, by name and id |
+| `/templates` | lists the slide templates: preview, edit, hide or delete. See [managing templates](themes.md#managing-templates-from-chat) |
+| `/newtemplate` | makes a template from screenshots or a description. See [making one](themes.md#making-one) |
 | `/help` | what the bot does |
 | `/post` | answers a question the bot asked: post with what it found |
 | `/drop` | answers a question the bot asked: drop the item |

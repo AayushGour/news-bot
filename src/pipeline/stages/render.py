@@ -15,6 +15,7 @@ import logging
 import os
 import re
 import sys
+import uuid
 from pathlib import Path
 
 from jinja2 import Environment, FileSystemLoader, select_autoescape
@@ -25,15 +26,19 @@ from ..errors import Recompose, Retryable
 from ..models import Item
 from ..retention import contained
 from ..rich_text import prepare_for_render
+from .. import theme_store
 
 log = logging.getLogger(__name__)
 
 RENDER_TIMEOUT_S = 180
 
-THEMES_DIR = Path(__file__).resolve().parents[3] / "config" / "themes"
+THEMES_DIR = theme_store.BUILTIN_DIR
 # Webfonts bundled for themes that need them (doodle). Served over file:// so a
 # render never needs the network.
 FONTS_DIR = THEMES_DIR.parent / "fonts"
+SAMPLE_DECK = THEMES_DIR.parent / "sample_deck.json"
+TEMPLATE_DIR = THEMES_DIR.parents[1] / "templates"
+SAMPLE_SCRATCH_PREFIX = ".tpl-"
 # The hook headline underlines one word; look only at the opening words so the
 # mark lands on the subject, not on something near the end.
 UNDERLINE_WINDOW = 3
@@ -55,40 +60,85 @@ DEFAULT_THEME = {
 
 
 def available_themes(themes_dir: Path | None = None) -> list[str]:
-    """Theme names on disk, sorted, so rotation is stable across restarts."""
-    directory = Path(themes_dir or THEMES_DIR)
+    """Theme names, sorted, so rotation is stable across restarts.
+
+    The default directory is store-aware (T388): built-ins plus chat-made
+    templates, minus hidden ones. An explicit ``themes_dir`` is just its files.
+    """
+    if themes_dir is None:
+        return theme_store.visible_names()
+    directory = Path(themes_dir)
     if not directory.is_dir():
         return []
     return sorted(p.stem for p in directory.glob("*.json"))
 
 
-def resolve_theme_path(name: str, themes_dir: Path | None = None,
-                       item_id: int = 0, avoid: frozenset[str] = frozenset()) -> Path | None:
-    """Map a theme setting to a file.
+def _pick_name(name: str, names: list[str], item_id: int, avoid: frozenset[str]) -> str | None:
+    """The theme name a setting resolves to, among ``names`` (``None`` if none).
 
     ``rotate`` cycles by item id rather than at random: a given item always
     renders the same way, so a regenerate does not silently change the look
     while the operator is comparing two previews.
 
     ``avoid`` is a preference (the last published theme, T358) that is dropped
-    if honouring it would leave nothing to pick from.
+    if honouring it would leave nothing to pick from. A named theme is a pin.
     """
-    directory = Path(themes_dir or THEMES_DIR)
-    names = available_themes(directory)
     if name in AUTO_THEME_SETTINGS:
-        # ``avoid`` only narrows the automatic pick; a named theme is a pin.
         names = [n for n in names if n not in avoid] or names
     if not names:
         return None
     if name == "random":
         # Deterministic per item so a re-render is not a moving target, but
         # spread across the set rather than cycling in file order.
-        index = (item_id * 2654435761) % len(names)
-        return directory / f"{names[index]}.json"
+        return names[(item_id * 2654435761) % len(names)]
     if name in AUTO_THEME_SETTINGS:
-        return directory / f"{names[item_id % len(names)]}.json"
-    candidate = directory / f"{name}.json"
-    return candidate if candidate.exists() else None
+        return names[item_id % len(names)]
+    return name if name in names else None
+
+
+def resolve_theme_path(name: str, themes_dir: Path | None = None,
+                       item_id: int = 0, avoid: frozenset[str] = frozenset()) -> Path | None:
+    """Map a theme setting to a file (built-in files only; see ``resolve_theme``)."""
+    directory = Path(themes_dir or THEMES_DIR)
+    if name not in AUTO_THEME_SETTINGS:
+        candidate = directory / f"{name}.json"
+        return candidate if candidate.exists() else None
+    picked = _pick_name(name, available_themes(directory), item_id, avoid)
+    return directory / f"{picked}.json" if picked else None
+
+
+def theme_by_name(name: str) -> dict | None:
+    """A theme dict for a built-in or chat-made template; ``None`` if unknown.
+
+    A store record (custom template or edited built-in) is its base overlaid
+    with its knobs; otherwise the built-in file as it is.
+    """
+    record = theme_store.get(name)
+    if record:
+        base = load_theme(theme_store.BUILTIN_DIR / f"{record['base']}.json")
+        return theme_store.apply_knobs(base, record["knobs"], name)
+    if not theme_store.NAME_RE.match(name):
+        return None
+    path = THEMES_DIR / f"{name}.json"
+    return load_theme(path) if path.is_file() else None
+
+
+def resolve_theme(name: str, item_id: int = 0, avoid: frozenset[str] = frozenset()) -> dict | None:
+    """The theme dict a setting resolves to, hidden templates excluded.
+
+    A pin naming a hidden or deleted template is not in ``available_themes``:
+    warn once and rotate over the visible ones. ``None`` only when there are no
+    templates at all (the caller then uses ``config/theme.json``).
+    """
+    names = available_themes()
+    picked = _pick_name(name, names, item_id, avoid)
+    if picked is None and names and name not in AUTO_THEME_SETTINGS:
+        log.warning("theme %r is not an available theme; rotating instead", name)
+        picked = _pick_name("rotate", names, item_id, avoid)
+    if picked is None:
+        return None
+    theme = theme_by_name(picked)
+    return {**theme, "name": picked} if theme else None
 
 
 def load_theme(path: Path | str | None) -> dict:
@@ -258,8 +308,8 @@ async def render(item: Item, settings, db=None, out_dir: Path | None = None) -> 
     if db is not None and wanted in AUTO_THEME_SETTINGS:
         last = await db.last_published_theme(exclude_id=item.id)
         avoid = frozenset({last}) if last else avoid
-    chosen = resolve_theme_path(wanted, item_id=item.id, avoid=avoid)
-    theme = load_theme(chosen or getattr(settings, "theme_path", None))
+    chosen = resolve_theme(wanted, item_id=item.id, avoid=avoid)
+    theme = chosen or load_theme(getattr(settings, "theme_path", None))
     # One handle, set once, wins over whatever each theme file carries.
     if getattr(settings, "handle", ""):
         theme["handle"] = settings.handle
@@ -288,7 +338,27 @@ async def render(item: Item, settings, db=None, out_dir: Path | None = None) -> 
     paths = result.get("paths") or []
     if len(paths) != len(slides):
         raise Retryable(f"expected {len(slides)} images, renderer produced {len(paths)}")
-    return {"rendered_paths": paths, "rendered_theme": chosen.stem if chosen else None}
+    return {"rendered_paths": paths, "rendered_theme": chosen["name"] if chosen else None}
+
+
+async def render_sample(theme: dict, out_dir: Path) -> list[Path]:
+    """Render the fixed sample deck in ``theme`` into ``out_dir`` (made if absent).
+
+    Used to preview a template. Overflow is ignored: the copy is fixed and short.
+    The caller owns ``out_dir`` and deletes it (``sample_scratch_dir`` names one).
+    """
+    slides = json.loads(SAMPLE_DECK.read_text(encoding="utf-8"))
+    out_dir = Path(out_dir).resolve()
+    out_dir.mkdir(parents=True, exist_ok=True)
+    html_path = out_dir / "slides.html"
+    html_path.write_text(build_html(slides, TEMPLATE_DIR, theme), encoding="utf-8")
+    result = await _run_worker(html_path, out_dir, len(slides), prefix="sample")
+    return [Path(p) for p in result.get("paths") or []]
+
+
+def sample_scratch_dir(media_dir: Path) -> Path:
+    """A fresh, unique scratch path under ``media_dir`` (not created)."""
+    return Path(media_dir) / f"{SAMPLE_SCRATCH_PREFIX}{uuid.uuid4().hex}"
 
 
 async def _run_worker(html_path: Path, out_dir: Path, count: int, prefix: str) -> dict:

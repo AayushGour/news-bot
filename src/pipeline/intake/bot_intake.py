@@ -90,11 +90,14 @@ MENU = (
     ("status", "Posts: processing, pending, complete, rejected"),
     ("channels", "Channels I watch for stories (tap ✕ to remove)"),
     ("addchannel", "Watch a channel: /addchannel @name"),
+    ("templates", "Manage slide templates (preview, edit, hide)"),
+    ("newtemplate", "Make a template from screenshots or words"),
     ("help", "What I can do"),
     ("post", "Answer my question: post with what I have"),
     ("drop", "Answer my question: drop the item"),
 )
 CHANNELS, ADD_CHANNEL = "/channels", "/addchannel"
+TEMPLATES, NEW_TEMPLATE = "/templates", "/newtemplate"
 
 #: Reaches here only when no item is waiting on a question (handle_answer runs first).
 NOTHING_WAITING = "Nothing is waiting on a question right now."
@@ -114,7 +117,8 @@ COMMANDS = {
         "Send text, a link, or an image. I research it, write slides, render "
         "them, and send a preview here with Approve / Regenerate / Caption / "
         "Reject.\n\n"
-        "I also watch the channels from /channels; add more with /addchannel."
+        "I also watch the channels from /channels; add more with /addchannel.\n"
+        "/templates manages the slide looks; /newtemplate makes one."
     ),
 }
 

@@ -149,3 +149,10 @@
 - 2026-11-22 [T384] element slides done: T384a-h,j tester PASS (suite 4758 passed, golden 24, e2e 16); T384i deferred by user; T385 follow-up (scaffold margin); awaiting user OK to commit/deploy
 - 2026-11-23 [T387] compose restart: unless-stopped -> always (app, dashboard, searxng); docker update --restart always on live pipeline-app/dashboard/searxng/minio, no restart (StartedAt unchanged); compose config -q ok; docs/architecture.md + docker-everything.md updated. Docker Desktop AutoStart=false flagged to user
 - 2026-11-23 [T386] channels table + /addchannel,/channels; senior-dev -> reviewer PASS (sec) -> nit \d{1,19} fixed by orchestrator -> tester PASS (logs/tester.md#T386), board done
+- 2026-11-24 [T388] architect plan + ux spec in; user: screenshots->vision role, back up themes.json; split T388a-e
+- 2026-11-24 [T388a] senior-dev built theme_store + backup copy (66 tests, 15/16 mutants red, 1 equivalent) -> reviewer; T388b/c started in parallel against its API
+- 2026-11-24 [T388c] theme_draft built (13 tests, 9/9 mutants red) -> reviewer
+- 2026-11-24 [T388a] reviewer PASS on re-review -> tester; [T388b] render hook built (goldens 25 pass, 1 new) -> reviewer
+- 2026-11-24 [T388c] tester PASS -> done; [T388b] reviewer PASS, follow-ups (hidden pin -> rotation, composer list filter) sent back before tester
+- 2026-11-24 [T388d] bot flow built (41 tests + startup sweep) -> reviewer
+- 2026-11-24 [T388] all of T388a-e tester PASS (full suite 5090 passed, goldens 25); T388 done; awaiting user OK to deploy

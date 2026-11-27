@@ -591,6 +591,29 @@ def _render_system(template: str) -> str:
     return template
 
 
+
+def _deck_schemas() -> dict:
+    """``schema``/``degraded_schema`` kwargs, with the ``theme`` enum narrowed to
+    templates that are visible (T388). Untouched (same objects) when none is hidden;
+    if none of THEMES is left, the ``theme`` field is left out."""
+    from .render import available_themes
+
+    visible = set(available_themes())
+    offered = [t for t in THEMES if t in visible]
+    if offered == THEMES:
+        return {"schema": SLIDES_SCHEMA, "degraded_schema": SLIDES_SCHEMA_FLAT}
+
+    def narrowed(schema: dict) -> dict:
+        out = {**schema, "properties": dict(schema["properties"])}
+        if offered:
+            out["properties"]["theme"] = {"type": "string", "enum": offered}
+        else:
+            out["properties"].pop("theme")
+            out["required"] = [k for k in schema["required"] if k != "theme"]
+        return out
+
+    return {"schema": narrowed(SLIDES_SCHEMA), "degraded_schema": narrowed(SLIDES_SCHEMA_FLAT)}
+
 SYSTEM = _render_system(_SYSTEM_TEMPLATE)
 
 # N4: a token added to _SYSTEM_TEMPLATE without a matching _SYSTEM_TOKENS
@@ -775,8 +798,7 @@ async def compose(item: Item, llm, settings=None) -> dict:
         parts.append(f"REVISION REQUESTED — apply this: {item.regen_note}")
 
     doc = await llm.good(
-        SYSTEM, "\n\n".join(parts), schema=SLIDES_SCHEMA,
-        degraded_schema=SLIDES_SCHEMA_FLAT, temperature=0.6,
+        SYSTEM, "\n\n".join(parts), **_deck_schemas(), temperature=0.6,
     )
     slides = normalise_slides(doc.get("slides") or [], images)
 
@@ -801,8 +823,7 @@ async def compose(item: Item, llm, settings=None) -> dict:
             + override
         ]
         doc = await llm.good(
-            SYSTEM, "\n\n".join(retry), schema=SLIDES_SCHEMA,
-            degraded_schema=SLIDES_SCHEMA_FLAT, temperature=0.6,
+            SYSTEM, "\n\n".join(retry), **_deck_schemas(), temperature=0.6,
         )
         slides = normalise_slides(doc.get("slides") or [], images)
 
@@ -820,8 +841,7 @@ async def compose(item: Item, llm, settings=None) -> dict:
             + override
         ]
         doc = await llm.good(
-            SYSTEM, "\n\n".join(fixed), schema=SLIDES_SCHEMA,
-            degraded_schema=SLIDES_SCHEMA_FLAT, temperature=0.4,
+            SYSTEM, "\n\n".join(fixed), **_deck_schemas(), temperature=0.4,
         )
         slides = normalise_slides(doc.get("slides") or [], images)
         problems = check_deck(slides, deck_notes(item), str(doc.get("caption", "")))

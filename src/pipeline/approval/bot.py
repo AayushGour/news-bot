@@ -32,6 +32,7 @@ from ..revision.request import (
     request_revision,
 )
 from . import dashboard, photo_reply
+from .theme_chat import PREFIX as TEMPLATE_PREFIX, TPL, ThemeChat
 from .auth import operator_only
 
 log = logging.getLogger(__name__)
@@ -101,6 +102,9 @@ class Pending:
 
     def pop(self, user_id: int) -> tuple[str, int] | None:
         return self._by_user.pop(user_id, None)
+
+    def peek(self, user_id: int) -> tuple[str, int] | None:
+        return self._by_user.get(user_id)
 
     def clear(self, user_id: int) -> None:
         self._by_user.pop(user_id, None)
@@ -340,7 +344,7 @@ async def handle_callback(
 
     if action in (REGEN, CAPTION):
         displaced = pending.set(settings.operator_user_id, action, item_id)
-        suffix = DISPLACED.format(action=displaced[0], id=displaced[1]) if displaced else ""
+        suffix = _displaced_text(displaced)
         if action == REGEN and revise_on:
             # Too long for a toast (Telegram rejects text over 200 characters): a chat
             # message, with a short pointer as the toast.
@@ -353,6 +357,14 @@ async def handle_callback(
         return action
 
     return None  # pragma: no cover - parse_callback already filtered
+
+
+def _displaced_text(displaced: tuple[str, int] | None) -> str:
+    if not displaced:
+        return ""
+    if displaced[0] == TPL:
+        return "\n\n(This replaces your open template reply — the draft is still open.)"
+    return DISPLACED.format(action=displaced[0], id=displaced[1])
 
 
 async def _discard(_text: str) -> None:
@@ -687,9 +699,7 @@ async def _send_ask(bot: Any, chat_id: int, pending: Pending, fresh: Item) -> No
         fresh.id, run.get("dropped") or [], fresh.slides, _available_themes(),
         plan_failed=bool(run.get("plan_failed")),
     )
-    displaced = pending.set(chat_id, REGEN, fresh.id)  # the next message is the rephrased note
-    if displaced:
-        text += DISPLACED.format(action=displaced[0], id=displaced[1])
+    text += _displaced_text(pending.set(chat_id, REGEN, fresh.id))  # the next message is the rephrased note
     await bot.send_message(chat_id=chat_id, text=text)
 
 
@@ -733,13 +743,19 @@ async def handle_channel_callback(callback: Any, listener: Any) -> str | None:
 
 def register_approval(
     dispatcher: Any, db: Database, settings: Any, bot: Any, pending: Pending,
-    listener: Callable[[], Any] | None = None,
+    listener: Callable[[], Any] | None = None, llm: Any = None,
 ) -> tuple:
     """Attach approval handlers. Returns them so tests can call them directly."""
-    from ..intake.bot_intake import ADD_CHANNEL, CHANNELS, command_word, dm_downloader, handle_dm
+    from ..intake.bot_intake import (
+        ADD_CHANNEL, CHANNELS, NEW_TEMPLATE, TEMPLATES, command_word, dm_downloader, handle_dm,
+    )
+
+    chat = ThemeChat(bot, settings, pending, llm)
 
     @operator_only(settings)
     async def on_callback(callback: Any) -> str | None:
+        if (getattr(callback, "data", "") or "").startswith(TEMPLATE_PREFIX + ":"):
+            return await chat.callback(callback)
         if (done := await handle_channel_callback(callback, listener and listener())):
             return done
         shown = await dashboard.handle(callback, db, bot, settings.operator_user_id)
@@ -780,14 +796,26 @@ def register_approval(
                 await message.answer(view, reply_markup=markup)
             return CHANNELS
 
+        if command_word(text) in (TEMPLATES, NEW_TEMPLATE):
+            return await chat.command(command_word(text), text)
+
         # A photo replying to an item's preview is a revision, not a new item. Anything else with
         # a photo (not addressed to an item) falls through to intake unchanged.
         if (done := await handle_photo_reply(message, db, settings, bot, pending, dm_downloader(bot))):
             return done
 
+        # While a template draft is open its photos are screenshots; otherwise they are news.
+        if (done := await chat.photo(message, dm_downloader(bot))):
+            return done
+
         # A reply the operator owes us takes precedence over new intake,
         # otherwise a caption edit would be ingested as a fresh item.
-        consumed = await handle_pending_reply(message, db, settings, pending, bot)
+        if chat.waiting():
+            if (done := await chat.text(message)):
+                return done
+            consumed = None  # a command or a dead draft: the slot is not an item reply
+        else:
+            consumed = await handle_pending_reply(message, db, settings, pending, bot)
         if consumed:
             return consumed
 

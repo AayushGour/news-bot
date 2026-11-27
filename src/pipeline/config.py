@@ -44,6 +44,10 @@ BACKUP_INTERVAL_S = 3600
 DEFAULT_BACKUP_DIR = ROOT / "data" / "backups"
 
 
+#: Chat-managed template records (T388); sits next to the DB so it rides the state volume.
+THEMES_STATE_FILE = "themes.json"
+
+
 def in_container() -> bool:
     """True when running inside a container (the one definition; db, lease, guards reuse it)."""
     return os.environ.get(IN_CONTAINER_ENV) == "1" or DOCKERENV_PATH.exists()
@@ -53,6 +57,16 @@ def lease_path_from_env(env: Mapping[str, str] | None = None) -> Path:
     """``LEASE_PATH`` or the default - shared by Settings and the DB host fence."""
     value = (os.environ if env is None else env).get("LEASE_PATH")
     return Path(value) if value else DEFAULT_LEASE_PATH
+
+
+def themes_state_path(env: Mapping[str, str] | None = None) -> Path:
+    """``THEMES_STATE_PATH`` or ``<DB_PATH parent>/themes.json`` (T388)."""
+    e = os.environ if env is None else env
+    if e.get("THEMES_STATE_PATH"):
+        return Path(e["THEMES_STATE_PATH"])
+    db = Path(e["DB_PATH"]) if e.get("DB_PATH") else ROOT / "data" / "app.db"
+    return db.parent / THEMES_STATE_FILE
+
 
 #: Inference backends ``LLMClient`` knows how to talk to. Selected by
 #: ``LLM_PROVIDER`` so moving off the local GPU is one variable, not a code edit.

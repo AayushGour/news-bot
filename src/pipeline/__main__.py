@@ -351,7 +351,7 @@ async def _run(settings: Settings, stop: asyncio.Event) -> int:
 
     # /channels and /addchannel use the listener, which exists by the time polling starts.
     register_approval(dispatcher, db, settings, bot, pending,
-                      listener=lambda: listener)
+                      listener=lambda: listener, llm=llm)
 
     registry = build_stage_registry(
         db=db, llm=llm, http=http, settings=settings, bot=bot,

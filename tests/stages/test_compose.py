@@ -3120,3 +3120,19 @@ async def test_a_revision_note_cannot_overwrite_a_repo_slides_facts(fake_llm, se
     out = await compose(_item(intent="list", research=[*base, clash], clauses=[]), fake_llm, settings)
     stars = {s["name"]: s.get("stars") for s in out["slides"] if s["type"] == "repo"}
     assert stars["repo0"] == 100
+
+
+def test_hidden_theme_not_offered_to_composer(tmp_path, monkeypatch):
+    import json
+
+    from pipeline.stages.compose import SLIDES_SCHEMA, SLIDES_SCHEMA_FLAT, THEMES, _deck_schemas
+
+    monkeypatch.setenv("THEMES_STATE_PATH", str(tmp_path / "t.json"))
+    assert _deck_schemas()["schema"] is SLIDES_SCHEMA  # nothing hidden: unchanged
+    assert _deck_schemas()["degraded_schema"] is SLIDES_SCHEMA_FLAT
+    rec = {"base": "signal", "knobs": {}, "hidden": True, "description": "", "updated_at": ""}
+    (tmp_path / "t.json").write_text(json.dumps({"version": 1, "themes": {"signal": rec}}))
+    for key in ("schema", "degraded_schema"):
+        enum = _deck_schemas()[key]["properties"]["theme"]["enum"]
+        assert enum == [t for t in THEMES if t != "signal"]
+    assert SLIDES_SCHEMA["properties"]["theme"]["enum"] == THEMES  # constants untouched
