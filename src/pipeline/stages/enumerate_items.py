@@ -526,6 +526,7 @@ async def enumerate_items(item: Item, llm, http, settings) -> dict:
     try:
         results = await search_many(
             http, settings.searxng_url, widened, limit=20,
+            fallback_url=getattr(settings, "openserp_url", ""),
             **({"engines": REPO_ENGINES} if repos
                else {"categories": settings.searxng_categories}),
         )

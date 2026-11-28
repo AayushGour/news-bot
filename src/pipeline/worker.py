@@ -16,6 +16,7 @@ from .conversation import NeedsInput, ask
 from .db import Database
 from .errors import Recompose, Retryable, Retryforever, Terminal
 from .models import WORKER_HALTS, Item, Status
+from .slide_trim import TRIMMED_KEY, trim_slide
 
 log = logging.getLogger(__name__)
 
@@ -153,6 +154,10 @@ class Worker:
             # attempts reset each time. That is an unbounded loop.
             log.info("item %s recompose: %s", item.id, exc)
             if recomposes_in_a_row(await self.db.events_for(item.id)) >= MAX_RECOMPOSES:
+                # Out of rewrites: shorten the slide ourselves and render again. COMPOSED
+                # is not a rewrite, so the count stays at the cap until nothing is left to cut.
+                if await self._trim_and_rerender(item, exc):
+                    return
                 reason = f"still did not fit after {MAX_RECOMPOSES} rewrites: {exc}"
                 await self.db.record_failure(item.id, reason, terminal=True)
                 await self._notify(item, reason)
@@ -186,6 +191,24 @@ class Worker:
             )
             if status == Status.FAILED:
                 await self._notify(item, reason)
+
+    async def _trim_and_rerender(self, item: Item, exc: Recompose) -> bool:
+        """Cut the overflowing slide one step and send the deck back to render.
+        False when the slide is already at its minimum (or absent)."""
+        slides = list(item.slides or [])
+        if not 0 <= exc.slide_index < len(slides):
+            return False
+        trimmed = trim_slide(slides[exc.slide_index])
+        if trimmed is None:
+            return False
+        slides[exc.slide_index] = trimmed
+        integrity = dict(item.integrity or {})
+        integrity[TRIMMED_KEY] = sorted({*integrity.get(TRIMMED_KEY, []), exc.slide_index + 1})
+        await self.db.transition(
+            item.id, Status.COMPOSED, {"slides": slides, "integrity": integrity},
+            detail=f"trimmed slide {exc.slide_index + 1} to fit",
+        )
+        return True
 
     async def _run_after(self, item: Item, after: Callable[[], Awaitable[None]]) -> None:
         """Best-effort post-commit hook: the transition already happened, so a

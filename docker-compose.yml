@@ -17,6 +17,7 @@ x-pipeline: &pipeline
     TELEGRAM_SESSION_PATH: /app/state/telegram.session
     OLLAMA_HOST: http://host.docker.internal:11434
     SEARXNG_URL: http://searxng:8080
+    OPENSERP_URL: ${OPENSERP_URL-http://openserp:7000}
     S3_ENDPOINT: http://host.docker.internal:9000
     TUNNEL_TARGET: http://host.docker.internal:9000
     TZ: ${TZ:-Asia/Kolkata}
@@ -36,6 +37,16 @@ services:
       - ./searxng:/etc/searxng:rw
     environment:
       - SEARXNG_BASE_URL=http://localhost:8080/
+    restart: always
+
+  openserp:
+    # Fallback search behind SearXNG; internal network only (no ports).
+    image: karust/openserp:0.8.22@sha256:725317b7c5ca781dc63eed58e08099e59b944e108761ecc29ac11fc936bb618f
+    container_name: pipeline-openserp
+    command: serve -a 0.0.0.0 -p 7000
+    mem_limit: 512m
+    pids_limit: 256
+    security_opt: ["no-new-privileges:true"]
     restart: always
 
   app:

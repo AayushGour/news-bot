@@ -150,7 +150,9 @@ class Item:
     #: Cleared by requeue.py's SYNTHESIZED entry and by earlier targets.
     verification: dict | None = None
     #: Integrity record: dropped slides and values, reason codes, fail-open notes.
-    #: Shape: {dropped:[{slide_type,reason}], urls_dropped:int, values_dropped:int, fail_open_notes:int, forced_post:bool}
+    #: Shape: {dropped:[{slide_type,reason}], urls_dropped:int, values_dropped:int, fail_open_notes:int, forced_post:bool,
+    #: trimmed_slides:[1-based slide numbers the worker shortened to fit]}
+    #: Today only trimmed_slides is written; compose and requeue clear the column.
     integrity: dict | None = None
     #: Pending operator request for agentic revision. JSON structure is caller-defined.
     revision_request: dict | None = None

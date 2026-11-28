@@ -779,7 +779,8 @@ async def _research_one(
 ) -> dict | None:
     pool = settings.results_per_query * SEARCH_POOL_FACTOR
     web = searx(http, settings.searxng_url, query, pool,
-                categories=getattr(settings, "searxng_categories", DEFAULT_CATEGORIES))
+                categories=getattr(settings, "searxng_categories", DEFAULT_CATEGORIES),
+                fallback_url=getattr(settings, "openserp_url", ""))
     if news:
         # A story's coverage first: SearXNG alone returned junk for both items
         # 739 and 740 while Bing News had the outlets (T379).

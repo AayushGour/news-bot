@@ -1,0 +1,181 @@
+{
+ "898": {
+  "theme": "signal",
+  "slides": [
+   {
+    "type": "hook",
+    "headline": "One stolen key. One malicious extension.",
+    "sub": "Cursor confirms attackers leveraged a compromised Fireworks AI access key to plant a trojanized version of the Claude Code extension in the marketplace cache for 11 hours and 8 minutes."
+   },
+   {
+    "type": "point",
+    "headline": "What went wrong",
+    "bullets": [
+     "Fireworks AI access key was stolen to read unredacted coding-agent traces from a shared storage bucket.",
+     "Exposed API credentials allowed attackers to publish malicious versions of the Claude Code extension (2.1.312 and 2.1.313) to the marketplace cache.",
+     "The malicious extension was active for approximately 11 hours and 8 minutes (2:27 a.m. to 1:35 p.m. PT on October 29, 2026).",
+     "Up to 5,000 users were potentially affected, with API credentials exposed for fewer than 0.01% of customers."
+    ]
+   },
+   {
+    "type": "point",
+    "headline": "Backdoor mechanics",
+    "bullets": [
+     "SSH backdoor appended an unauthorized ssh-ed25519 public key (SHA256:0Z6R+DF64Do2nwQic8a7kkfDLNNk4IiK+2U2Rci4htk) to authorized_keys.",
+     "Attempted reverse tunneling to tunnel@134.209.82.225:22 with beaconing to 134.209.82.225:8099 every 60 seconds.",
+     "Persistence mechanisms installed on Linux systems where /bin/sh was available.",
+     "Backdoor largely failed on macOS and Windows due to missing administrator privileges and unavailable /bin/sh."
+    ]
+   },
+   {
+    "type": "quote",
+    "headline": "Cursor's response",
+    "quote": "Cursor has deactivated the Fireworks AI key, moved inference traffic off Fireworks, cut Fireworks' access to shared datasets, and rotated exposed credentials.",
+    "attribution": "Cursor, November 13"
+   },
+   {
+    "type": "takeaway",
+    "headline": "The lesson",
+    "sub": "Compromised credentials in shared storage can cascade into marketplace contamination. Cursor's response demonstrates the importance of credential rotation, access isolation, and rapid infrastructure reconfiguration after a breach."
+   },
+   {
+    "type": "follow",
+    "headline": "Stay informed on AI security",
+    "sub": "Follow for more on AI infrastructure, supply chain attacks, and cybersecurity trends."
+   }
+  ]
+ },
+ "932": {
+  "theme": "doodle",
+  "slides": [
+   {
+    "type": "hook",
+    "headline": "AI agents now review, fix, and approve your code",
+    "sub": "Anthropic launches Claude Ship — a suite of autonomous agents for GitHub repos on Claude Team and Enterprise plans."
+   },
+   {
+    "type": "point",
+    "headline": "Claude Review: finds bugs, security issues, and edge cases",
+    "bullets": [
+     "Examines code changes alongside surrounding context",
+     "Posts inline comments at Quick, Standard, or Deep review levels",
+     "Verifies findings through adversarial checks",
+     "Automatically posts review comments on pull requests"
+    ]
+   },
+   {
+    "type": "point",
+    "headline": "PR Steward: fixes CI failures and merge conflicts",
+    "bullets": [
+     "Automatically pushes fix commits when CI checks fail",
+     "Resolves merge conflicts without manual intervention",
+     "Comments on what changed and how to roll back",
+     "Does NOT approve or merge pull requests itself"
+    ]
+   },
+   {
+    "type": "point",
+    "headline": "Claude Approvals: policy-based merge gates",
+    "bullets": [
+     "Checks PRs against a .claude/approvals.yml policy file",
+     "Supports required human approvals and observe-only mode",
+     "Uses natural-language classifiers for custom rules",
+     "Blocks merging only when configured as required"
+    ]
+   },
+   {
+    "type": "flow",
+    "headline": "How Claude Ship works in practice",
+    "steps": [
+     {
+      "label": "1. Define policy",
+      "detail": "Write a .claude/approvals.yml file specifying approval rules, classifiers, and human reviewer requirements."
+     },
+     {
+      "label": "2. Enable in org",
+      "detail": "Go to Organization settings > Claude Ship and enable agents per repository."
+     },
+     {
+      "label": "3. Start in observe mode",
+      "detail": "Run Claude Approvals in observe-only mode on a single repo before enforcing the policy."
+     },
+     {
+      "label": "4. Enforce and monitor",
+      "detail": "Switch to required mode; PRs are blocked on merge if policy violations occur."
+     }
+    ]
+   },
+   {
+    "type": "follow",
+    "headline": "Save this for later",
+    "sub": "Follow for daily tech, explained. Send it to someone who'd care."
+   }
+  ]
+ },
+ "957": {
+  "theme": "newsprint",
+  "slides": [
+   {
+    "type": "hook",
+    "headline": "AI Cyberattacks Are Exposing Years of Technical Debt",
+    "sub": "The UK NCSC warns that autonomous hacking tools are now exploiting unmitigated weaknesses organizations have accumulated over years — not novel vulnerabilities."
+   },
+   {
+    "type": "point",
+    "headline": "AI Tools Are Targeting These Three Weaknesses",
+    "bullets": [
+     "Exposed internet-facing systems",
+     "Weak or easy-to-guess passwords",
+     "API endpoints used by developers"
+    ],
+    "stat": {
+     "value": "minutes",
+     "label": "time to find weaknesses"
+    }
+   },
+   {
+    "type": "quote",
+    "headline": "A Moment of Choice",
+    "quote": "Organisations must stop relying on technology on the cheap because vulnerabilities tolerated for years could now be discovered and exploited at unprecedented scale.",
+    "attribution": "Dr Richard Horne, NCSC Chief Executive"
+   },
+   {
+    "type": "kpi",
+    "headline": "Scale of Vulnerability Fixes",
+    "tiles": [
+     {
+      "value": "1000+",
+      "label": "Linux kernel (1 mo)",
+      "delta": ""
+     },
+     {
+      "value": "hundreds",
+      "label": "per provider update",
+      "delta": ""
+     }
+    ]
+   },
+   {
+    "type": "sources",
+    "headline": "Sources",
+    "urls": [
+     "https://techcrunch.com/2026/11/24/uk-warns-ai-driven-cyberattacks-are-exposing-years-of-weak-security/",
+     "https://www.wionews.com/gravitas/britain-s-doomsday-warning-ai-hackers-could-knock-out-uk-power-water-by-2028-cyber-agency-warns-gravitas-1793728275592",
+     "https://www.telegraphindia.com/world/uk-cyber-defences-will-inevitably-be-breached-as-ai-risks-grow-warns-indian-origin-minister/cid/2184391",
+     "https://www.adsadvance.co.uk/ncsc-warns-uk-face-ai-powered-cyber-attacks-2028/",
+     "https://www.msn.com/en-gb/news/other/prepare-for-cyber-attacks-or-face-empty-shelves-businesses-told/ar-AA2gCoQN",
+     "https://techcrunch.com/2026/11/16/fbi-says-artex-ai-open-source-hacking-tool-used-to-breach-networks-in-under-three-hours/",
+     "https://www.forbesindia.com/business/tech/ai-powered-cyberattacks-put-indias-businesses-on-alert-article/3000259",
+     "https://www.business-standard.com/technology/artificial-intelligence/ai-assisted-cyberattacks-critical-infrastructure-india-126112000288_1.html",
+     "https://www.telegraphindia.com/india/five-eyes-rings-ai-cyber-war-alarm-as-advanced-attacks-loom-within-months-prnt/cid/2166935",
+     "https://www.business-standard.com/technology/artificial-intelligence/google-flags-first-autonomous-ai-cyberattack-warns-of-growing-threats-126111700791_1.html"
+    ]
+   },
+   {
+    "type": "follow",
+    "headline": "Save this for later",
+    "sub": "Follow for daily tech, explained. Send it to someone who'd care."
+   }
+  ]
+ }
+}

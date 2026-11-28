@@ -35,6 +35,7 @@ STAGE_OUTPUTS: list[tuple[Status, dict]] = [
             "caption": None,
             "theme": None,
             "verification": None,
+            "integrity": None,
             "revision": None,
             "theme_pin": None,
         },

@@ -23,6 +23,7 @@ from ..limits import TELEGRAM_CALLBACK_DATA_LIMIT, TELEGRAM_TEXT_LIMIT
 from ..models import Item, Status
 from ..revision import copy as rcopy
 from ..revision.record import latest_run
+from ..slide_trim import TRIMMED_KEY
 from ..revision.request import (
     ConfirmResult,
     Origin,
@@ -121,8 +122,9 @@ class Pending:
 
 
 def _legacy_preview_text(item: Item) -> str:
-    """The preview of an item that has no revision to report. Byte-for-byte what it
-    was before agentic regeneration (pinned by a snapshot test)."""
+    """The preview of an item that has no revision to report: what it was before
+    agentic regeneration (pinned by a snapshot test), plus a line naming any slides
+    the worker shortened to fit."""
     notes = item.research or []
     domains = item.source_domains
     lines = [
@@ -137,6 +139,9 @@ def _legacy_preview_text(item: Item) -> str:
         lines.append("sources: " + ", ".join(domains[:8]))
     else:
         lines.append("sources: none — check this carefully")
+    trimmed = (item.integrity or {}).get(TRIMMED_KEY)
+    if trimmed:
+        lines.append("shortened to fit: slide " + ", ".join(str(n) for n in trimmed))
     return "\n".join(lines).strip()
 
 

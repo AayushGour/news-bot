@@ -156,3 +156,7 @@
 - 2026-11-24 [T388c] tester PASS -> done; [T388b] reviewer PASS, follow-ups (hidden pin -> rotation, composer list filter) sent back before tester
 - 2026-11-24 [T388d] bot flow built (41 tests + startup sweep) -> reviewer
 - 2026-11-24 [T388] all of T388a-e tester PASS (full suite 5090 passed, goldens 25); T388 done; awaiting user OK to deploy
+- 2026-11-28 failure check: research fails = SearXNG engines blocked (brave 429, ddg/startpage CAPTCHA, bing junk); fit fails = model rewrites don't shrink (pre-T384 code overflows identically); 979 = one-off IG container ERROR. T388 deployed + pushed 47e2cae (backup pre-t388-20261128-004542.db). 979 requeued to approved (user OK). T389 fit fallback + T390 OpenSERP spike started
+- 2026-11-28 item 979 retry published as 17923784817242132
+- 2026-11-28 [T391] OpenSERP fallback tester PASS -> done
+- 2026-11-28 [T389] tester PASS -> done; full suite 5165 passed, goldens 25 (covers T391)

@@ -172,6 +172,11 @@ is mounted into the `searxng` container; `docker compose restart searxng`
 after editing it. A SearXNG that refuses JSON (403) is a
 `ConfigFault`: items defer and you get one alert.
 
+Optional fallback: set `OPENSERP_URL` (compose runs a pinned `openserp`
+service on the internal network, `http://openserp:7000`) and web searches that
+SearXNG fails or answers with fewer than 3 results are topped up from
+OpenSERP's DuckDuckGo then Bing. Compose enables it by default; set `OPENSERP_URL=` (empty) in `.env` to disable. Repo searches never use it.
+
 Verify:
 
 ```bash
@@ -445,6 +450,7 @@ Booleans accept `1/true/yes/on`; anything else is false.
 | Variable | Default | Notes |
 |---|---|---|
 | `SEARXNG_URL` | `http://localhost:8080` | |
+| `OPENSERP_URL` | _(unset)_ | optional fallback search, used only when SearXNG fails or is thin |
 | `SEARXNG_CATEGORIES` | `general,it,news` | categories for news searches; repo searches use the github engine |
 | `TRIAGE_THRESHOLD` | `6` | posts scoring below it are dropped |
 | `RESEARCH_CONCURRENCY` | `3` | parallel researchers per item |

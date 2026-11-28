@@ -1196,6 +1196,7 @@ async def test_regen_note_reaches_the_prompt_and_is_cleared(fake_llm, settings):
 
     assert "make it punchier" in fake_llm.calls[-1].user
     assert out["regen_note"] is None
+    assert out["integrity"] is None, "a fresh deck carries no trim note"
 
 
 async def test_compose_passes_source_urls_for_the_sources_slide(fake_llm, settings):

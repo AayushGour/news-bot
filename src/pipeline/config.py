@@ -353,6 +353,8 @@ class Settings:
     #: SearXNG categories to query. "general" alone starves whenever its
     #: scraping engines are rate-limited, which happens under load.
     searxng_categories: str = "general,it,news"
+    #: Optional OpenSERP fallback behind SearXNG; empty disables it.
+    openserp_url: str = ""
     triage_threshold: int = 6
     #: Handle credited in every caption, e.g. "@aipost".
     source_credit: str = ""
@@ -535,6 +537,7 @@ class Settings:
                 "OPENROUTER_MODEL_VISION", "google/gemma-4-31b-it:free"),
             searxng_url=e.get("SEARXNG_URL", "http://localhost:8080"),
             searxng_categories=e.get("SEARXNG_CATEGORIES", "general,it,news"),
+            openserp_url=e.get("OPENSERP_URL", ""),
             triage_threshold=_int(e.get("TRIAGE_THRESHOLD"), 6),
             source_credit=e.get("SOURCE_CREDIT", ""),
             research_concurrency=_int(e.get("RESEARCH_CONCURRENCY"), 3),

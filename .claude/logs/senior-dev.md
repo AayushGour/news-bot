@@ -240,3 +240,7 @@ Security (trigger fires -- untrusted fetched web text + user/operator input, D29
 - 2026-11-24 [T388c] bounce1 fixed: builtin edit forces base, new names unique vs custom (-2,-3), empty input guard; 10 mutants red → reviewer
 - 2026-11-24 [T388d] built approval/theme_chat.py (/templates, /newtemplate, draft flow, tpl: callbacks) + bot.py routing + MENU/help; 41 tests, 13 mutants killed (3 survivors fixed/noted), ruff clean, -> reviewer (SEC: user input, callbacks, file writes)
 - 2026-11-24 [T388d] review bounce 1 fixed: photo lock, go/save state flipped before await, expired armed text says so, caption->description, bad tpl: callbacks answered, _kind helper; +9 tests, 7/8 mutants killed; -> reviewer
+- 2026-11-28 [T389] slide fit fallback: at the rewrite cap worker trims the overflowing slide (src/pipeline/slide_trim.py) and re-renders; preview notes it; tests/test_slide_trim.py, mutations red, → reviewer
+- 2026-11-28 [T391] OpenSERP fallback behind SearXNG (searx(fallback_url), compose service pinned, OPENSERP_URL opt-in); 11 tests, 6 mutants killed, → reviewer
+- 2026-11-28 [T391] follow-ups: outage log, 300s cool-off, early stop at min results, compose env/hardening, dedupe/junk tests; 17 tests, 7 mutants killed (1 survivor strengthened)
+- 2026-11-28 [T389] bounce1 fixes: trim note cleared by compose/requeue, headline counts reconciled, shared MIN_ITEMS floors; mutations red → reviewer

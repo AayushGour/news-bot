@@ -28,7 +28,7 @@ from ..budget import (
     pack,
 )
 from ..conversation import NeedsInput
-from ..elements import BG_KEY, ELEMENTS, IMAGE_MODES, PRESETS
+from ..elements import BG_KEY, ELEMENTS, IMAGE_MODES, MIN_ITEMS, PRESETS
 from ..deck_shape import CLOSING_TYPES, MAX_SLIDES, MIN_SLIDES, SLIDE_TYPES  # noqa: F401  (re-exported)
 from ..rich_text import (
     BODY_MAX_CHARS,
@@ -270,10 +270,10 @@ MAX_BODY_ITEMS: dict[tuple[str, str], int] = {
 #: needs at least two figures to invite a comparison). Named so the SYSTEM
 #: prompt's range text has a single source for both ends (house rule 2)
 #: instead of a hand-typed floor next to a derived ceiling.
-_MIN_FLOW_STEPS = 3
-_MIN_KPI_TILES = 2
-_MIN_CHART_SERIES = 2
-_MIN_REPO_BULLETS = 3
+_MIN_FLOW_STEPS = MIN_ITEMS[("flow", "steps")]
+_MIN_KPI_TILES = MIN_ITEMS[("kpi", "tiles")]
+_MIN_CHART_SERIES = MIN_ITEMS[("chart", "series")]
+_MIN_REPO_BULLETS = MIN_ITEMS[("repo", "bullets")]
 
 
 def _field_schema(kind: str, field: str) -> dict:
@@ -880,6 +880,8 @@ async def compose(item: Item, llm, settings=None) -> dict:
         # Clear the note now that it has been applied, so a later unrelated
         # regeneration does not silently reapply stale instructions.
         "regen_note": None,
+        # Nothing but the worker's trim note lives here; a fresh deck has none.
+        "integrity": None,
     }
 
     # T224/D201: the advisory pre-render verifier, last — after the deck is

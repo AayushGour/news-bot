@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+import time
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlparse
@@ -108,7 +109,7 @@ SINGLE_ENGINE_INTERVAL_S = 9.0
 async def search_many(
     http: Any, base_url: str, queries: list[str], limit: int = 6,
     categories: str = DEFAULT_CATEGORIES, engines: str = "",
-    concurrency: int = 4,
+    concurrency: int = 4, fallback_url: str = "",
 ) -> list[dict]:
     """Run several queries at once and merge their results, first seen first.
 
@@ -150,7 +151,8 @@ async def search_many(
                 if wait > 0:
                     await asyncio.sleep(wait)
                 clock["next"] = asyncio.get_running_loop().time() + pace
-            return await searx(http, base_url, query, limit, categories, engines)
+            return await searx(http, base_url, query, limit, categories, engines,
+                               fallback_url=fallback_url)
 
     batches = await asyncio.gather(
         *(one(q) for q in wanted), return_exceptions=True
@@ -316,9 +318,14 @@ async def _classified_results(
 async def searx(
     http: Any, base_url: str, query: str, limit: int = 6,
     categories: str = DEFAULT_CATEGORIES,
-    engines: str = "",
+    engines: str = "", fallback_url: str = "",
 ) -> list[dict]:
     """Query SearXNG's JSON API.
+
+    With ``fallback_url`` (OpenSERP) set, a web query that SearXNG fails or
+    answers thinly is topped up from OpenSERP; the original outage is raised
+    only if the fallback finds nothing either. Engine-pinned queries (repo
+    search) never fall back: a web engine is the wrong answer to those.
 
     A query that returns nothing is survivable and yields []. SearXNG being
     unreachable is not: it is down for every query, so returning [] makes the
@@ -326,6 +333,27 @@ async def searx(
     on an outage that has nothing to do with the item. That surfaces as a
     research problem and sends anyone debugging it to the wrong subsystem.
     """
+    use_fallback = bool(fallback_url) and not engines
+    try:
+        out = await _searx_primary(http, base_url, query, limit, categories, engines)
+    except (Retryforever, EnginesBlocked) as exc:
+        if not use_fallback:
+            raise
+        extra = await openserp(http, fallback_url, query, limit)
+        if not extra:
+            raise
+        log.warning("searxng failed (%s); using openserp fallback", type(exc).__name__)
+        return extra
+    if use_fallback and len(out) < FALLBACK_MIN_RESULTS:
+        have = {r["url"] for r in out}
+        out += [r for r in await openserp(http, fallback_url, query, limit)
+                if r["url"] not in have]
+    return out[:limit] if use_fallback else out
+
+
+async def _searx_primary(
+    http: Any, base_url: str, query: str, limit: int, categories: str, engines: str,
+) -> list[dict]:
     try:
         response = await http.get(
             f"{base_url.rstrip('/')}/search",
@@ -359,6 +387,65 @@ async def searx(
         if len(out) >= limit:
             break
     return out
+
+
+#: OpenSERP (optional fallback behind SearXNG): engines tried in order, stopping
+#: once one yields enough. Google 429s and /mega is slow with ad URLs (spike).
+OPENSERP_ENGINES = ("duckduckgo", "bing")
+OPENSERP_TIMEOUT_S = 20
+#: A SearXNG answer thinner than this (after blocklist) is topped up.
+FALLBACK_MIN_RESULTS = 3
+#: One fallback request at a time: it must not multiply SearXNG's fan-out.
+_openserp_lock = asyncio.Lock()
+#: After every OpenSERP engine fails, leave it alone this long (monotonic clock).
+OPENSERP_COOLOFF_S = 300
+_openserp_down_until = 0.0
+
+
+def _is_ad(entry: dict, url: str) -> bool:
+    host = urlparse(url).netloc.lower()
+    return (entry.get("type") == "ad"
+            or (host.endswith("bing.com") and "/aclk" in url))
+
+
+async def openserp(http: Any, base_url: str, query: str, limit: int = 6) -> list[dict]:
+    """Web results from OpenSERP, shaped like ``searx``. Never raises: any failure
+    is one log line (exception class only) and yields what was gathered so far."""
+    global _openserp_down_until
+    out: list[dict] = []
+    seen: set[str] = set()
+    failed = 0
+    async with _openserp_lock:
+        if time.monotonic() < _openserp_down_until:
+            return []
+        for engine in OPENSERP_ENGINES:
+            try:
+                response = await http.get(
+                    f"{base_url.rstrip('/')}/{engine}/search",
+                    params={"text": query, "limit": limit, "format": "json"},
+                    timeout=OPENSERP_TIMEOUT_S,
+                )
+                response.raise_for_status()
+                entries = response.json()
+                for entry in entries if isinstance(entries, list) else []:
+                    if not isinstance(entry, dict):
+                        continue
+                    url = str(entry.get("url") or "")
+                    if (not url.startswith(("https://", "http://")) or url in seen
+                            or _is_ad(entry, url) or is_blocked(url)):
+                        continue
+                    seen.add(url)
+                    out.append({"url": url, "title": str(entry.get("title") or ""),
+                                "content": str(entry.get("snippet") or ""),
+                                "popularity": None, "tags": []})
+            except Exception as exc:
+                failed += 1
+                log.warning("openserp %s failed: %s", engine, type(exc).__name__)
+            if len(out) >= FALLBACK_MIN_RESULTS:
+                break
+        if failed == len(OPENSERP_ENGINES):
+            _openserp_down_until = time.monotonic() + OPENSERP_COOLOFF_S
+    return out[:limit]
 
 
 #: Bing's news search as RSS: real article links for a story. SearXNG's general

@@ -41,6 +41,16 @@ ELEMENTS: dict[str, tuple[str, ...]] = {
     "urls": ("urls",),
 }
 
+#: (slide type, list field) -> the fewest items before the slide stops reading as its
+#: type (a flow of one step is no sequence). Shared by compose, integrity and the
+#: deterministic trim; any other pair may go down to one item.
+MIN_ITEMS: dict[tuple[str, str], int] = {
+    ("flow", "steps"): 3,
+    ("kpi", "tiles"): 2,
+    ("chart", "series"): 2,
+    ("repo", "bullets"): 3,
+}
+
 #: Slide type -> its elements, in render order. Today's types ARE the presets.
 PRESETS: dict[str, tuple[str, ...]] = {
     "hook": ("sub",),

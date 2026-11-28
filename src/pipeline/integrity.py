@@ -26,6 +26,8 @@ import logging
 import re
 from difflib import SequenceMatcher
 
+from .elements import MIN_ITEMS
+
 log = logging.getLogger(__name__)
 
 # --- T249: material-evidence gates (deck-length budget). Each threshold names its decision. ---
@@ -34,7 +36,7 @@ CODE_MIN_MATCHED_LINES = 2        # D230, T277: matched qualifying lines needed 
 CODE_SINGLE_LINE_MIN_CHARS = 20   # D230, T277: ...unless one matched line is at least this long
 SMALL_INT_MAX = 10                # D230, T277: a bare integer <= this needs a digit match, not a number word
 CODE_EVIDENCE_FRACTION = 0.5      # D219, T248: verbatim-line share that counts as "code present"
-CHART_MIN_SERIES = 2              # D219, T248: minimum series with values in material
+CHART_MIN_SERIES = MIN_ITEMS[("chart", "series")]              # D219, T248: minimum series with values in material
 QUOTE_FUZZY_THRESHOLD = 0.9       # D226, T248: share of quote tokens in >=3-token runs
 QUOTE_MIN_RUN_TOKENS = 3          # D226, T248: minimum token run length for quote substring match
 
