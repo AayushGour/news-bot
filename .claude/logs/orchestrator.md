@@ -160,3 +160,7 @@
 - 2026-11-28 item 979 retry published as 17923784817242132
 - 2026-11-28 [T391] OpenSERP fallback tester PASS -> done
 - 2026-11-28 [T389] tester PASS -> done; full suite 5165 passed, goldens 25 (covers T391)
+- 2026-11-28 [T389,T391] deployed (backup pre-t389-20261128-112200.db), openserp up, app reaches it; pushed 4acad76
+
+## T392
+- 2026-12-03 [T392] S fix (orchestrator, no separate tester): send_preview_stage maps aiogram TelegramNetworkError -> Retryforever (item 1120 failed 3x on wake-from-sleep drops); normalise_slides skips non-dict slides (item 1113 AttributeError). New tests: tests/test_main.py::test_preview_network_error_defers_without_spending_an_attempt, tests/stages/test_compose.py::test_normalise_skips_slides_that_are_not_objects. Mutants (revert each guard, scratch copy) -> both FAILED. Full suite: "5167 passed, 44 skipped, 25 deselected, 3 xfailed"; ruff "All checks passed!". Deployed 17:11 IST (backup pre-preview-fix-20261203.db integrity ok; restart inside publish pacing gap after 1111), Start polling + tunnel published, live DB integrity ok; 1112 published after restart. 1120 requeued failed -> rendered (attempts 0). Root cause of 22h publish stall: host Mac sleeping on battery kills the quick tunnel; told user.

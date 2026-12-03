@@ -284,3 +284,20 @@ async def test_the_revise_stage_gets_the_notifier_that_main_passes(db, settings)
 
     assert bound(wired)["notify"] is notify
     assert bound(bare)["notify"] is None
+
+
+async def test_preview_network_error_defers_without_spending_an_attempt(monkeypatch):
+    """Item 1120: a Telegram drop while sending the preview failed the item."""
+    import pytest
+    from aiogram.exceptions import TelegramNetworkError
+
+    from pipeline.__main__ import send_preview_stage
+    from pipeline.approval import bot as bot_module
+    from pipeline.errors import Retryforever
+
+    async def drop(*_args, **_kwargs):
+        raise TelegramNetworkError(method=None, message="Server disconnected")
+
+    monkeypatch.setattr(bot_module, "send_preview", drop)
+    with pytest.raises(Retryforever):
+        await send_preview_stage(SimpleNamespace(id=1), None, None)

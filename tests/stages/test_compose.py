@@ -3137,3 +3137,13 @@ def test_hidden_theme_not_offered_to_composer(tmp_path, monkeypatch):
         enum = _deck_schemas()[key]["properties"]["theme"]["enum"]
         assert enum == [t for t in THEMES if t != "signal"]
     assert SLIDES_SCHEMA["properties"]["theme"]["enum"] == THEMES  # constants untouched
+
+
+def test_normalise_skips_slides_that_are_not_objects():
+    """Item 1113: a bare string in the slide list crashed compose."""
+    out = normalise_slides([
+        {"type": "hook", "headline": "H", "sub": "s"},
+        "Major updates require a devlog post",
+        {"type": "point", "headline": "P", "bullets": ["b"]},
+    ])
+    assert [s["type"] for s in out] == ["hook", "point"]

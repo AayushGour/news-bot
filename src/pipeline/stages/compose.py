@@ -1323,6 +1323,8 @@ def normalise_slides(slides: list[dict], images: list[dict] | None = None) -> li
     """
     cleaned: list[dict] = []
     for slide in slides:
+        if not isinstance(slide, dict):
+            continue  # item 1113: a model sent a bare sentence as a slide
         kind = slide.get("type")
         if kind not in SLIDE_TYPES or not str(slide.get("headline", "")).strip():
             continue

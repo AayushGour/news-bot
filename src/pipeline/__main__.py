@@ -17,6 +17,7 @@ from .config import Settings
 from .db import Database
 from .faults import ig_alerts, search_alerts
 from .digest import make_failure_notifier, send_digest
+from .errors import Retryforever
 from .lease import LEASE_HEARTBEAT_S, LeaseHeld, WorkerLease
 from .llm import LLMClient
 from .logredact import install as install_redaction
@@ -161,9 +162,16 @@ async def research_or_enumerate(item, llm, http, settings):
 
 
 async def send_preview_stage(item, bot, settings):
+    from aiogram.exceptions import TelegramNetworkError
+
     from .approval.bot import send_preview
 
-    return await send_preview(bot, item, settings)
+    try:
+        return await send_preview(bot, item, settings)
+    except TelegramNetworkError as exc:
+        # Telegram unreachable (item 1120: the host waking from sleep) is not
+        # this item's fault, so it must not spend the item's attempts.
+        raise Retryforever(f"telegram unreachable: {exc}") from exc
 
 
 async def upload_stage(item, settings):
