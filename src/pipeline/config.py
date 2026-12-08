@@ -355,6 +355,9 @@ class Settings:
     searxng_categories: str = "general,it,news"
     #: Optional OpenSERP fallback behind SearXNG; empty disables it.
     openserp_url: str = ""
+    #: Reddit app-only OAuth (reddit.com/prefs/apps); empty = title from the link only.
+    reddit_client_id: str = ""
+    reddit_client_secret: str = ""
     triage_threshold: int = 6
     #: Handle credited in every caption, e.g. "@aipost".
     source_credit: str = ""
@@ -538,6 +541,8 @@ class Settings:
             searxng_url=e.get("SEARXNG_URL", "http://localhost:8080"),
             searxng_categories=e.get("SEARXNG_CATEGORIES", "general,it,news"),
             openserp_url=e.get("OPENSERP_URL", ""),
+            reddit_client_id=e.get("REDDIT_CLIENT_ID", "").strip(),
+            reddit_client_secret=e.get("REDDIT_CLIENT_SECRET", "").strip(),
             triage_threshold=_int(e.get("TRIAGE_THRESHOLD"), 6),
             source_credit=e.get("SOURCE_CREDIT", ""),
             research_concurrency=_int(e.get("RESEARCH_CONCURRENCY"), 3),

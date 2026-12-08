@@ -86,7 +86,7 @@ def build_stage_registry(*, db, llm, http, settings, bot, revise_notify=None) ->
         # reports it as a quiet channel. Costs one vision call per post ahead
         # of the filter, which is the price of not being blind.
         Status.INGESTED: (
-            partial_stage(extract, llm=llm, http=http), Status.EXTRACTED,
+            partial_stage(extract, llm=llm, http=http, settings=settings), Status.EXTRACTED,
         ),
         Status.EXTRACTED: (
             partial_stage(

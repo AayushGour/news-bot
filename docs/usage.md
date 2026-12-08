@@ -28,6 +28,9 @@ is read as one of three kinds of request:
 A link you send is the main source: the page itself (a repo's README, a
 paper's abstract) is read first and the web search only adds to it. One good
 source is enough for an explainer or a linked page; news needs two.
+A reddit link (share links too) is read through Reddit's API when a Reddit app
+is set up (see setup.md): the post, the page it shares and its top comments.
+Without one, only the post title from the link is used.
 
 Spell out an acronym if it is ambiguous. *"What is ncm?"* alone can come back
 as the networking term; *"what is NCM (next concept modeling)"* or the link

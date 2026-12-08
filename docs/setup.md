@@ -177,6 +177,14 @@ service on the internal network, `http://openserp:7000`) and web searches that
 SearXNG fails or answers with fewer than 3 results are topped up from
 OpenSERP's DuckDuckGo then Bing. Compose enables it by default; set `OPENSERP_URL=` (empty) in `.env` to disable. Repo searches never use it.
 
+Optional Reddit access: Reddit refuses anonymous reads from most home
+connections, so a pasted reddit link otherwise yields only the post title
+(taken from the link). To read the post body, the page it shares and its top
+comments, create an app at <https://www.reddit.com/prefs/apps> (type
+"script", any redirect URI, e.g. `http://localhost`), then put its id (under
+the app name) and secret in `.env` as `REDDIT_CLIENT_ID` and
+`REDDIT_CLIENT_SECRET` and run `docker compose up -d app`.
+
 Verify:
 
 ```bash
@@ -451,6 +459,7 @@ Booleans accept `1/true/yes/on`; anything else is false.
 |---|---|---|
 | `SEARXNG_URL` | `http://localhost:8080` | |
 | `OPENSERP_URL` | _(unset)_ | optional fallback search, used only when SearXNG fails or is thin |
+| `REDDIT_CLIENT_ID` / `REDDIT_CLIENT_SECRET` | _(unset)_ | optional Reddit app; reddit links are read through its API instead of only the title in the link |
 | `SEARXNG_CATEGORIES` | `general,it,news` | categories for news searches; repo searches use the github engine |
 | `TRIAGE_THRESHOLD` | `6` | posts scoring below it are dropped |
 | `RESEARCH_CONCURRENCY` | `3` | parallel researchers per item |

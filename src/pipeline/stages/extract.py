@@ -12,6 +12,7 @@ import logging
 from pathlib import Path
 
 from ..errors import Retryforever, Terminal
+from .. import reddit
 from ..models import Item
 from ..search import extract_urls, fetch_text
 
@@ -70,7 +71,7 @@ async def extract(item: Item, llm, http, settings=None) -> dict:
     urls = extract_urls(item.raw_text)
 
     url_texts, image_descriptions = await asyncio.gather(
-        _extract_urls(http, urls),
+        _extract_urls(http, urls, settings),
         _extract_images(llm, item.raw_media_paths),
     )
 
@@ -82,12 +83,15 @@ async def extract(item: Item, llm, http, settings=None) -> dict:
     }
 
 
-async def _extract_urls(http, urls: list[str]) -> list[dict]:
+async def _extract_urls(http, urls: list[str], settings=None) -> list[dict]:
     if not urls:
         return []
 
     async def one(url: str) -> dict:
-        text = await fetch_text(http, url)
+        if reddit.is_reddit(url):
+            text = await _reddit_text(http, url, settings)
+        else:
+            text = await fetch_text(http, url)
         if not text:
             return {"url": url, "error": "unreachable or no extractable text"}
         return {"url": url, "text": text}
@@ -100,6 +104,14 @@ async def _extract_urls(http, urls: list[str]) -> list[dict]:
         else:
             out.append(result)
     return out
+
+
+async def _reddit_text(http, url: str, settings) -> str | None:
+    """A reddit post read through its API, plus the page it shares if any."""
+    text, shared = await reddit.post_text(http, url, settings)
+    if text and shared and (page := await fetch_text(http, shared)):
+        text += f"\n\nShared page ({shared}):\n{page}"
+    return text
 
 
 async def _extract_images(llm, paths: list[str]) -> list[dict]:
