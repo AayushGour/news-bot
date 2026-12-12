@@ -59,3 +59,26 @@ Autonomous session: restructure the repo to current git standards, build the wir
 
 ## Gated / not touched
 No live-phone writes, no merge to `main`, no deploy-key, no governor persistence — all await your return. Everything above is committed on `phone-selfhost` and pushed; CI runs on each push.
+
+---
+
+## On-phone updater test + kill switch + vision bump (2026-12-12, live)
+
+### Kill switch (user-requested brake)
+`~/.update-kill` flag. Dashboard: **arm = CSRF only** (anyone on the tailnet can hit stop — denial is always safe), **disarm = UPDATE_TOKEN + CSRF** (re-enabling restores code-exec). A kill **beats a fully valid token** (POST /update 403s before auth). Arming a running apply SIGTERMs it; `apply-update.sh` checks the flag before fetch/reset/restart and on SIGTERM, aborting with rollback so the tree is never half-applied. `touch ~/.update-kill` over SSH is a manual kill too. Independent security re-review found one real bug (abort reverted the disk but not the running stack) — **fixed** (abort now restarts onto prev when the stack was already launched on new code) + re-reviewed PASS.
+
+### On-phone updater test (real sample commits from GitHub, live stack untouched)
+Throwaway checkout + a stubbed supervisorctl (live stack never restarted); a `phone-update-test` branch provided real sample commits.
+
+| test | result |
+|---|---|
+| **A — good apply** | rc=0; pulled the real sample commit; artifacts synced (8 files); health read the live-healthy supervisor → **success**; 1 restart; root-drift correctly flagged |
+| **B — rollback** (health forced to fail) | reset back to base, re-synced, **rolled-back** status, 2 restarts |
+| **C — kill pre-armed** | rc=3, no fetch, tree untouched, **aborted** |
+
+Then the security-fixed + kill-switch `gateway.py` was deployed to the live `:8900` dashboard: index + Updates tab render (200), and the kill switch was live-exercised (arm via CSRF → `UPDATES DISABLED` → cleaned up). The updater stays **inert on the live phone** (no `UPDATE_TOKEN`, `~/news-bot` not yet a git checkout) until the gated cutover.
+
+**What's validated vs. still gated:** the pull → sync → health-gate → rollback → kill flow is now proven on real hardware with real commits (stubbed restart) + exhaustively unit-tested (fakes). The one thing NOT live-tested is a real `supervisorctl restart` of the production stack — that happens only at the real cutover (convert `~/news-bot` to a checkout + set the token), which stays for you to watch.
+
+### Vision model: 2 → 4 cores
+SmolVLM's llama-server was `-t 2`. On-phone before/after (same image, app paused): **`-t 2` did not finish in 400s (timed out ×2); `-t 4` = 45.8s.** Deployed live + committed. `-t 4` = the four big A53 cores; `-t 8` would drag on the little cluster. Diagnosis of the earlier "busy": real OCR traffic (free vision tier fails → items fall to the slow local model), a single-slot server, 2 threads — not a stuck process. No hidden CPU hog (searxng ~7% + a cloudflared tunnel are the only steady consumers; llama idle between OCRs).
