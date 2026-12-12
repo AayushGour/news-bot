@@ -20,7 +20,7 @@ echo "==> installing $PLIST"
 mkdir -p "$HOME/Library/LaunchAgents" "$ROOT/data"
 launchctl unload "$PLIST" 2>/dev/null || true
 sed "s#/Users/aayushgour/Desktop/projects/telegram-automation#$ROOT#g" \
-    "$ROOT/deploy/$LABEL.plist" > "$PLIST"
+    "$ROOT/deployment/$LABEL.plist" > "$PLIST"
 launchctl load "$PLIST"
 
 echo

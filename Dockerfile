@@ -38,7 +38,7 @@ RUN apt-get update \
  && echo "${GELASIO_SHA256}  /usr/local/share/fonts/gelasio/Gelasio[wght].ttf" | sha256sum -c - \
  && echo "${GELASIO_ITALIC_SHA256}  /usr/local/share/fonts/gelasio/Gelasio-Italic[wght].ttf" | sha256sum -c - \
  && rm -rf /tmp/cloudflared.deb /var/lib/apt/lists/*
-COPY deploy/docker/fonts.conf /etc/fonts/conf.d/60-apple-lookalikes.conf
+COPY deployment/docker/fonts.conf /etc/fonts/conf.d/60-apple-lookalikes.conf
 # Patrick Hand (OFL, already in the repo) as the system-wide open fallback for the
 # sketchbook theme's handwriting stack ('Chalkboard SE' / 'Bradley Hand' are Apple-only).
 COPY config/fonts/doodle/PatrickHand-Regular.ttf /usr/local/share/fonts/doodle/PatrickHand-Regular.ttf

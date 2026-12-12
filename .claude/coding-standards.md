@@ -40,7 +40,22 @@ Owner: architect (seed) · senior-dev refines. Grep this before building; match 
                            blockprint, aurora, sketchbook)
   scripts/                 operator + eval tooling (eval_compose, preflight, mutate, smoke)
   tests/, tests/stages/    mirrors the source layout
+  deployment/              "regular" deploy: docker/ (fonts.conf), install-launchd.sh,
+                           com.aayush.newspipeline.plist (D343)
+  phone/                   phone self-host deploy + ops: bin/ (gateway.py, svc,
+                           start-stack.sh, run-*.sh, mediaproxy.py, apply-update.sh),
+                           supervisord.conf, charge-watch.sh, convert-to-checkout.sh (D343).
+                           Deploy/ops artifacts + phone docs ONLY — never importable
+                           pipeline code; phone behaviour stays config-gated in src/pipeline/.
+  docs/, docs/deploy/      product + architecture docs; docs/deploy/{phone,docker,common}.md
   ```
+  `src/` is the standard src-layout root (packaging `where=["src"]`, pytest
+  `pythonpath=["src"]`): the core package is `pipeline`, imported `from pipeline.…`.
+  Do NOT flatten `src/pipeline/` into `src/` — pure import churn for no gain (D342).
+  `phone/bin/gateway.py` is a stdlib-only (`http.server`) monitoring dashboard on :8900 —
+  keep it framework-free, no new deps, no pipeline imports. Its mutating routes
+  (`/charge`, `/update`) are reachable over Tailscale/LAN, so any mutating route needs
+  the D348 auth (token + CSRF + confirm).
 - Commit style: `type: what changed, in the voice of the defect` — e.g. `fix: a provider's 404 is infrastructure, not a bad request from us`. Present tense, lowercase after the colon, states the *rule now enforced* rather than the file touched.
 
 ## House rules this codebase has earned (follow these, they are not preferences)

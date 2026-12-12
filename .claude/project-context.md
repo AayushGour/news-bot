@@ -2394,3 +2394,83 @@ Gap table + infra-fault map: logs/architect.md [T257]. Headline: D219/T251 as sp
 - Diagnosis 2026-11-28: research failures (~1/day since 11-16) come from SearXNG engines being blocked intermittently (brave 429, ddg/startpage CAPTCHA, bing junk on niche queries); fit failures are the model's rewrites not shrinking (pre-T384 code overflows identically).
 - D340 (T391, user-approved): OpenSERP (karust/openserp:0.8.22 pinned by digest, internal-only, 512m, no-new-privileges) is a fallback inside search.searx(): used only on SearXNG outage/EnginesBlocked or <3 non-blocked results; DuckDuckGo then Bing, serialised by a module lock; 5-min cool-off after both fail; never for engine-pinned (github) queries; empty fallback re-raises the original outage. OPENSERP_URL empty disables it. Spike: research/2026-11-28-openserp-spike.md.
 - D341 (T389): after the rewrite cap the worker trims the overflowing slide deterministically (slide_trim.trim_slide: drop last list item down to elements.MIN_ITEMS — the single source for compose/integrity minimums — renumbering counting headlines via reconcile_headline_counts; then cut the longest text to ~80% at a word boundary, floor 40 chars; urls/code/names/attribution never cut), re-renders, and fails as before when nothing is left. items.integrity holds only {"trimmed_slides": [...]} (preview line "shortened to fit"); compose and requeue-to-synthesized clear it. Known cosmetic: "1 reasons" at the last item.
+
+## Repo restructure + wireless phone-update (2026-12-12, architect plan — APPROVED by user, executing; phone-touch/merge/deploy-key steps still gated)
+
+Phone host/setup reference lives in `.claude/phone-setup.md` (device, unlock, root, boot, debloat,
+perf walls) — linked, not duplicated here. Plan is size **L**. User approved layout + branch strategy
+and the laptop-side build (T1–T7); every `[SIGN-OFF]` item below still needs the user's own go
+(AGENTS integrity rule 4): the one-time live-phone git conversion, the phone-selfhost→main merge,
+deploy-key provisioning, and the opt-in root auto-sync.
+
+### Current layout facts (verified)
+- **src-layout already in place.** `pyproject.toml` has `packages.find where=["src"]` and pytest
+  `pythonpath=["src"]`; the package is `pipeline`, imported `from pipeline.…`. `src/` IS the "/src"
+  the user wants. Flattening `src/pipeline/` → `src/` would rewrite every import, the packaging
+  config and the whole test suite for zero behaviour gain.
+- Deploy artifacts under `deploy/`: `deploy/docker/fonts.conf`, `deploy/install-launchd.sh`,
+  `deploy/com.aayush.newspipeline.plist` (docker/mac "regular" deploy); `deploy/phone/**` (phone).
+- **Move blast radius is tiny and test-covered** (3 real refs, no Python imports touch `deploy/`):
+  `Dockerfile:41` `COPY deploy/docker/fonts.conf …`; `tests/test_phone_charge_cap.py:9,54` (path
+  consts to `deploy/phone/charge-watch.sh` + `deploy/phone/bin/gateway.py`); `docs/deploy-phone.md:158`.
+- Phone live artifacts sit in **three locations outside** the repo working tree `~/news-bot`:
+  `~/bin/` (svc, gateway.py, mediaproxy.py, start-stack.sh, run-*.sh — user-owned), `~/supervisor/`
+  (supervisord.conf — user-owned), `/data/adb/{charge-watch.sh, service.d/start-telegram-stack.sh}`
+  (**root-owned**). A `git pull` in `~/news-bot` updates none of them → a sync step is mandatory.
+- Must never be pulled/clobbered (phone-only, large or secret): `~/news-bot/.env`,
+  `~/news-bot/data/app.db` (735 live published items), and the SmolVLM GGUFs. `.env` + `data/` are
+  already gitignored (survive any checkout as untracked files). Models live at `~/models/` (Termux
+  home, **outside** the repo tree); confirm no `models/` dir inside `~/news-bot`, else gitignore it.
+
+### Decisions
+- **D342 — Keep `src/pipeline/` exactly where it is; do NOT flatten.** "/src = core bot" is already
+  satisfied by the src-layout. Alt rejected: move `src/pipeline/*` up to `src/*` — touches every
+  import + `pyproject` + ~5200 tests for no gain. Impact: all imports stay `pipeline.…`.
+- **D343 — Promote deploy artifacts to top-level `/phone` + `/deployment` (`git mv` where tracked).**
+  `deploy/phone/** → /phone/**`; `deploy/docker/`, `deploy/install-launchd.sh`,
+  `deploy/com.aayush.newspipeline.plist → /deployment/**`. Phone-specific *behaviour* stays
+  config-gated **inside** `src/pipeline/` — `/phone/` holds ops/deploy artifacts + phone docs only,
+  never importable pipeline code, so the "one codebase, config-switched" property is preserved.
+- **D344 — Phone tracks `main`; retire `phone-selfhost` after the restructure merges.** Precondition:
+  audit everything on `phone-selfhost` not yet on `main` and make any phone-only code change
+  config-gated before the merge. The updater pins the tracked ref (default `main`).
+- **D345 — Wireless update = a detached, committed `apply` script orchestrated by a thin gateway
+  button; gateway stays stdlib-only.** On "Pull & apply" the gateway writes a status file and
+  `setsid`-spawns a COPY of `phone/bin/apply-update.sh` (copied aside so the on-disk original can be
+  overwritten by the pull without corrupting running bash), then returns immediately. The Updates
+  tab polls `~/.cache/update-status.json`. Detaching is load-bearing: the apply restarts `gateway`
+  itself, so an in-request apply would kill its own HTTP handler and the ~45s health window would
+  time out.
+- **D346 — One-time `~/news-bot` → git checkout is clone-beside, not in-place, with the stack
+  stopped.** Stop `stack:app`, `sqlite3 data/app.db ".backup"` (never `cp` a live DB) + copy `.env`,
+  then clone into `~/news-bot-new`, copy `.env`+`data/`+confirm `models/` external, health-check,
+  swap dir names; in-place `git init && fetch && reset --hard <ref>` is the fallback (relies on
+  `.env`/`data/` gitignored). **[SIGN-OFF]** — touches live data.
+- **D347 — Privilege split: the network-facing gateway never holds root by default.** apply-update.sh
+  syncs user-owned artifacts (`~/bin/`, `~/supervisor/`) directly; for root-owned targets
+  (`/data/adb/…`) it diffs repo vs live and surfaces "root artifact update pending — run
+  `phone/bin/sync-root-artifacts.sh` as root" rather than invoking `su` from a network-reachable
+  service. Opt-in auto-`su` is an off-by-default flag. **[SIGN-OFF]** on the opt-in flag.
+- **D348 — Auth: Tailscale perimeter + per-request shared-secret token + CSRF + two-step confirm.**
+  Read-only routes (list incoming commits) are unauthed; POST `/update` requires an `UPDATE_TOKEN`
+  (env, sourced by `svc`, `hmac.compare_digest`), a per-render CSRF token, and a confirm step.
+  gateway binds `0.0.0.0:8900` (LAN-reachable) — the token closes that gap for the mutating route.
+  **Hard security trigger fires**: mandatory `security-review` pass before done.
+- **D349 — GitHub read credential = read-only deploy key (SSH), scoped to this one repo.** `~/.ssh/`
+  mode 600, never in the repo. **[SIGN-OFF]** — provisioning is a user action in GitHub settings.
+- **D350 — Health gate + rollback is supervisor-state based.** After sync+restart, poll supervisor
+  XML-RPC until every `stack:*` program is RUNNING and stable (no BACKOFF/FATAL/EXITED) for ≥ app
+  `startsecs` (15s) + margin (~30-45s). On failure: `git reset --hard <prev-sha>`, re-sync, restart,
+  re-check. Previous SHA captured before the pull.
+- **D351 — `/phone` documents the SELinux optimization ceiling, not just scripts.** CPU governor and
+  `vm.swappiness` are BLOCKED under Enforcing SELinux without a Magisk `sepolicy.rule`; `setenforce 0`
+  is refused. "Scaling/optimization" in `/phone` is bounded by that wall — document it as a constraint.
+
+### Team (restructure + wireless-update)
+Core 10, **no new specialist** (phone/Android domain is captured in `.claude/phone-setup.md` +
+`docs/deploy-phone.md`, covered by devops + senior-dev). Roles: architect (plan/standards/overview
+docs), devops (conversion runbook, deploy-key provisioning, root-sync, supervisord/Magisk boot),
+senior-dev (apply-update.sh, gateway Updates tab + auth, health/rollback), junior-dev (git-mv moves,
+path-ref fixes, legacy ruff debt), ux-designer (Updates-tab spec), product-engineer (de-risk spike),
+reviewer (+ mandatory security pass), tester (suite-green through moves, updater flow, verified
+how-to), PM (L coordination).

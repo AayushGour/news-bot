@@ -584,7 +584,7 @@ recreation) before any cutover.
    (SQLite backup API, rollback-journal mode, `quick_check`, temp-then-rename;
    the T340 snapshot code) to `data/backups/`, keeping the last 48.
 
-Launchd (`deploy/com.aayush.newspipeline.plist`, `deploy/install-launchd.sh`)
+Launchd (`deployment/com.aayush.newspipeline.plist`, `deployment/install-launchd.sh`)
 is retired; its plist is kept in `~/Library/LaunchAgents.disabled/` for
 rollback. Docker Desktop's
 "start when you sign in" plus `restart: always` replace `RunAtLoad` and

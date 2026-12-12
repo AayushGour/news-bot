@@ -8,7 +8,7 @@
   launchd can recover from the process itself dying.
 
   Install:
-    cp deploy/com.aayush.newspipeline.plist ~/Library/LaunchAgents/
+    cp deployment/com.aayush.newspipeline.plist ~/Library/LaunchAgents/
     launchctl load ~/Library/LaunchAgents/com.aayush.newspipeline.plist
 
   Control:

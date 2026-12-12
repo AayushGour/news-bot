@@ -343,11 +343,11 @@ is the old bare-host setup, kept for rollback only. Never run both.
 ### launchd (legacy)
 
 ```bash
-./deploy/install-launchd.sh
+./deployment/install-launchd.sh
 ```
 
 It checks for `.env`, `secrets/telegram.session` and `.venv`, runs preflight,
-rewrites the paths in `deploy/com.aayush.newspipeline.plist` to this checkout,
+rewrites the paths in `deployment/com.aayush.newspipeline.plist` to this checkout,
 and loads it as a launchd agent. Re-run it after editing the plist.
 
 Two things in that plist are load-bearing:

@@ -155,8 +155,14 @@ fast/loose, nemotron-3.5-lightning = slow/tight); see
 
 ACC could not install (SELinux on `/data/adb`). This MediaTek exposes
 `/proc/mtk_battery_cmd/current_cmd`: `echo "1 1"` stops charging, `echo "0 0"`
-resumes. A root watcher `/data/adb/charge-watch.sh` holds a 45–60 % band and is
-launched from the Magisk boot script. (Nodes vary by chipset — check your own.)
+resumes. A root watcher (`phone/charge-watch.sh`, installed at
+`/data/adb/charge-watch.sh`, launched from the Magisk boot script) polls
+`/sys/class/power_supply/battery/capacity` every 60 s: stop at >= 80 %, resume
+at <= 75 %. Touching `~/.charge-full` (Termux home) lifts the cap and charges to
+100 %; remove it to re-cap. The gateway dashboard's **Battery** card shows the
+mode (CAPPED @80% / FULL CHARGE) and a button that flips the flag. Log:
+`/data/adb/charge-watch.log`. Test off-phone with `DRYRUN=1 ONCE=1`. (Nodes
+vary by chipset — check your own.)
 
 ## 8. The gateway dashboard
 
