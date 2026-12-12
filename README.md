@@ -42,12 +42,28 @@ see [Deploy on a phone](docs/deploy/phone.md).
 |---|---|
 | **[Setup](docs/setup.md)** | first install (Docker) — every credential, service, check, and the full configuration reference |
 | **[Deploy on a phone](docs/deploy/phone.md)** | running the whole stack on a rooted Android phone (Termux + supervisord), free-tier only |
+| [Phone host setup](docs/deploy/phone-host-setup.md) | preparing the phone itself: unlock, root (Magisk), boot persistence, debloat, perf limits |
 | **[Usage](docs/usage.md)** | running it day to day, and fixing what breaks |
 | **[Architecture](docs/architecture.md)** | understanding *why* it is shaped this way; the state machine |
 | **[Development](docs/development.md)** | changing the code, adding a stage or slide type, the team process |
 | [Revision API](docs/revision-api.md) | the agentic Regenerate internals: request/confirm API, run record, rollback |
 | [Retention](docs/retention.md) | what the cleanup job deletes, and when |
 | [Themes](docs/themes.md) | slide themes and how one is picked |
+
+## Repository layout
+
+One codebase, two ways to run it (the deploy mode is a matter of config, not
+forked code).
+
+```
+src/pipeline/   the bot — stages, worker, llm, db, config (imported `from pipeline.…`)
+templates/      slide HTML (Jinja); config/themes/ the 11 theme files
+scripts/        operator + eval tooling
+tests/          mirrors src/
+deployment/     the "regular" deploy: Docker + macOS launchd
+phone/          the rooted-Android self-host: supervisord, dashboard, charge-cap, ops scripts
+docs/           this documentation; docs/deploy/ per-mode guides
+```
 
 ## Quick start
 

@@ -1,0 +1,40 @@
+# Phone deploy
+
+Everything to run the pipeline 24/7 on a rooted Android phone (Termux +
+supervisord instead of Docker, OpenRouter free tier, on-phone SmolVLM vision
+fallback, Selenium render backend). The pipeline code is unchanged — this is
+all ops/deploy artifacts; phone behaviour is config-gated inside
+`src/pipeline/`.
+
+## Guides
+
+- **[docs/deploy/phone.md](../docs/deploy/phone.md)** — the deploy runbook: install
+  the stack, the models, storage, the battery cap, the dashboard.
+- **[docs/deploy/phone-host-setup.md](../docs/deploy/phone-host-setup.md)** — preparing
+  the phone itself: unlock, root (Magisk), boot persistence, debloat, perf limits
+  (and the SELinux ceiling on governor/swappiness).
+
+## What's here
+
+| Path | What it is |
+|---|---|
+| `bin/svc` | env + `.env` loader + `cd` wrapper every supervised process runs under |
+| `bin/start-stack.sh` | launches `supervisord` (invoked by the Magisk boot script) |
+| `bin/gateway.py` | the `:8900` monitoring dashboard (stdlib `http.server`): per-core CPU, memory/swap, per-service cards + logs, and the battery toggle |
+| `bin/mediaproxy.py` | small proxy in front of the S3/SeaweedFS store |
+| `bin/run-searxng.sh`, `bin/run-vision.sh` | launchers for SearXNG and the SmolVLM `llama-server` |
+| `supervisord.conf` | the `stack:` process group (10 programs) |
+| `charge-watch.sh` | root battery-cap watcher (80/75 band, `$HOME/.charge-full` 100% override) |
+
+## Where these live on the phone
+
+These artifacts are deployed outside the repo working tree, so a `git pull`
+alone does not update them — a sync step copies them into place:
+
+- `bin/*` → `~/bin/` (Termux user)
+- `supervisord.conf` → `~/supervisor/`
+- `charge-watch.sh` + the Magisk boot script → `/data/adb/…` (root-owned)
+
+The wireless-update flow (a dashboard "Pull & apply" button) automates the
+user-owned sync and surfaces root-owned drift for a manual root sync — see
+[docs/deploy/phone.md](../docs/deploy/phone.md).

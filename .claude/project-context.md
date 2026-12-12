@@ -2397,7 +2397,7 @@ Gap table + infra-fault map: logs/architect.md [T257]. Headline: D219/T251 as sp
 
 ## Repo restructure + wireless phone-update (2026-12-12, architect plan — APPROVED by user, executing; phone-touch/merge/deploy-key steps still gated)
 
-Phone host/setup reference lives in `.claude/phone-setup.md` (device, unlock, root, boot, debloat,
+Phone host/setup reference lives in `docs/deploy/phone-host-setup.md` (device, unlock, root, boot, debloat,
 perf walls) — linked, not duplicated here. Plan is size **L**. User approved layout + branch strategy
 and the laptop-side build (T1–T7); every `[SIGN-OFF]` item below still needs the user's own go
 (AGENTS integrity rule 4): the one-time live-phone git conversion, the phone-selfhost→main merge,
@@ -2467,7 +2467,7 @@ deploy-key provisioning, and the opt-in root auto-sync.
   is refused. "Scaling/optimization" in `/phone` is bounded by that wall — document it as a constraint.
 
 ### Team (restructure + wireless-update)
-Core 10, **no new specialist** (phone/Android domain is captured in `.claude/phone-setup.md` +
+Core 10, **no new specialist** (phone/Android domain is captured in `docs/deploy/phone-host-setup.md` +
 `docs/deploy-phone.md`, covered by devops + senior-dev). Roles: architect (plan/standards/overview
 docs), devops (conversion runbook, deploy-key provisioning, root-sync, supervisord/Magisk boot),
 senior-dev (apply-update.sh, gateway Updates tab + auth, health/rollback), junior-dev (git-mv moves,
