@@ -54,6 +54,7 @@ DEFAULT_THEME = {
     "kickers": {
         "hook": "AI NEWS", "point": "THE DETAIL", "facts": "THE NUMBERS",
         "takeaway": "WHY IT MATTERS", "sources": "SOURCES", "notes": "THE DETAIL",
+        "matrix": "HOW THEY STACK UP", "lists": "AT A GLANCE",
     },
     "style": "signal",
 }

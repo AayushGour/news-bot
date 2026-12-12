@@ -39,7 +39,7 @@ TS_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 
 COLOR_KNOBS = ("bg", "fg", "muted", "accent", "accent2", "card")
 KICKER_KEYS = ("hook", "point", "facts", "kpi", "chart", "code", "flow", "compare",
-               "quote", "photo", "takeaway", "sources")
+               "matrix", "lists", "quote", "photo", "takeaway", "sources")
 #: Fonts actually installed in the render image (no network). ``hand`` needs the
 #: bundled doodle @font-face, so the template keys off the knob value.
 FONT_STACKS = {

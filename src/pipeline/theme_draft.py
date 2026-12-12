@@ -51,7 +51,7 @@ THEME_DRAFT_SYSTEM = (
     "none|small|medium|large; card_style = flat|outline|shadow|filled; heading_case = "
     "as-is|upper|lower; heading_weight = regular|bold; pattern = "
     "none|dots|grid|lines|grain; kickers = short labels (max 24 chars) for hook point "
-    "facts kpi chart code flow compare quote photo takeaway sources.\n"
+    "facts kpi chart code flow compare matrix lists quote photo takeaway sources.\n"
     "Keep text readable: strong contrast between fg and bg. name = short slug "
     "(a-z, 0-9, dash). summary = one plain sentence, max 120 chars."
 )

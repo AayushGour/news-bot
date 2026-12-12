@@ -404,6 +404,9 @@ def test_ac6_constants_unchanged():
     assert set(head) == {"MIN_SLIDES", "MAX_SLIDES", "SLIDE_TYPES", "CLOSING_TYPES"}
     # T362 (U17): "code" was retired for "notes"; nothing else about the registry moved.
     head["SLIDE_TYPES"] = ["notes" if t == "code" else t for t in head["SLIDE_TYPES"]]
+    # T408: the two new table types sit right after "compare"; nothing else moved.
+    types = head["SLIDE_TYPES"]
+    types[types.index("compare") + 1:types.index("compare") + 1] = ["matrix", "lists"]
     for k, v in head.items():
         assert getattr(compose, k) == v, k
     head = _head_consts("src/pipeline/intake/bot_intake.py",

@@ -13,17 +13,23 @@
 
 {% macro table(s) %}{% if s.rows %}<table>{% if s.left_title or s.right_title %}<thead><tr><th>{{ s.left_title or "" }}</th><th>{{ s.right_title or "" }}</th></tr></thead>{% endif %}<tbody>{% for r in s.rows %}<tr><td>{{ r[0] }}</td><td>{{ r[1] }}</td></tr>{% endfor %}</tbody></table>{% endif %}{% endmacro %}
 
-{# Two-column versus layout of the same rows/left_title/right_title fields. #}
+{# Two-column versus layout of the same rows/left_title/right_title fields. One grid
+   row per data row, so a right cell that wraps cannot push the pair out of line. #}
 {% macro versus(s) %}<div class="vs">
-  <div class="col">
-    {% if s.left_title %}<div class="colhead">{{ s.left_title }}</div>{% endif %}
-    {% for r in s.rows %}<div class="cell">{{ r[0] }}</div>{% endfor %}
-  </div>
-  <div class="split"></div>
-  <div class="col">
-    {% if s.right_title %}<div class="colhead alt">{{ s.right_title }}</div>{% endif %}
-    {% for r in s.rows %}<div class="cell strong">{{ r[1] }}</div>{% endfor %}
-  </div>
+  {% if s.left_title or s.right_title %}{# a missing title is an empty grid cell, so the columns still line up #}{% if s.left_title %}<div class="colhead">{{ s.left_title }}</div>{% else %}<div></div>{% endif %}{% if s.right_title %}<div class="colhead alt">{{ s.right_title }}</div>{% else %}<div></div>{% endif %}{% endif %}
+  {% for r in s.rows %}<div class="cell">{{ r[0] }}</div><div class="cell strong">{{ r[1] }}</div>{% endfor %}
+</div>{% endmacro %}
+
+{# A comparison grid: `columns` heads it (criterion, subject A, B[, C]); each row is one criterion. #}
+{% macro grid(s) %}{% if s.rows and s.columns %}<div class="mx mx-{{ s.columns|length }}">
+  {% for c in s.columns %}<div class="mxh{{ ' alt' if not loop.first }}">{{ c }}</div>{% endfor %}
+  {% for r in s.rows %}{% for c in r %}<div class="mxc{{ ' lab' if loop.first }}">{{ c }}</div>{% endfor %}{% endfor %}
+</div>{% endif %}{% endmacro %}
+
+{# Two titled bullet lists, independent: nothing pairs a left item with a right one. #}
+{% macro twolists(s) %}<div class="tl">
+  <div class="tlcol"><div class="tlhead">{{ s.left_title or "" }}</div><div class="tlist">{% for i in s.left or [] %}<div class="tli">{{ i }}</div>{% endfor %}</div></div>
+  <div class="tlcol"><div class="tlhead alt">{{ s.right_title or "" }}</div><div class="tlist">{% for i in s.right or [] %}<div class="tli">{{ i }}</div>{% endfor %}</div></div>
 </div>{% endmacro %}
 
 {% macro tiles(s) %}<div class="kpis kpis-{{ s.tiles|length }}">

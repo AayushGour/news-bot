@@ -28,6 +28,8 @@ ELEMENTS: dict[str, tuple[str, ...]] = {
     "bullets": ("bullets",),
     "stat": ("stat",),
     "table": ("rows", "left_title", "right_title"),
+    "grid": ("columns", "rows"),
+    "twolists": ("left_title", "right_title", "left", "right"),
     "tiles": ("tiles",),
     "chart": ("series", "unit"),
     "caption": ("caption",),
@@ -51,6 +53,13 @@ MIN_ITEMS: dict[tuple[str, str], int] = {
     ("repo", "bullets"): 3,
     # User rule (2026-12-13): an A-vs-B with under four points a side is too thin.
     ("compare", "rows"): 4,
+    # A comparison grid under three criteria is a sentence; and its 3 columns are
+    # the criterion label plus the two subjects being compared.
+    ("matrix", "rows"): 3,
+    ("matrix", "columns"): 3,
+    # Two lists side by side need two or more entries each, or one side is a stub.
+    ("lists", "left"): 2,
+    ("lists", "right"): 2,
 }
 
 #: Slide type -> its elements, in render order. Today's types ARE the presets.
@@ -64,6 +73,8 @@ PRESETS: dict[str, tuple[str, ...]] = {
     "code": ("code", "caption"),
     "flow": ("steps",),
     "compare": ("table",),
+    "matrix": ("grid",),
+    "lists": ("twolists",),
     "quote": ("quote",),
     "photo": ("caption",),
     "repo": ("repo_card", "sub", "bullets", "logo"),

@@ -15,6 +15,9 @@ from .elements import ELEMENTS, MIN_ITEMS, PRESETS
 TRIMMED_KEY = "trimmed_slides"
 #: Fields whose text must stay exact: cutting them breaks the slide, not just its length.
 _VERBATIM = frozenset({"urls", "links", "url", "image", "logo", "lang", "code", "name", "owner", "attribution"})
+#: A list that sets the width of every row under it: dropping a header cell would leave
+#: each matrix row one cell too long.
+_SHAPE_FIELDS = frozenset({"columns"})
 #: Text is never cut below this many characters.
 MIN_TEXT_CHARS = 40
 #: Each text cut keeps this share of the current length.
@@ -47,13 +50,14 @@ def trim_slide(slide: dict) -> dict | None:
     fields = _fields(slide)
     for field in fields:
         value = slide.get(field)
-        if isinstance(value, list) and len(value) > MIN_ITEMS.get((slide.get("type"), field), 1):
+        if (isinstance(value, list) and field not in _SHAPE_FIELDS
+                and len(value) > MIN_ITEMS.get((slide.get("type"), field), 1)):
             return _drop_last(slide, field)
     # (length, field, index) of every text that can still lose words; index None = scalar.
     texts = []
     for field in fields:
         value = slide.get(field)
-        if field in _VERBATIM:
+        if field in _VERBATIM or field in _SHAPE_FIELDS:
             continue
         if isinstance(value, str):
             texts.append((len(value), field, None))

@@ -92,9 +92,11 @@ def _slide_text(slide: dict) -> list[str]:
         value = slide.get(key)
         if value:
             parts.append(str(value))
-    bullets = slide.get("bullets")
-    if isinstance(bullets, list):
-        parts.extend(str(b) for b in bullets if b)
+    # bullets, plus a matrix's header cells and a lists slide's two columns
+    for key in ("bullets", "columns", "left", "right"):
+        value = slide.get(key)
+        if isinstance(value, list):
+            parts.extend(str(b) for b in value if b)
     stat = slide.get("stat")
     if isinstance(stat, dict):
         for key in ("value", "label"):
@@ -562,7 +564,7 @@ def filler_count(doc: dict, phrases: tuple[str, ...] | None = None) -> int:
 #: genuine A-vs-B, an ordered sequence, comparable figures, an actual quoted
 #: statement) rather than paraphrased prose.
 RICH_SLIDE_TYPES: frozenset[str] = frozenset(
-    {"code", "notes", "flow", "compare", "kpi", "chart", "quote"}
+    {"code", "notes", "flow", "compare", "matrix", "lists", "kpi", "chart", "quote"}
 )
 
 

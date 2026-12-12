@@ -13,7 +13,7 @@ MAX_SLIDES = 10  # Instagram carousel hard maximum, and Telegram album maximum.
 
 SLIDE_TYPES = [
     "hook", "point", "facts", "kpi", "chart", "notes", "flow", "compare",
-    "quote", "photo", "repo", "links", "takeaway", "sources", "follow",
+    "matrix", "lists", "quote", "photo", "repo", "links", "takeaway", "sources", "follow",
 ]
 
 #: Retired slide type (T362): stored decks still carry it; it is converted to

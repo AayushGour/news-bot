@@ -10,6 +10,7 @@ from pipeline.stages import compose
 
 # Schema key order inside a slide arm comes from a set (pre-existing, run-to-run
 # unstable), so schemas are hashed with sort_keys; list order stays significant.
+# Re-pinned deliberately in T408 (matrix + lists arms, facts/compare prompt wording).
 # Pinned from the pre-T384b code: field order is part of the prompt/schema bytes.
 _PINNED_SLIDE_TYPE_FIELDS = {
     "hook": ("sub",),
@@ -21,6 +22,8 @@ _PINNED_SLIDE_TYPE_FIELDS = {
     "code": ("code", "lang", "caption"),
     "flow": ("steps",),
     "compare": ("rows", "left_title", "right_title"),
+    "matrix": ("columns", "rows"),
+    "lists": ("left_title", "right_title", "left", "right"),
     "quote": ("quote", "attribution"),
     "photo": ("caption",),
     "repo": ("owner", "name", "url", "stars", "language", "sub", "bullets", "logo"),
@@ -31,9 +34,9 @@ _PINNED_SLIDE_TYPE_FIELDS = {
 }
 
 _PINNED_HASHES = {
-    "SYSTEM": "ec8448a9ea4f7fe3bfed0a643dab8dbf3c157c00908dab4175637f00a5e925b3",
-    "SLIDES_SCHEMA": "31e80841489227a911b2e77b53e9c69ed8b7281ea9b1d0fdecb67e2230c19d75",
-    "SLIDES_SCHEMA_FLAT": "7464330b92c2eef88a0eb904cc3788f3da11d488ec4d12048c8de4c250f65282",
+    "SYSTEM": "0b89c645b7de41832296e0d9fd471f3f1a7306c640af232326818db544dc18e2",
+    "SLIDES_SCHEMA": "289265e826563a0bad8a1a8809cb36dfff1a2c5d8bf0d7d3ab053f4e8a7e368f",
+    "SLIDES_SCHEMA_FLAT": "d258fa3f183bd4d3df6d0f644346d70cca5300125d492d13b1b7345e36189b54",
 }
 
 

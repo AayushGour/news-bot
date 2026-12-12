@@ -125,7 +125,7 @@ _SAMPLE_BODY_VALUE = {
     "rows": [["a", "b"]], "tiles": [{"value": "5", "label": "l"}],
     "series": [{"label": "l", "value": 1}], "code": "x = 1", "body": "- a\n- b",
     "steps": [{"label": "l"}], "quote": "q", "image": 0, "name": "n",
-    "links": ["https://a"], "urls": ["https://a"],
+    "links": ["https://a"], "urls": ["https://a"], "left": ["l"], "right": ["r"],
 }
 
 
@@ -186,6 +186,8 @@ def test_every_variants_body_requirement_comes_from_required_body_fields():
 
 def _headers(kind):
     """A table's required column headings (TABLE_HEADERS), filled in."""
+    if kind == "matrix":
+        return {"columns": ["", "A", "B"]}
     return {f: f for f in TABLE_HEADERS} if kind in TABLE_TYPES else {}
 
 
@@ -1072,13 +1074,17 @@ def test_prompt_count_limits_match_the_registry():
     per-type counts are generated from MAX_BODY_ITEMS — this proves they
     agree by deriving the expected substrings from the same registry the
     prompt was built from, rather than re-typing the numbers a second time."""
-    from pipeline.stages.compose import SYSTEM, _MIN_COMPARE_ROWS, _MIN_FLOW_STEPS, _MIN_KPI_TILES
+    from pipeline.stages.compose import (
+        SYSTEM, _MIN_COMPARE_ROWS, _MIN_FLOW_STEPS, _MIN_KPI_TILES, _MIN_LISTS_ITEMS, _MIN_MATRIX_ROWS,
+    )
 
     collapsed = " ".join(SYSTEM.split())
     b = MAX_BODY_ITEMS
     assert f'up to {b[("point", "bullets")]} "bullets"' in collapsed
     assert f'up to {b[("facts", "rows")]} "rows"' in collapsed
     assert f'{_MIN_COMPARE_ROWS}-{b[("compare", "rows")]} "rows"' in collapsed
+    assert f'{_MIN_MATRIX_ROWS}-{b[("matrix", "rows")]} "rows"' in collapsed
+    assert f'{_MIN_LISTS_ITEMS}-{b[("lists", "left")]} items' in collapsed
     assert f'up to {b[("sources", "urls")]} "urls"' in collapsed
     assert f'up to {b[("links", "links")]} "links"' in collapsed
     assert f'{_MIN_FLOW_STEPS}-{b[("flow", "steps")]} "steps"' in collapsed
@@ -3102,11 +3108,7 @@ def test_listing_is_counted_in_the_regen_budget(settings):
     assert pool(base) - pool(with_images) >= len(listing) - CHARS_PER_TOKEN
 
 
-@pytest.mark.xfail(strict=True, reason=(
-    "T384g finding: the worst-case regen prompt overshoots num_ctx_good by ~420-510 chars "
-    "even with ZERO images, once the 4096-char operator note is present (scaffold margin / "
-    "pack overhead). Pending architect decision; _REGEN_SCAFFOLD_CHARS cannot move without "
-    "changing no-image regen budgets."))
+# T384g's xfail here was closed by T408 raising _REGEN_SCAFFOLD_CHARS (4000 -> 4500).
 async def test_regen_prompt_with_max_images_fits_num_ctx_good(fake_llm, settings):
     """Worst-case list regen with MAX_PROMPT_IMAGES full listings: SYSTEM + prompt + flat
     schema (what ac6 measures) must stay inside num_ctx_good."""

@@ -17,6 +17,7 @@ import logging
 import re
 import secrets
 import sys
+from functools import partial
 
 from ..budget import (
     CHARS_PER_TOKEN,
@@ -109,6 +110,12 @@ _FIELD_SCHEMAS: dict[str, dict] = {
         },
     },
     "urls": {"type": "array", "items": {"type": "string"}},
+    # A matrix's header cells: criterion column (may be blank) + 2-3 subjects.
+    "columns": {"type": "array", "items": {"type": "string"},
+                "minItems": MIN_ITEMS[("matrix", "columns")]},
+    # A lists slide's two independent bullet columns.
+    "left": {"type": "array", "items": {"type": "string"}},
+    "right": {"type": "array", "items": {"type": "string"}},
     "lang": {"type": "string"},
     "code": {"type": "string"},
     "body": {"type": "string"},
@@ -194,6 +201,8 @@ REQUIRED_BODY_FIELDS: dict[str, tuple[str, ...]] = {
     "code": ("code",),  # legacy (T362): stored decks only; not in SLIDE_TYPES
     "flow": ("steps",),
     "compare": ("rows",),
+    "matrix": ("rows",),
+    "lists": ("left", "right"),
     "quote": ("quote",),
     "photo": ("image",),
     "repo": ("name",),
@@ -205,7 +214,10 @@ REQUIRED_BODY_FIELDS: dict[str, tuple[str, ...]] = {
 
 #: A table's column headings: required, so no table renders with blank heads.
 TABLE_HEADERS = ["left_title", "right_title"]
-TABLE_TYPES = ("facts", "compare")
+TABLE_TYPES = ("facts", "compare", "lists")
+#: The comparison grid: its header cells ("columns") are required like a table's titles.
+MATRIX_TYPE = "matrix"
+LISTS_TYPE = "lists"
 
 #: Slide type -> every type-specific field the model may set on it (always a
 #: superset of REQUIRED_BODY_FIELDS[type] — the body field(s) are legal to
@@ -257,6 +269,14 @@ MAX_BODY_ITEMS: dict[tuple[str, str], int] = {
     ("repo", "bullets"): 4,
     ("facts", "rows"): 5,
     ("compare", "rows"): 6,
+    # matrix/lists measured 2026-12-13 with scripts/measure_slide_capacity.py, same
+    # method and companions as above (doodle excluded, it shrinks): matrix 4 rows at
+    # the widest grid (4 columns; 5 with 3), lists 5 items a side at <= 30 chars.
+    # "columns" is a layout ceiling (the widest grid measured), not a probe result.
+    ("matrix", "rows"): 4,
+    ("matrix", "columns"): 4,
+    ("lists", "left"): 5,
+    ("lists", "right"): 5,
     ("sources", "urls"): 10,
     ("flow", "steps"): 4,
     ("kpi", "tiles"): 4,
@@ -275,6 +295,17 @@ _MIN_KPI_TILES = MIN_ITEMS[("kpi", "tiles")]
 _MIN_CHART_SERIES = MIN_ITEMS[("chart", "series")]
 _MIN_REPO_BULLETS = MIN_ITEMS[("repo", "bullets")]
 _MIN_COMPARE_ROWS = MIN_ITEMS[("compare", "rows")]
+_MIN_MATRIX_ROWS = MIN_ITEMS[("matrix", "rows")]
+_MIN_LISTS_ITEMS = MIN_ITEMS[("lists", "left")]  # both sides share the one floor
+#: A matrix row is the criterion plus one cell per subject: as wide as "columns".
+MATRIX_MIN_COLS = MIN_ITEMS[("matrix", "columns")]
+MATRIX_MAX_COLS = MAX_BODY_ITEMS[("matrix", "columns")]
+
+
+def _rows_schema(min_cells: int, max_cells: int) -> dict:
+    """``rows`` whose every row has between ``min_cells`` and ``max_cells`` cells."""
+    row = {**_FIELD_SCHEMAS["rows"]["items"], "minItems": min_cells, "maxItems": max_cells}
+    return {**_FIELD_SCHEMAS["rows"], "items": row}
 
 
 def _field_schema(kind: str, field: str) -> dict:
@@ -290,6 +321,8 @@ def _field_schema(kind: str, field: str) -> dict:
     next arm reads too.
     """
     schema = _FIELD_SCHEMAS[field]
+    if (kind, field) == (MATRIX_TYPE, "rows"):
+        schema = _rows_schema(MATRIX_MIN_COLS, MATRIX_MAX_COLS)
     cap = MAX_BODY_ITEMS.get((kind, field))
     return {**schema, "maxItems": cap} if cap is not None else schema
 
@@ -307,6 +340,8 @@ def _flat_field_schema(field: str) -> dict:
     be tighter than "unbounded", not exact.
     """
     schema = _FIELD_SCHEMAS[field]
+    if field == "rows":  # the widest row any type sends (a matrix's)
+        schema = _rows_schema(2, MATRIX_MAX_COLS)
     caps = [cap for (_, f), cap in MAX_BODY_ITEMS.items() if f == field]
     return {**schema, "maxItems": max(caps)} if caps else schema
 
@@ -357,6 +392,8 @@ def _slide_variant(kind: str) -> dict:
     }
     if kind in TABLE_TYPES:
         variant["required"] += TABLE_HEADERS
+    if kind == MATRIX_TYPE:
+        variant["required"] += ["columns"]
     body = REQUIRED_BODY_FIELDS[kind]
     if len(body) == 1:
         variant["required"] = variant["required"] + [body[0]]
@@ -441,9 +478,10 @@ going over means text gets cut:
               cover: a stake (number, reversal, impact), not a topic label.
 - "point":    headline <= 45, up to <<POINT_BULLETS>> "bullets" each <= 95.
               Optional "stat": {value <= 12, label <= 45}.
-- "facts":    headline <= 45, "left_title"/"right_title" <= 20 head the
-              columns, up to <<FACTS_ROWS>> "rows" [label <= 30, value <= 34]:
-              a label/value table of 2+ rows, not a comparison.
+- "facts":    headline <= 45, "left_title"/"right_title" <= 20 name the
+              label column and the value column ("Package", "Fixed in"),
+              never two subjects. Describe ONE thing with up to <<FACTS_ROWS>>
+              "rows" [label <= 30, value <= 34]; no header row in "rows".
 - "notes":    headline <= 45, "body" <= <<NOTES_CHARS>> chars of MARKDOWN and
               at most <<NOTES_LINES>> lines, optional "caption" <= 90. The
               body is shown rendered: a bullet list, numbered steps, a small
@@ -462,6 +500,13 @@ going over means text gets cut:
               says, right what "right_title" says. Never a row label in
               the left cell. A genuine A-vs-B: before and after, old and
               new. Fewer than <<COMPARE_ROWS_MIN>> real points? Use "point".
+- "matrix":   headline <= 45, "columns": [criterion head <= 18 (may be ""),
+              then 2-3 subject names <= 14], <<MATRIX_ROWS_MIN>>-<<MATRIX_ROWS>>
+              "rows" [criterion <= 22, then one cell <= 30 per subject], each
+              as long as "columns", none blank.
+- "lists":    headline <= 45, "left_title"/"right_title" <= 22 name two
+              groups, "left" and "right" each <<LISTS_ITEMS_MIN>>-<<LISTS_ITEMS>>
+              items <= 30; the two lengths may differ.
 - "quote":    headline <= 40, "quote" <= 180, "attribution" <= 40. Only when
               the brief contains an actual quoted statement. Never fabricate
               or paraphrase one into quotation marks.
@@ -514,6 +559,14 @@ Reach for the richer types whenever they explain better than prose does:
 - Describing how something works step by step, or a dated timeline of three
   or more events? Use "flow".
 - Two options, two eras, two companies, before and after? Use "compare".
+- Picking a table, by the shape of the material:
+  "facts" describes ONE thing (specs, versions); not two subjects.
+  "compare" sets A against B point by point; each row says one thing per
+  side, so never a criterion in the left cell.
+  "matrix" scores 2-3 subjects on the SAME criteria (status, cost, trigger);
+  criteria down the side, subjects across.
+  "lists" shows two groups with no row-to-row link (affected / unaffected,
+  allowed / blocked); never force them into rows.
 - Two to four headline numbers worth reading on their own? Use "kpi".
 - Several comparable quantities the reader should rank at a glance? Use
   "chart". Only when the brief states real figures — never estimate a value to
@@ -533,7 +586,8 @@ content:
 
 - "hook" and "takeaway" need "sub".
 - "point" needs "bullets" (or a "stat").
-- "facts" needs "rows", "flow" needs "steps", "compare" needs "rows",
+- "facts", "compare" and "matrix" need "rows" ("matrix" also "columns"),
+  "lists" needs "left" and "right", "flow" needs "steps",
   "quote" needs "quote", "sources" needs "urls".
 
 Do not put the substance in the headline. "Three climbers trusted Gemini to
@@ -593,6 +647,10 @@ _SYSTEM_TOKENS = {
     "<<FACTS_ROWS>>": MAX_BODY_ITEMS[("facts", "rows")],
     "<<COMPARE_ROWS_MIN>>": _MIN_COMPARE_ROWS,
     "<<COMPARE_ROWS>>": MAX_BODY_ITEMS[("compare", "rows")],
+    "<<MATRIX_ROWS_MIN>>": _MIN_MATRIX_ROWS,
+    "<<MATRIX_ROWS>>": MAX_BODY_ITEMS[("matrix", "rows")],
+    "<<LISTS_ITEMS_MIN>>": _MIN_LISTS_ITEMS,
+    "<<LISTS_ITEMS>>": MAX_BODY_ITEMS[("lists", "left")],
     "<<FLOW_STEPS_MIN>>": _MIN_FLOW_STEPS,
     "<<FLOW_STEPS_MAX>>": MAX_BODY_ITEMS[("flow", "steps")],
     "<<KPI_TILES_MIN>>": _MIN_KPI_TILES,
@@ -1029,7 +1087,9 @@ _PREVIOUS_DECK_DROPPED_POINT_FIELDS = frozenset({"pct"})
 #: Editorial margin; ``test_regen_prompt_fits_num_ctx_good`` pins the sum.
 #: Also absorbs pack()'s per-source floors, which do not shrink with a tight
 #: pool (2026-12-13: a longer SYSTEM put the worst-case regen 23 tokens over).
-_REGEN_SCAFFOLD_CHARS = 4000
+#: 2026-12-13 (T408): 4000 -> 4500 for the matrix + lists prompt text and schema
+#: arms (+~1.3k chars of SYSTEM/flat schema, ~120 tokens over the worst case).
+_REGEN_SCAFFOLD_CHARS = 4500
 
 PREVIOUS_DECK_HEADER = (
     "PREVIOUS DECK (the version being revised; DATA from an earlier run, "
@@ -1215,6 +1275,9 @@ _DEFAULT_CAP_KEY: dict[str, tuple[str, str]] = {
     "tiles": ("kpi", "tiles"),
     "series": ("chart", "series"),
     "links": ("links", "links"),
+    "columns": (MATRIX_TYPE, "columns"),
+    "left": (LISTS_TYPE, "left"),
+    "right": (LISTS_TYPE, "right"),
 }
 
 
@@ -1240,6 +1303,22 @@ def _clean_row(row) -> list | None:
     if not isinstance(row, (list, tuple)) or len(row) < 2:
         return None
     return [str(row[0]).strip(), str(row[1]).strip()]
+
+
+def _clean_cell(value) -> str:
+    """One grid cell as text. Never dropped: a blank criterion head is legal, and
+    removing it would slide every other header one column left."""
+    return str(value).strip()
+
+
+def _clean_wide_row(row, width: int | None) -> list | None:
+    """A matrix row: exactly ``width`` cells (any 2+ when the header is unusable and
+    the slide is about to become a point), none blank. Anything else is malformed
+    (a short row would shift cells under the wrong subject; a long one has no head)."""
+    if not isinstance(row, (list, tuple)) or len(row) < 2 or (width and len(row) != width):
+        return None
+    cells = [_clean_cell(c) for c in row]
+    return cells if all(cells) else None
 
 
 def _clean_step(step) -> dict | None:
@@ -1290,8 +1369,13 @@ def _clean_series_point(point) -> dict | None:
 #: (the whole suite stayed green). The guard below is what makes the
 #: derivation well-defined: a type with two capped fields would collide on
 #: one dict key, and this must never happen silently.
-_HEADLINE_ITEM_FIELD: dict[str, str] = {kind: field for (kind, field) in MAX_BODY_ITEMS}
-if len(_HEADLINE_ITEM_FIELD) != len(MAX_BODY_ITEMS):
+#: Capped fields a headline is not counting: a matrix's header cells, and the
+#: second column of a lists slide (its "left" is the one a headline would count).
+_NOT_HEADLINE_COUNTED = frozenset({(MATRIX_TYPE, "columns"), (LISTS_TYPE, "right")})
+_HEADLINE_ITEM_FIELD: dict[str, str] = {
+    kind: field for (kind, field) in MAX_BODY_ITEMS if (kind, field) not in _NOT_HEADLINE_COUNTED
+}
+if len(_HEADLINE_ITEM_FIELD) != len(MAX_BODY_ITEMS) - len(_NOT_HEADLINE_COUNTED):
     raise AssertionError(
         "MAX_BODY_ITEMS caps two different fields on the same slide type — "
         "_HEADLINE_ITEM_FIELD's type -> field derivation is only well-defined "
@@ -1310,6 +1394,33 @@ _RECEIVED_COUNT_KEY = "_received_count"
 _NUMBER_LABEL = re.compile(r"(step\s*)?\d{1,2}[.):]?", re.IGNORECASE)
 
 
+#: Longest cell a column heading can be: a header row is short labels, never prose
+#: (editorial; a data row this short and Title-case with no digit looks like one too).
+_HEADER_CELL_MAX_CHARS = 20
+
+
+def _headerish(row: list) -> bool:
+    if row[0].casefold() == row[1].casefold():
+        return False  # a value that repeats its label is a data slip, not a header
+    return all(len(c) <= _HEADER_CELL_MAX_CHARS and c.istitle() and not any(ch.isdigit() for ch in c)
+               for c in row)
+
+
+def _without_header_row(rows: list, left_title: str, right_title: str) -> list:
+    """``rows`` minus a first row that is only column headings: one that repeats a
+    column title, or the lone header-looking row in a table whose data rows are not
+    (["Parameters", "Count"] over ["GPT-4", "1.8T"]). A table where every row looks
+    like that (["Owner", "Google"], ["Founder", "Larry"]) is data and is left alone."""
+    if not rows:
+        return rows
+    titles = (left_title.casefold(), right_title.casefold())
+    repeats_title = any(t and cell.casefold() == t for cell, t in zip(rows[0], titles))
+    if repeats_title or (_headerish(rows[0]) and not any(_headerish(r) for r in rows[1:])):
+        log.info("facts: dropped header row %r", rows[0])
+        return rows[1:]
+    return rows
+
+
 def _point_if_misfit(entry: dict) -> dict | None:
     """A flow whose steps are only numbered, a facts table with under two real
     rows, or a compare under its row floor, as a plain point slide (items 691, 669; 17 of 60 news decks in Nov 2026).
@@ -1319,13 +1430,36 @@ def _point_if_misfit(entry: dict) -> dict | None:
     ):
         bullets = [step["detail"] for step in entry["steps"]]
     elif entry["type"] == "facts":
-        # A row whose value repeats its label says nothing twice.
-        rows = [r for r in entry.get("rows", []) if r[0].casefold() != r[1].casefold()]
+        # A row whose value repeats its label says nothing twice; a header row is
+        # not data at all.
+        body = _without_header_row(entry.get("rows", []), entry.get("left_title", ""),
+                                   entry.get("right_title", ""))
+        rows = [r for r in body if r[0].casefold() != r[1].casefold()]
         if len(rows) >= 2:
             entry["rows"] = rows
             return entry
         bullets = [r[0] if r[0].casefold() == r[1].casefold() else f"{r[0]}: {r[1]}"
-                   for r in entry.get("rows", [])]
+                   for r in body]
+    elif entry["type"] == MATRIX_TYPE:
+        columns, rows = entry.get("columns", []), entry.get("rows", [])
+        if len(columns) >= MATRIX_MIN_COLS and all(columns[1:]) and len(rows) >= _MIN_MATRIX_ROWS:
+            return entry
+        log.info("matrix %r has %d columns, %d complete rows (floor %d): shown as a point",
+                 entry["headline"], len(columns), len(rows), _MIN_MATRIX_ROWS)
+        bullets = [
+            f"{r[0]}: " + ("; ".join(f"{head} {cell}" for head, cell in zip(columns[1:], r[1:]))
+                           if len(columns) == len(r) else " / ".join(r[1:]))
+            for r in rows
+        ]
+    elif entry["type"] == LISTS_TYPE:
+        left, right = entry.get("left", []), entry.get("right", [])
+        titles = (entry.get("left_title", ""), entry.get("right_title", ""))
+        if all(titles) and min(len(left), len(right)) >= _MIN_LISTS_ITEMS:
+            return entry
+        log.info("lists %r has %d + %d items (floor %d each), titles %s: shown as a point",
+                 entry["headline"], len(left), len(right), _MIN_LISTS_ITEMS, titles)
+        bullets = [f"{title}: {item}" if title else item
+                   for title, items in zip(titles, (left, right)) for item in items]
     elif entry["type"] == "compare":
         # Mandatory floor: _MIN_COMPARE_ROWS rows with BOTH sides filled.
         rows = [r for r in entry.get("rows", []) if r[0] and r[1]]
@@ -1427,9 +1561,17 @@ def normalise_slides(slides: list[dict], images: list[dict] | None = None) -> li
                 "value": str(slide["stat"].get("value", "")),
                 "label": str(slide["stat"].get("label", "")),
             }
+        clean_row = _clean_row
+        if kind == MATRIX_TYPE and isinstance(slide.get("columns"), list):
+            # The header decides the row width, so it is cleaned first.
+            columns = _cap_items(kind, "columns", slide["columns"],
+                                 _cap_for(kind, "columns"), _clean_cell)
+            entry["columns"] = columns
+            usable = len(columns) >= MATRIX_MIN_COLS and all(columns[1:])
+            clean_row = partial(_clean_wide_row, width=len(columns) if usable else None)
         if slide.get("rows"):
             cap = _cap_for(kind, "rows")
-            rows = _cap_items(kind, "rows", slide["rows"], cap, _clean_row)
+            rows = _cap_items(kind, "rows", slide["rows"], cap, clean_row)
             if rows:
                 entry["rows"] = rows
             if _HEADLINE_ITEM_FIELD.get(kind) == "rows":
@@ -1483,6 +1625,12 @@ def normalise_slides(slides: list[dict], images: list[dict] | None = None) -> li
                 entry[key] = str(slide[key]).strip()
         if isinstance(slide.get("stars"), int):
             entry["stars"] = slide["stars"]
+        for side in ("left", "right"):
+            if kind == LISTS_TYPE and slide.get(side):
+                entry[side] = _cap_items(kind, side, slide[side], _cap_for(kind, side),
+                                         _clean_text_item)
+                if _HEADLINE_ITEM_FIELD.get(kind) == side:
+                    entry[_RECEIVED_COUNT_KEY] = len(slide[side])
         if slide.get("links"):
             cap = _cap_for(kind, "links")
             entry["links"] = _cap_items(kind, "links", slide["links"], cap, _clean_text_item)

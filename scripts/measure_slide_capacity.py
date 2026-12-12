@@ -82,6 +82,13 @@ def _row_builder(a_max: int, b_max: int) -> Callable[[int], list]:
     return build
 
 
+def _cells_builder(*widths: int) -> Callable[[int], list]:
+    """A matrix row: one cell of each width (criterion first)."""
+    def build(_chars: int) -> list:
+        return [fill_text(w) for w in widths]
+    return build
+
+
 def _step_builder(label_max: int, detail_max: int) -> Callable[[int], dict]:
     def build(_chars: int) -> dict:
         return {"label": fill_text(label_max), "detail": fill_text(detail_max)}
@@ -133,6 +140,8 @@ class FieldConfig:
     max_count: int = 20
     note: str = ""
     bounded: bool = False
+    #: A second field filled with the same items (lists: "left" and "right" grow together).
+    mirror: str = ""
 
 
 _LOGO_PATH: Path | None = None  # set once per run in main()
@@ -178,6 +187,29 @@ RICH: list[FieldConfig] = [
         siblings={"left_title": fill_text(22), "right_title": fill_text(22)},
         build_item=_row_builder(40, 40), chars=0, max_count=16,
         note="headline<=45, left_title/right_title<=22, row=[left<=40, right<=40]",
+    ),
+    FieldConfig(
+        "matrix", "rows", "matrix.rows (rich, 4 columns)",
+        headline=fill_text(45),
+        siblings={"columns": [fill_text(18), fill_text(14), fill_text(14), fill_text(14)]},
+        build_item=_cells_builder(22, 30, 30, 30), chars=0, max_count=16,
+        note="headline<=45, columns=[head<=18, 3 subjects<=14], row=[criterion<=22, "
+             "3 cells<=30] (SYSTEM prompt). The WIDEST grid: 4 columns is the ceiling.",
+    ),
+    FieldConfig(
+        "matrix", "rows", "matrix.rows (rich, 3 columns)",
+        headline=fill_text(45),
+        siblings={"columns": [fill_text(18), fill_text(14), fill_text(14)]},
+        build_item=_cells_builder(22, 30, 30), chars=0, max_count=16,
+        note="as above with 2 subjects. Informational: MAX_BODY_ITEMS takes the 4-column row.",
+    ),
+    FieldConfig(
+        "lists", "left", "lists.left+right (rich)",
+        headline=fill_text(45),
+        siblings={"left_title": fill_text(22), "right_title": fill_text(22)},
+        build_item=_text_item, chars=30, max_count=16, mirror="right",
+        note="headline<=45, titles<=22, item<=30 (SYSTEM prompt); both columns carry "
+             "the same count, the worst case for a layout whose columns are equal.",
     ),
     FieldConfig(
         "sources", "urls", "sources.urls (rich)",
@@ -253,6 +285,8 @@ def _build_slide(cfg: FieldConfig, count: int) -> dict:
     if cfg.kind == "repo" and _LOGO_PATH is not None:
         slide["logo"] = str(_LOGO_PATH)
     slide[cfg.field] = [cfg.build_item(cfg.chars) for _ in range(count)]
+    if cfg.mirror:
+        slide[cfg.mirror] = list(slide[cfg.field])
     return slide
 
 
@@ -372,6 +406,8 @@ async def main() -> None:
     print("=" * 78)
     print("MAX_BODY_ITEMS: dict[tuple[str, str], int] = {")
     for cfg in RICH:
+        if "3 columns" in cfg.label:
+            continue
         print(f'    ("{cfg.kind}", "{cfg.field}"): {minimums[cfg.label]},  '
               f'# {cfg.label}')
     print("}")

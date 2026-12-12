@@ -207,18 +207,45 @@
   ol.flow b{font-size:36px;font-weight:700;line-height:1.2}
   ol.flow i{font-style:normal;font-size:28px;line-height:1.35;color:var(--muted)}
 
-  /* ---- compare: a genuine two-sided view ---- */
-  .vs{display:flex;gap:0;align-items:stretch}
-  .vs .col{flex:1;display:flex;flex-direction:column;gap:20px;padding:0 28px}
-  .vs .col:first-child{padding-left:0}
-  .vs .col:last-child{padding-right:0}
-  .vs .split{width:3px;background:var(--rule);flex:none}
+  /* ---- compare: a genuine two-sided view ----
+     A grid with one row per data row (left cell, right cell), so a right cell that
+     wraps to two lines stretches its row instead of drifting out of line. */
+  .vs{display:grid;grid-template-columns:1fr 1fr}
   .vs .colhead{font-size:26px;letter-spacing:.14em;text-transform:uppercase;
-               font-weight:700;color:var(--muted);padding-bottom:14px;
+               font-weight:700;color:var(--muted);padding:0 28px 14px 0;margin-bottom:20px;
                border-bottom:3px solid var(--rule)}
-  .vs .colhead.alt{color:var(--accent)}
-  .vs .cell{font-size:32px;line-height:1.3}
-  .vs .cell.strong{font-weight:700}
+  .vs .colhead.alt{color:var(--accent);padding:0 0 14px 28px}
+  .vs .cell{font-size:32px;line-height:1.3;padding:0 28px 20px 0}
+  .vs .cell.strong{font-weight:700;padding:0 0 20px 28px;border-left:3px solid var(--rule)}
+
+  /* ---- matrix: one row per criterion, one column per subject ---- */
+  .mx{display:grid}
+  .mx-3{grid-template-columns:1.1fr 1fr 1fr}
+  .mx-4{grid-template-columns:1.1fr 1fr 1fr 1fr}
+  .mxh{font-size:24px;letter-spacing:.1em;text-transform:uppercase;font-weight:700;
+       color:var(--accent);padding:0 14px 14px;border-bottom:3px solid var(--rule);
+       overflow-wrap:anywhere}
+  .mxh:first-child{color:var(--muted)}
+  .mxc{font-size:31px;line-height:1.28;font-weight:600;padding:22px 14px;
+       border-bottom:1px solid var(--rule);overflow-wrap:anywhere}
+  .mxc.lab{color:var(--muted);font-weight:500}
+  .mx-4 .mxc{font-size:27px;padding:20px 12px}
+  .slide[data-shrink="1"] .mxc{font-size:24px;padding:16px 12px}
+  .slide[data-shrink="1"] .mx-4 .mxc{font-size:22px;padding:14px 10px}
+  .slide[data-shrink="1"] .mxh{font-size:20px;padding:0 12px 10px}
+
+  /* ---- lists: two independent bullet columns, nothing pairs left with right ---- */
+  .tl{display:grid;grid-template-columns:1fr 1fr;column-gap:56px}
+  .tlcol{min-width:0;display:flex;flex-direction:column;gap:26px}
+  .tlhead{font-size:26px;letter-spacing:.14em;text-transform:uppercase;font-weight:700;
+          color:var(--muted);padding-bottom:14px;border-bottom:3px solid var(--rule)}
+  .tlhead.alt{color:var(--accent)}
+  .tlist{display:flex;flex-direction:column;gap:24px}
+  .tli{position:relative;padding-left:34px;font-size:32px;line-height:1.3;overflow-wrap:anywhere}
+  .tli::before{content:"";position:absolute;left:0;top:.42em;width:14px;height:14px;
+               border-radius:5px;background:var(--accent)}
+  .slide[data-shrink="1"] .tli{font-size:25px}
+  .slide[data-shrink="1"] .tlist{gap:18px}
 
   /* ---- repo: one repository, everything needed to find it ----
      The name, the language, the stars and the URL are the four things a
@@ -532,7 +559,8 @@
     border-radius:210px 16px 190px 16px/16px 190px 16px 210px;
   }
   /* A pencil rule, not a hairline: uneven and warm. */
-  .style-sketchbook td{border-bottom:3px solid var(--rule)}
+  .style-sketchbook td,.style-sketchbook .mxc{border-bottom:3px solid var(--rule)}
+  .style-sketchbook .tli::before{width:20px;height:20px;border-radius:50%}
   .style-sketchbook .srcs div{color:var(--muted)}
   .style-sketchbook footer{margin-top:26px;font-weight:700;color:var(--accent2)}
   .style-sketchbook .handle{color:var(--fg)}
@@ -636,13 +664,22 @@
   .style-doodle ol.flow .txt{align-items:center;padding-top:0;gap:4px}
   .style-doodle ol.flow b{font-family:var(--marker);font-size:48px;font-weight:600}
   .style-doodle ol.flow i{font-size:38px;color:var(--muted)}
-  .style-doodle .vs{justify-content:center;gap:56px;width:100%}
-  .style-doodle .vs .col{padding:0;align-items:center;text-align:center}
-  .style-doodle .vs .split{display:none}
-  .style-doodle .vs .colhead{border:0;padding:0;font-family:var(--marker);font-size:40px;letter-spacing:0;text-transform:none;color:var(--fg)}
+  .style-doodle .vs{column-gap:56px;width:100%}
+  .style-doodle .vs .cell,.style-doodle .vs .colhead{padding:0 0 20px;text-align:center}
+  .style-doodle .vs .cell.strong{border:0}
+  .style-doodle .vs .colhead{border:0;padding-bottom:0;font-family:var(--marker);font-size:40px;letter-spacing:0;text-transform:none;color:var(--fg)}
   .style-doodle .vs .colhead.alt{color:var(--accent)}
   .style-doodle .vs .cell{font-size:42px}
   .style-doodle .vs .cell.strong{font-weight:400}
+  /* matrix and lists: centred hand lettering, a marker-drawn head, no bullets */
+  .style-doodle .mxh,.style-doodle .tlhead{font-family:var(--marker);font-size:34px;letter-spacing:0;
+      text-transform:none;text-align:center;border:0;color:var(--fg)}
+  .style-doodle .mxh.alt,.style-doodle .tlhead.alt{color:var(--accent)}
+  .style-doodle .mxc{font-size:34px;font-weight:400;text-align:center;border-bottom:2px dashed var(--rule)}
+  .style-doodle .mxc.lab{color:var(--muted)}
+  .style-doodle .mx-4 .mxc{font-size:28px}
+  .style-doodle .tli{font-size:38px;font-weight:400;text-align:center;padding-left:0}
+  .style-doodle .tli::before{display:none}
   .style-doodle blockquote{font-size:58px;font-weight:600;line-height:1.22;letter-spacing:0}
   .style-doodle blockquote::before{color:var(--accent);font-size:130px;margin-bottom:10px}
   .style-doodle .kicker-sm{font-size:44px;letter-spacing:0;text-transform:none;color:var(--muted);font-weight:400}
@@ -766,6 +803,9 @@
   .style-doodle[data-shrink="1"] .clabel{font-size:34px}
   .style-doodle[data-shrink="1"] .codeblock pre{font-size:28px}
   .style-doodle[data-shrink="1"] .vs .cell{font-size:36px}
+  .style-doodle[data-shrink="1"] .mxc{font-size:28px}
+  .style-doodle[data-shrink="1"] .mx-4 .mxc{font-size:24px}
+  .style-doodle[data-shrink="1"] .tli{font-size:32px}
   .style-doodle[data-shrink="1"] blockquote{font-size:48px}
   .style-doodle[data-shrink="1"] td{padding:0}
   .style-doodle[data-shrink="1"] table{font-size:inherit}
@@ -798,9 +838,10 @@
   .style-blockprint .codeblock .lang{background:var(--fg);color:var(--card);border-radius:0}
   .style-blockprint ol.flow .n{border-radius:0;background:var(--fg);color:var(--card)}
   .style-blockprint ol.flow li::after{background:var(--fg);width:4px}
-  .style-blockprint .vs .split,.style-blockprint .vs .colhead{background:none;
-                               border-color:var(--fg)}
-  .style-blockprint .vs .split{background:var(--fg);width:4px}
+  .style-blockprint .vs .colhead,.style-blockprint .mxh,.style-blockprint .tlhead{border-color:var(--fg)}
+  .style-blockprint .vs .cell.strong{border-left:4px solid var(--fg)}
+  .style-blockprint .mxc{border-bottom:3px solid var(--fg)}
+  .style-blockprint .tli::before{border-radius:0;background:var(--fg);width:18px;height:18px}
   .style-blockprint blockquote{text-transform:uppercase;letter-spacing:-.03em}
 
   .style-aurora .codeblock{background:rgba(0,0,0,.28);border:1px solid var(--rule);

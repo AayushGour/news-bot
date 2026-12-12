@@ -745,6 +745,8 @@ _TYPE_WORDS: Mapping[str, str] = {
     "code": r"code",  # legacy type: stored decks only (T362)
     "notes": r"notes?|table",
     "repo": r"repos?|github|repository",
+    "matrix": r"matri(?:x|ces)|grid",
+    "lists": r"two\s+lists|lists\s+slide",
     "facts": r"facts",
     "takeaway": r"takeaways?|conclusion|summary|wrap[- ]?up",
     "sources": r"sources?",

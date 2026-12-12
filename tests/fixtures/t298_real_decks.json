@@ -1482,5 +1482,54 @@
   "idx": [
    8
   ]
+ },
+ {
+  "id": 9001,
+  "idx": [
+   0,
+   1
+  ],
+  "slides": [
+   {
+    "type": "matrix",
+    "headline": "Winter 1 vs Winter 2",
+    "columns": [
+     "",
+     "Winter 1",
+     "Winter 2"
+    ],
+    "rows": [
+     [
+      "Trigger",
+      "Grid failure",
+      "Gas supply cut"
+     ],
+     [
+      "Casualties",
+      "Dozens",
+      "Hundreds"
+     ],
+     [
+      "Revival",
+      "Within a week",
+      "A month on"
+     ]
+    ]
+   },
+   {
+    "type": "lists",
+    "headline": "Who is affected",
+    "left_title": "Affected",
+    "right_title": "Unaffected",
+    "left": [
+     "Firebox T-series",
+     "Firebox M-series"
+    ],
+    "right": [
+     "WatchGuard Cloud",
+     "Access points"
+    ]
+   }
+  ]
  }
 ]
