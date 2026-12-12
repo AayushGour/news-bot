@@ -519,7 +519,11 @@ def render_updates(confirm=False):
         if state == "success"
         else ("bad" if state in ("rolled-back", "failed", "aborted") else "warn")
     )
-    pid = f" · pid {st['pid']}" if apply_busy() and str(st.get("pid", "")).isdigit() else ""
+    pid = (
+        f" · pid {st['pid']}"
+        if apply_busy() and str(st.get("pid", "")).isdigit()
+        else ""
+    )
     status = (
         f'<div class="panel"><p class="ptitle">Status</p><b class="{cls}">{html.escape(state)}</b> '
         f'<span class="label">{html.escape(st.get("detail", ""))}{pid}</span></div>'

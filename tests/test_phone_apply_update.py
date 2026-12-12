@@ -175,7 +175,8 @@ def test_sigterm_trap_marks_aborted_and_restores_tree(env):
     v1 = sh(env.repo, "git", "rev-parse", "HEAD")
     push_v2(env)
     slow = env.tmp / "slowctl.sh"
-    slow.write_text("#!/bin/bash\nsleep 2\n")
+    # logs each restart + is slow enough to SIGTERM mid-restart
+    slow.write_text(f'#!/bin/bash\necho "restart stack:" >> {env.tmp}/ctl.log\nsleep 2\n')
     slow.chmod(0o755)
     p = subprocess.Popen(["bash", str(SCRIPT)], env={**env.env, "SUPERVISORCTL": str(slow)},
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -192,6 +193,10 @@ def test_sigterm_trap_marks_aborted_and_restores_tree(env):
     assert st["state"] == "aborted"
     assert sh(env.repo, "git", "rev-parse", "HEAD") == v1
     assert (env.tmp / "bin/tool.sh").read_text() == "v1\n"
+    # the stack was already restarted onto the new code, so abort must restart it
+    # back onto prev — not just revert the disk (else supervisor keeps running new
+    # code while the tree reads prev). Two restarts: the apply's, then abort's.
+    assert (env.tmp / "ctl.log").read_text().count("restart stack:") == 2
 
 
 def git_shim(env, touch_after):

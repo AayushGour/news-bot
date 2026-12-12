@@ -23,6 +23,7 @@ KILL_FILE=${KILL_FILE:-$HOME/.update-kill}  # kill switch; `touch` it by hand to
 ROOT_NOTE=""
 PREV=""      # SHA before the update
 MUTATED=0    # 1 once git reset has moved the tree
+RESTARTED=0  # 1 once the stack has been restarted onto the NEW code
 
 status() { # state step detail
   local d=${3//[\"\\]/\'}; d=${d//$'\n'/ }
@@ -61,11 +62,17 @@ root_drift() {
 
 killed() { [ -e "$KILL_FILE" ]; }
 
-# put the tree back if the reset already happened, then mark aborted
+# put the tree back if the reset already happened, then mark aborted. If the
+# stack was ALREADY restarted onto the new code (kill arrived during the restart
+# or the health-wait), a disk-only revert would leave supervisor running the new
+# code while the tree reads prev — so restart back onto prev too. Before any
+# restart (checkpoint 3) the running stack is still prev, so RESTARTED guards out
+# a pointless restart there (and keeps the disk-only abort fast).
 abort() { # reason
   if [ "$MUTATED" = 1 ] && [ -n "$PREV" ]; then
     act git reset --hard "$PREV"
     sync_user
+    [ "$RESTARTED" = 1 ] && restart_stack
   fi
   status aborted abort "$1"
 }
@@ -126,6 +133,7 @@ main() {
 
   killed && { abort "kill switch set; update rolled back"; return 3; }
   status restarting restart "restarting stack:"
+  RESTARTED=1
   restart_stack
   status health-checking health "waiting up to ${HEALTH_TIMEOUT}s"
   if health_check; then
