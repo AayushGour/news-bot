@@ -1,0 +1,106 @@
+# Unplug first, then talk serial to BROM
+
+Your Infinix Hot 8 is almost certainly **not bricked in any persistent sense**. Your mtkclient runs were read-only and never got as far as loading a Download Agent, so nothing touched eMMC, efuses or RPMB. The state you are in, with the screen black and the phone answering only as BROM `0e8d:0003`, is held in volatile SoC registers and SRAM. One likely contributor: mtkclient **disables the SoC watchdog right after a successful handshake**, so once BROM wedged, nothing would reset it. The sealed battery and the charger you have left attached for two days then keep that wedged state powered indefinitely. On this PMIC, plugging in a charger is itself a power-on trigger. So the first and cheapest fix is the opposite of what you have been doing: **disconnect USB and power entirely, force a true power-off (long press, full drain, or battery-connector pull), then boot with no cable and no keys.** If the phone still lands in BROM after that, the Mac route that has evidence behind it is mtkclient from **git main in `--serialport` mode**. Serial mode uses Apple's own CDC driver through `/dev/cu.usbmodem*` and avoids the libusb path, whose Apple Silicon handshake failure upstream never fixed. Each attempt should start from a powered-off phone. A Linux VM in UTM, using the Apple Virtualization backend's USB passthrough (new in macOS 27), is the third rung. Reflashing comes last. It needs firmware from untrustworthy third-party mirrors only, and it must exclude the nvram/nvdata/protect partitions or you lose your IMEI. Nothing in this ladder has been tested on an X650C. The parts with the least evidence are flagged as you reach them.
+
+## The phone is wedged in RAM, not damaged on flash
+
+At power-on, MediaTek's mask-ROM BROM either enters USB download mode (a download key is held, a USBDL flag is set, or a host handshakes) or loads the signed preloader from eMMC BOOT0. **BOOT0 holds two preloader copies, and BROM falls back to the second if the first fails** ([Fox-IT](https://www.fox-it.com/be-en/research-blog/there-s-a-hole-in-your-soc-glitching-the-mediatek-bootrom/)). A phone that only ever shows `0003` and never `0e8d:2000` is therefore in one of four situations: the preloader is not executing, a download key is held, eMMC is not responding, or the SoC is wedged before the hand-off. Since you never wrote anything, a corrupt preloader is the least likely of these.
+
+A source read of mtkclient (commit f591dcf, Nov 2026) shows what your attempts actually did to the device. The pre-DA path (sync bytes `a0 0a 50 05`, hw-code read, kamakiri payload upload into SRAM) **does not access eFuses or RPMB** ([DeepWiki on mtkclient](https://deepwiki.com/search/ca449218-620a-4131-b481-142ee063aa47)). The one "reboot into BROM" flag mtkclient can set, `reset_to_brom()`, is reached only through crash mode 3 or a DA failure from preloader mode, and you reached neither ([mtkclient](https://github.com/bkerler/mtkclient)). The handshake does one more thing, though: `Preloader.init()` **writes the watchdog-disable register** immediately after a successful handshake ([mtkclient](https://github.com/bkerler/mtkclient)). The following is an inference, not documented behaviour. Your first non-sudo run got far enough to print "Kamakiri Run", and then macOS cut the USB transfer off with Errno 13 / I/O error. That would have left BROM with **its watchdog off and a half-uploaded exploit payload**, so its USB command loop stopped answering. This explains why every later sudo attempt enumerated as `0003` but logged "Handshake failed": the port exists, but nothing on the other end answers the sync bytes.
+
+The charger is what keeps this state alive. The X650C most likely uses an MT6357 PMIC, but that is not confirmed. On that PMIC, **charger insertion is a power-on source**. Its booting watchdog also power-cycles the system if PWRHOLD is not asserted in time "if the PWRKEY or CHRIN power-on condition still exists" ([MT6357 datasheet](https://archive.org/stream/mediatek_202304/MT6357_PMIC_Data_Sheet_V1.0_djvu.txt)). That fits the `0003` drop-and-reappear loop you saw. The charging LED is no evidence of life either. The MT6357's LED is a hardware **pre-charge indicator that lights whenever a valid charger is present**, with no software running, and the hardware-only charge path is a trickle of roughly **70 mA pulses** below 2.2 V ([MT6357 datasheet](https://archive.org/stream/mediatek_202304/MT6357_PMIC_Data_Sheet_V1.0_djvu.txt)). Two days on the charger in BROM may have left the battery no fuller than when you started, while also preventing the one thing that would clear the fault: a real power loss. Similar field cases with "black screen, port keeps disconnecting and reconnecting, no preloader port" got the same first advice from Hovatek staff, to stabilise power before anything else ([Hovatek 38070](https://www.hovatek.com/forum/thread-38070.html)). That thread never posted a confirmed fix.
+
+## Rung 1: a true power-off, with the cable unplugged, costs nothing
+
+The PMIC has a hardware long-press reset with a selectable **5, 8, 11 or 14 s** threshold. Its enable bit, however, is programmed by preloader or kernel software ([MT6357 datasheet](https://archive.org/stream/mediatek_202304/MT6357_PMIC_Data_Sheet_V1.0_djvu.txt); [Linux mtk-pmic-keys](https://codebrowser.dev/linux/linux/drivers/input/keyboard/mtk-pmic-keys.c.html)). If the SoC died before the preloader ran, a 30-second Power hold may do nothing, which matches what you saw. Holding Power **while USB is connected** also undoes itself, because the charger condition re-powers the PMIC at once. So work through the rungs below in order and stop as soon as the phone boots.
+
+| Step | Action | Why |
+|---|---|---|
+| 1a | **Unplug USB.** Hold Power alone for 60–120 s, then Power+VolUp+VolDown for 60 s. Release, wait 10 s, then press Power alone for 3–5 s with no cable attached. | Tries every long-press mode the PMIC might have enabled. The cable must be out, or CHRIN re-powers the phone. |
+| 1b | Press and release each volume key 10–20 times, and check for a sunken key or a bent frame near the buttons. | A stuck VolUp (KPCOL0, the download key per [MediaTek docs](https://mediatek.gitlab.io/aiot/rity/meta-rity/getting-started/flashing.html)) forces BROM on every boot. |
+| 1c | Leave the phone **unplugged until it is fully drained**. With a 5000 mAh battery this can take days. Then charge it from a **wall charger** (not the Mac) for 1–2 h, unplug, and press Power alone. | Below UVLO (~2.6 V default) the PMIC shuts down, and below DDLO (~2.5 V) even the RTC rails go ([MT6357 datasheet](https://archive.org/stream/mediatek_202304/MT6357_PMIC_Data_Sheet_V1.0_djvu.txt)). This clears every volatile flag. |
+| 1d | Fastest definitive reset: open the back cover, disconnect the battery connector for about 5 minutes, reconnect, then press Power with no USB attached. | A guaranteed power loss without waiting days. No X650C teardown guide was found, so do this at your own risk. |
+
+If the phone boots to Android or recovery at any of these steps, you are done and should not run mtkclient again. If it still shows **`0003` with no keys pressed and no cable attached at power-on**, the fault is persistent (a stuck key, eMMC, or a genuinely bad preloader), and you need a working connection to diagnose it. That is what the next rung provides.
+
+## Rung 2: mtkclient serial mode sidesteps the broken macOS libusb path
+
+Both of your errors have a specific cause. Your phone enumerates as "Generic CDC", so Apple's CDC-ACM driver claims it. On macOS, libusb can take a device away from a kernel driver only by capturing the whole device. That **requires root**, because "command line apps cannot … hold this entitlement so you have to run as root" ([libusb FAQ](https://github.com/libusb/libusb/wiki/FAQ)). mtkclient swallows the failed detach at debug level and only fails later on the transfer, which is the Errno 13 you saw ([mtkclient usblib.py](https://github.com/bkerler/mtkclient)). Running with sudo gets past that, but it hits a separate, **unsolved Apple Silicon handshake failure**. Issue #333, on an **M4** with mtkclient 2.1.4, logged "Handshake failed, retrying" across "dozens of clean connect cycles" and was closed as stale with no fix ([Issue #333](https://github.com/bkerler/mtkclient/issues/333)). The libusb capture also re-enumerates the device mid-session ([libusb PR #911](https://github.com/libusb/libusb/pull/911)), which can itself desync a BROM session.
+
+The workaround that has evidence behind it is `--serialport`. It replaces libusb with pyserial on `/dev/cu.usbmodem*`, leaves Apple's driver in place, and needs no sudo. Its auto-detect matches VID/PID against a list that includes `0e8d:0003` ([mtkclient seriallib.py / usb_ids.py](https://github.com/bkerler/mtkclient)). A November 2026 report on Apple Silicon describes libusb where "the handshake never succeeds on this Mac", while serial mode **read two 16 MiB partitions "three times in a row"** ([Issue #458](https://github.com/bkerler/mtkclient/issues/458)). Two caveats apply. That report was on preloader `0x2000`, not BROM `0x0003`, so no one has confirmed serial mode in BROM on a Mac. It also depended on **macOS serial flush fixes merged to main in PR #365/#367 (Oct 2026) that are not in the v2.1.4.1 release** ([PR #367](https://github.com/bkerler/mtkclient/pull/367)), plus an unmerged patch that drains stray input before the handshake. That patch targets the preloader's "READY" bytes, which BROM does not send, so you may not need it for this phone. Your venv is labelled v2.1.4. Confirm it includes those merges:
+
+```bash
+cd ~/path/to/mtkclient
+git fetch origin && git checkout main && git pull
+git log --oneline | grep -iE "serial|#365|#367" | head   # want the macOS serial flush fixes
+source venv/bin/activate && pip install -e .   # or: pip install -r requirements.txt
+```
+
+Removing mfusepy is fine for this. FUSE is needed only to mount partitions, and the startup crash it used to cause without libfuse is closed ([Issue #384](https://github.com/bkerler/mtkclient/issues/384)). For the first attempt, run only the read-only `printgpt`. Following the notes, the global flag comes before the command. Check `python mtk.py --help` if the parser rejects that order.
+
+```bash
+# 1. Phone fully powered off (rung 1), cable unplugged.
+# 2. Start mtkclient FIRST so it is waiting:
+python mtk.py --serialport printgpt          # DETECT mode: matches 0e8d:0003
+#    or pin the port once you've seen it: ls /dev/cu.usbmodem*
+python mtk.py --serialport /dev/cu.usbmodemXXXX printgpt
+# 3. Then hold VolUp+VolDown and plug the cable in. Release once it detects.
+```
+
+**Power-cycle the phone fully between attempts.** After a failed sync, the device stays in a half-initialised command state "until it is powered off" ([Issue #458](https://github.com/bkerler/mtkclient/issues/458)). mtkclient's own hint text says to power off before connecting and to start the tool first ([Issue #333](https://github.com/bkerler/mtkclient/issues/333)). Do not retry a wedged session over and over. Avoid `--debugmode` unless you need it: when the port disappeared mid-handshake, one reporter's log "grew by hundreds of MB in a minute" ([Issue #458](https://github.com/bkerler/mtkclient/issues/458)). If `printgpt` succeeds, take a full backup **before anything else** (commands in the reflash section). Then read `boot1` and check whether it starts with an intact `EMMC_BOOT` header. If the GPT and the preloader read cleanly, the flash is fine, and the remaining suspects are a stuck key or the earlier wedge, so go back to rung 1. A sound target is likely. Your chip reports as hwcode `0x766` (MT6765), which mtkclient supports through the kamakiri register-access exploit, and its README lists only V6 chips as BROM-patched ([brom_config.py](https://github.com/bkerler/mtkclient/blob/main/mtkclient/config/brom_config.py); [mtkclient README](https://github.com/bkerler/mtkclient)). Your handshake failures look like a host-side USB problem rather than a patched BROM.
+
+## Rung 3: a UTM Linux VM is plausible on macOS 27 but untested for BROM
+
+If serial mode also fails, real Linux USB is the next lever. Asahi Linux does not support M4 ([Fedora Asahi Remix](https://asahilinux.org/fedora/)), so on your Mac that means a VM. Your installed Docker.app offers only USB/IP. That requires a separate host-side USB/IP server and a privileged container, and Docker "can't guarantee" device support ([Docker USB/IP](https://docs.docker.com/desktop/features/usbip/)). It is a poor fit for a device that keeps re-enumerating. The better candidate is **UTM, which is free**. Its Apple Virtualization backend gained USB passthrough on **macOS 27+ only**, and a device assigned through the "Virtual Machine Accessories" menu **auto-connects when one VM is running or its window is frontmost** ([UTM USB docs](https://docs.getutm.app/guest-support/sharing/usb/)). That auto-connect matters when the phone drops and reappears. UTM's QEMU backend is the weaker fallback here: new devices need a manual prompt click, and it supports only software resets, so "many devices may not work properly" ([UTM USB docs](https://docs.getutm.app/guest-support/sharing/usb/)). OrbStack (USB passthrough since 2.2.0, `orb usb attach <id>`) is a lighter alternative. It forwards serial devices as shared ports, but its docs say nothing about how it handles re-enumeration ([OrbStack USB](https://docs.orbstack.dev/features/usb)).
+
+Inside an ARM64 Debian or Ubuntu guest, the mtkclient CLI runs on aarch64. One BROM-mode report on Debian 13 ARM64 had `printgpt` and `rl backup` working ([Issue #71](https://github.com/bkerler/mtkclient/issues/71)). That report does not say whether it ran in a VM. Follow the Linux install from README-INSTALL: clone `--recursive`, copy `Setup/Linux/*.rules` into `/etc/udev/rules.d/`, add your user to `dialout` and `plugdev`, then reboot ([README-INSTALL](https://raw.githubusercontent.com/bkerler/mtkclient/main/README-INSTALL.md)). Use the same order as on the Mac: start mtkclient in the guest, assign the device to UTM, then plug in with the keys held. If you specifically want SP Flash Tool, it is x86_64-only, and **Rosetta for Linux works only on the Apple Virtualization backend** ([spflashtool.com](https://spflashtool.com/); [Keane blog](https://davidtkeane.github.io/posts/rosetta-for-linux-utm-macbook-m3/)). UTM Apple backend plus Rosetta plus USB is therefore the only near-native SPFT path on your Mac. mtkclient makes SPFT unnecessary for this chip, though. A search of mtkclient issues found **no report of any VM on Apple Silicon succeeding or failing with BROM**, so treat this rung as an experiment ([mtkclient issues](https://github.com/bkerler/mtkclient/issues)). If it fails, borrowing any x86 PC for an hour is the most reliable fallback, even though you asked for a Mac-only route.
+
+## Rung 4: reflash only what is broken, and never the IMEI partitions
+
+Reflash only after a working connection and a read-only diagnosis show that the flash is actually damaged. Flashing does nothing for a stuck key or a failing eMMC. One GSM-Forum X650C case could read a backup, but every write "always gives errors" ([GSM-Forum](https://forum.gsmhosting.com/vbb/f296/infinix-hot8-x650c-hung-logo-need-help-2964027/)).
+
+### Firmware: every source is an unofficial mirror
+
+Infinix/Carlcare publish no public scatter firmware. Your exact build appears only on paid GSM-file resellers. Match the **`H626DEJ`** board ID. Do not use the older `H626DE` builds or the X650B/X650D variants ([Hovatek index](https://www.hovatek.com/forum/thread-533.html)).
+
+| Build | Where | Trust |
+|---|---|---|
+| `X650C-H626DEJ-P-210525V327` (your exact build) | [Jutech](https://jutech-firmware.com/index.php?a=downloads&b=file&id=5621), [romdevelopers](https://romdevelopers.com/index.php?a=downloads&b=file&id=130600) | **Low.** Paid resellers; uploader provenance unknown. |
+| `X650C-H626DEJ-P-201113V308` / `201015V307` | [ZMT](https://www.zmtfirmwarefiles.com/files/infinix-hot-8-x650c-h626dej-p-201113v308-zmtfirmwarefilescom/786), [GB Firmware](https://gbfirmware.com/index.php?a=downloads&b=file&id=3040) | **Low.** Same class of site. Older builds are acceptable for an unbrick. |
+| `Tcard_X650C-H626DEJ-P-210301V323` | [HalabTech](https://support.halabtech.com/index.php?a=downloads&b=folder&id=61598) | **Wrong format.** An SD-card/OTA package, not a scatter package. |
+| `X650C-H626DE-P-…V174/V224` | [Hovatek index](https://www.hovatek.com/forum/thread-533.html) | Best community provenance, but **the board ID does not match yours**. Last resort only, and never flash its preloader. |
+
+**Untrustworthy:** do not run the Windows EXEs bundled in firmware zips, "MTK Auth Bypass Tool" downloads, or YouTube-promoted "MTK Client Tool V5.2" repacks. They are closed-source with unknown origin, and you cannot run them on the Mac anyway. Before use, confirm that the zip's scatter file (`MT6765_Android_scatter.txt`) and its build strings say `X650C-H626DEJ`. An OEM auth file should not be needed, because mtkclient's BROM exploit replaces it on this chip ([Hovatek 37957](https://www.hovatek.com/forum/thread-37957.html)).
+
+### Flashing with mtkclient (untested on X650C)
+
+mtkclient **has no scatter parser**. `mtk wl <dir>` writes each file to the GPT partition whose name matches the file's basename, skips names it does not recognise, and **writes raw bytes with no sparse-image handling** ([README-USAGE](https://github.com/bkerler/mtkclient/blob/main/README-USAGE.md); [mtk_da_handler.py](https://github.com/bkerler/mtkclient/blob/main/mtkclient/Library/DA/mtk_da_handler.py)). That makes the file-selection step your IMEI safety mechanism. It is the equivalent of SP Flash Tool's "Download Only" mode, where "Format All + Download" would wipe NVRAM ([flashguidehub](https://flashguidehub.com/sp-flash-tool/)). The IMEI lives in `nvdata` ([DeepWiki](https://deepwiki.com/search/332eea21-a45e-4be6-b600-6b960359696b)).
+
+```bash
+M="python mtk.py --serialport"      # or plain "python mtk.py" inside the Linux VM
+# 1) BACK UP FIRST. Adjust names to what printgpt shows.
+$M printgpt
+$M r preloader boot1.bin --parttype boot1
+$M r preloader boot2.bin --parttype boot2
+$M rl backup/ --skip userdata       # everything incl. nvram/nvdata/protect*/proinfo
+
+# 2) Build flash/ from the scatter: copy each is_download image, renamed to the exact
+#    GPT name (e.g. lk.img -> lk.img + lk2.img, tee.img -> tee1/tee2, scp -> scp1/scp2,
+#    sspm -> sspm_1/sspm_2, plus boot, dtbo, recovery, md1img, spmfw, logo, vbmeta,
+#    system, vendor). EXCLUDE: preloader*, nvram, nvdata, nvcfg, protect1, protect2,
+#    proinfo, persist, seccfg, frp, metadata, gpt (unless GPT itself is corrupt).
+
+# 3) Unsparse: any image starting with magic 3AFF26ED -> simg2img in.img out.img
+
+# 4) Write and reset
+$M wl flash/
+$M reset
+```
+
+Touch the preloader only if your own `boot1` dump shows it is damaged. The scatter `preloader_*.bin` typically **lacks the 0x800-byte `EMMC_BOOT` header** that a boot-area dump starts with. bkerler warns that writing a preloader without the right header bricks devices whose BROM is disabled ([Issue #1491](https://github.com/bkerler/mtkclient/issues/1491)). One XDA user bricked a phone that way and recovered by rewriting the original dump with `--noreconnect` ([XDA](https://xdaforums.com/t/help-to-flash-preloader-bin-via-mtk-client-command-line.4529845/)). The safest choice is to rewrite a good `boot1` dump with `w preloader boot1.bin --parttype boot1`, then do the same for `boot2`. If you have no good dump, transplant the header from your own dump onto the scatter file. The exact offset for that is undocumented in any accessible source. Your phone does reach BROM, so a bad preloader remains recoverable. Skip `da seccfg unlock`. It is a bootloader unlock, not part of an unbrick, and it causes an orange-state warning and a data wipe.
+
+## Conclusion
+
+This situation is less "bricked phone" than "wedged ROM that keeps getting powered back up". The two most damaging actions so far were not the mtkclient runs. They were leaving the charger attached and retrying without a true power loss in between: the first kept the wedged state powered, and the second meant each retry started half-synced. On the software side, the key point is that sudo plus libusb on Apple Silicon hits a known, unfixed handshake failure, and serial mode is the only Mac-native path anyone has reported working, though so far only on preloader `0x2000`. The ladder exposes one real gap: nobody has reported BROM serial mode or VM passthrough on an M-series Mac. Whatever happens on rungs 2 and 3 is therefore new evidence, and posting it to mtkclient issue #458 would help the next person.
+
+The most consequential decision comes before you flash anything. A working read connection plus a `boot1` and `nvdata` backup turns every later mistake into something you can undo. Flashing without that backup risks an IMEI loss that no firmware download can repair. If rung 1 boots the phone, which is the most probable outcome given that nothing was ever written, none of the rest is needed.
