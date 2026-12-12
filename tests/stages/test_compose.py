@@ -1072,13 +1072,13 @@ def test_prompt_count_limits_match_the_registry():
     per-type counts are generated from MAX_BODY_ITEMS — this proves they
     agree by deriving the expected substrings from the same registry the
     prompt was built from, rather than re-typing the numbers a second time."""
-    from pipeline.stages.compose import SYSTEM, _MIN_FLOW_STEPS, _MIN_KPI_TILES
+    from pipeline.stages.compose import SYSTEM, _MIN_COMPARE_ROWS, _MIN_FLOW_STEPS, _MIN_KPI_TILES
 
     collapsed = " ".join(SYSTEM.split())
     b = MAX_BODY_ITEMS
     assert f'up to {b[("point", "bullets")]} "bullets"' in collapsed
     assert f'up to {b[("facts", "rows")]} "rows"' in collapsed
-    assert f'up to {b[("compare", "rows")]} "rows"' in collapsed
+    assert f'{_MIN_COMPARE_ROWS}-{b[("compare", "rows")]} "rows"' in collapsed
     assert f'up to {b[("sources", "urls")]} "urls"' in collapsed
     assert f'up to {b[("links", "links")]} "links"' in collapsed
     assert f'{_MIN_FLOW_STEPS}-{b[("flow", "steps")]} "steps"' in collapsed
@@ -1354,9 +1354,36 @@ def test_flow_steps_are_capped_and_require_a_label():
 def test_compare_keeps_column_titles():
     out = normalise_slides([{
         "type": "compare", "headline": "A vs B", "left_title": "Old",
-        "right_title": "New", "rows": [["x", "y"]],
+        "right_title": "New", "rows": [["a", "b"], ["c", "d"], ["e", "f"], ["x", "y"]],
     }])
     assert out[0]["left_title"] == "Old" and out[0]["right_title"] == "New"
+
+
+def _compare(rows):
+    return {"type": "compare", "headline": "Old vs new", "left_title": "Old",
+            "right_title": "New", "rows": rows}
+
+
+def test_compare_at_the_row_floor_stays_a_compare():
+    rows = [[f"old {i}", f"new {i}"] for i in range(4)]
+    out = normalise_slides([_compare(rows)])
+    assert out[0]["type"] == "compare" and out[0]["rows"] == rows
+
+
+def test_compare_under_the_row_floor_becomes_a_point_keeping_every_side():
+    """User rule: a compare needs at least four points a side. Three rows ship as
+    a point slide, not a thin table, and no side's text is lost."""
+    out = normalise_slides([_compare([["a", "b"], ["c", "d"], ["e", ""]])])
+    assert out[0]["type"] == "point" and "rows" not in out[0]
+    assert out[0]["bullets"] == ["a vs b", "c vs d", "e"]
+
+
+def test_a_blank_side_does_not_count_toward_the_compare_floor():
+    full = [[f"old {i}", f"new {i}"] for i in range(4)]
+    out = normalise_slides([_compare(full + [["only left", ""]])])
+    assert out[0]["type"] == "compare" and out[0]["rows"] == full  # blank-sided row dropped
+    out = normalise_slides([_compare(full[:3] + [["", "only right"]])])
+    assert out[0]["type"] == "point"
 
 
 def test_slide_without_its_payload_is_dropped():

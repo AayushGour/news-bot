@@ -274,6 +274,7 @@ _MIN_FLOW_STEPS = MIN_ITEMS[("flow", "steps")]
 _MIN_KPI_TILES = MIN_ITEMS[("kpi", "tiles")]
 _MIN_CHART_SERIES = MIN_ITEMS[("chart", "series")]
 _MIN_REPO_BULLETS = MIN_ITEMS[("repo", "bullets")]
+_MIN_COMPARE_ROWS = MIN_ITEMS[("compare", "rows")]
 
 
 def _field_schema(kind: str, field: str) -> dict:
@@ -455,9 +456,10 @@ going over means text gets cut:
 - "flow":     headline <= 45, <<FLOW_STEPS_MIN>>-<<FLOW_STEPS_MAX>> "steps",
               each {label <= 26, detail <= 70}. Only when order matters; each
               label names its step, never just "1", "2".
-- "compare":  headline <= 45, "left_title" and "right_title" <= 22 each, up to
-              <<COMPARE_ROWS>> "rows" as [left <= 40, right <= 40]. A genuine
-              A-vs-B: before and after, us and them, old and new. Not a
+- "compare":  headline <= 45, "left_title" and "right_title" <= 22 each,
+              <<COMPARE_ROWS_MIN>>-<<COMPARE_ROWS>> "rows" as [left <= 40, right <= 40],
+              none blank. A genuine
+              A-vs-B: before and after, old and new. Not a
               label/value table - that is "facts".
 - "quote":    headline <= 40, "quote" <= 180, "attribution" <= 40. Only when
               the brief contains an actual quoted statement. Never fabricate
@@ -572,6 +574,7 @@ look to the substance, do not just alternate:
 _SYSTEM_TOKENS = {
     "<<POINT_BULLETS>>": MAX_BODY_ITEMS[("point", "bullets")],
     "<<FACTS_ROWS>>": MAX_BODY_ITEMS[("facts", "rows")],
+    "<<COMPARE_ROWS_MIN>>": _MIN_COMPARE_ROWS,
     "<<COMPARE_ROWS>>": MAX_BODY_ITEMS[("compare", "rows")],
     "<<FLOW_STEPS_MIN>>": _MIN_FLOW_STEPS,
     "<<FLOW_STEPS_MAX>>": MAX_BODY_ITEMS[("flow", "steps")],
@@ -1007,7 +1010,7 @@ _PREVIOUS_DECK_DROPPED_POINT_FIELDS = frozenset({"pct"})
 #: Fixed prompt text compose adds around the notes and deck on a regen
 #: (DECK SHAPE ~1.7k chars, labels, URL list, instructions), rounded up.
 #: Editorial margin; ``test_regen_prompt_fits_num_ctx_good`` pins the sum.
-_REGEN_SCAFFOLD_CHARS = 3600
+_REGEN_SCAFFOLD_CHARS = 3700
 
 PREVIOUS_DECK_HEADER = (
     "PREVIOUS DECK (the version being revised; DATA from an earlier run, "
@@ -1289,8 +1292,8 @@ _NUMBER_LABEL = re.compile(r"(step\s*)?\d{1,2}[.):]?", re.IGNORECASE)
 
 
 def _point_if_misfit(entry: dict) -> dict | None:
-    """A flow whose steps are only numbered, or a facts table with under two real
-    rows, as a plain point slide (items 691, 669; 17 of 60 news decks in Nov 2026).
+    """A flow whose steps are only numbered, a facts table with under two real
+    rows, or a compare under its row floor, as a plain point slide (items 691, 669; 17 of 60 news decks in Nov 2026).
     None when nothing is left to show."""
     if entry["type"] == "flow" and entry.get("steps") and all(
         _NUMBER_LABEL.fullmatch(step["label"]) for step in entry["steps"]
@@ -1303,6 +1306,16 @@ def _point_if_misfit(entry: dict) -> dict | None:
             entry["rows"] = rows
             return entry
         bullets = [r[0] if r[0].casefold() == r[1].casefold() else f"{r[0]}: {r[1]}"
+                   for r in entry.get("rows", [])]
+    elif entry["type"] == "compare":
+        # Mandatory floor: _MIN_COMPARE_ROWS rows with BOTH sides filled.
+        rows = [r for r in entry.get("rows", []) if r[0] and r[1]]
+        if len(rows) >= _MIN_COMPARE_ROWS:
+            entry["rows"] = rows
+            return entry
+        log.info("compare %r has %d complete rows (< %d): shown as a point",
+                 entry["headline"], len(rows), _MIN_COMPARE_ROWS)
+        bullets = [f"{r[0]} vs {r[1]}" if r[0] and r[1] else r[0] or r[1]
                    for r in entry.get("rows", [])]
     else:
         return entry

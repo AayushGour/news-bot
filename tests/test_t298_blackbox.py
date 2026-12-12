@@ -14,6 +14,7 @@ import re
 from pathlib import Path
 
 import pytest
+from pipeline.elements import MIN_ITEMS
 from pipeline.rich_text import migrate_slide
 from tests._baseline import baseline_show
 
@@ -545,6 +546,8 @@ async def test_retest_real_slides_of_every_type_edit_keeps_unsent_and_locked(row
         # T362: a legacy "code" slide is edited as the "notes" slide it renders as.
         if migrate_slide(s).get("type") != typ or not s.get("headline"):
             continue
+        if typ == "compare" and len(s.get("rows") or []) < MIN_ITEMS[("compare", "rows")]:
+            continue  # predates the row floor: an edit turns it into a point
         it = mk(r)
         raw = copy.deepcopy(it.slides[i])
         orig = migrate_slide(raw)

@@ -49,6 +49,8 @@ MIN_ITEMS: dict[tuple[str, str], int] = {
     ("kpi", "tiles"): 2,
     ("chart", "series"): 2,
     ("repo", "bullets"): 3,
+    # User rule (2026-12-13): an A-vs-B with under four points a side is too thin.
+    ("compare", "rows"): 4,
 }
 
 #: Slide type -> its elements, in render order. Today's types ARE the presets.

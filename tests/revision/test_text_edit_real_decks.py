@@ -20,6 +20,7 @@ from pipeline.models import Item, Status
 from pipeline.revision import text_edit as te
 from pipeline.revision.model import Action, OutcomeCode
 from pipeline.deck_shape import LEGACY_SLIDE_TYPES
+from pipeline.elements import MIN_ITEMS
 from pipeline.rich_text import migrate_slide
 from pipeline.stages.compose import REQUIRED_BODY_FIELDS
 
@@ -35,6 +36,9 @@ def _cases(kind):
     return [
         (d["id"], d["slides"], i) for d in DECKS for i in d["idx"]
         if migrate_slide(d["slides"][i]).get("type") == kind
+        # A compare under the row floor predates it and is edited into a point
+        # (test_edit_of_a_legacy_thin_compare_becomes_a_point covers that).
+        and not (kind == "compare" and len(d["slides"][i]["rows"]) < MIN_ITEMS[("compare", "rows")])
     ]
 
 
@@ -66,3 +70,22 @@ async def test_identity_ish_edit_of_real_slides_applies(fake_llm, kind):
         fake_llm.queue(model_view)
         new, out = await te.edit_slide(fake_llm, it, it.slides, act, material)
         assert new is None and out.code is OutcomeCode.UNCHANGED, (kind, iid, idx, out.reason)
+
+
+async def test_edit_of_a_legacy_thin_compare_becomes_a_point(fake_llm):
+    """A stored compare under the row floor (it predates the rule) is shown as a
+    point once edited, the same as compose would ship it now."""
+    iid, slides, idx = next(
+        (d["id"], d["slides"], i) for d in DECKS for i in d["idx"]
+        if d["slides"][i].get("type") == "compare"
+        and len(d["slides"][i]["rows"]) < MIN_ITEMS[("compare", "rows")]
+    )
+    it = Item(id=iid, source="channel", status=Status.COMPOSED, raw_text="", caption="", research=[],
+              slides=copy.deepcopy(slides))
+    orig = migrate_slide(copy.deepcopy(it.slides[idx]))
+    material = json.dumps(orig, ensure_ascii=False)
+    fake_llm.queue({k: v for k, v in orig.items() if k not in te._UNSENT_FIELDS} | {"headline": "Edited"})
+    act = Action(op="edit_slide", ask=0, slide=idx + 1, instruction="tweak the headline")
+    new, out = await te.edit_slide(fake_llm, it, it.slides, act, material)
+    assert out.code is OutcomeCode.APPLIED, out.reason
+    assert new["type"] == "point" and len(new["bullets"]) == len(orig["rows"])
