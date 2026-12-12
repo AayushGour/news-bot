@@ -93,11 +93,20 @@ def test_lists_keep_independent_lengths():
     assert out["type"] == "lists" and len(out["left"]) == 4 and len(out["right"]) == 2
 
 
-def test_lists_at_the_cap_are_kept_and_over_it_become_a_point_with_every_item():
+def test_lists_at_the_cap_are_kept_and_over_it_continue_on_the_next_slide():
     cap = MAX_BODY_ITEMS[("lists", "left")]
     at = _one(_lists([f"l{i}" for i in range(cap)], ["x", "y"]))
     assert at["type"] == "lists" and len(at["left"]) == cap
-    over = _one(_lists([f"l{i}" for i in range(cap + 1)], ["x", "y"]))
+    first, rest = normalise_slides([_lists([f"l{i}" for i in range(cap + 1)], ["x", "y"])])
+    assert first["type"] == "lists" and first["left"] == [f"l{i}" for i in range(cap)]
+    assert rest["bullets"] == [f"Hit: l{cap}"]
+
+
+def test_an_over_cap_lists_in_a_full_deck_becomes_one_point_with_every_item():
+    from pipeline.deck_shape import MAX_SLIDES
+    cap = MAX_BODY_ITEMS[("lists", "left")]
+    fillers = [{"type": "point", "headline": f"S{i}", "bullets": ["x"]} for i in range(MAX_SLIDES - 1)]
+    over = normalise_slides(fillers + [_lists([f"l{i}" for i in range(cap + 1)], ["x", "y"])])[-1]
     assert over["type"] == "point"
     assert over["bullets"] == ["Hit: " + "; ".join(f"l{i}" for i in range(cap + 1)), "Safe: x; y"]
 
@@ -258,3 +267,69 @@ def test_the_prompt_tells_the_model_when_to_use_each_table():
     flat = " ".join(SYSTEM.split())
     for needle in ('"matrix"', '"lists"', "Picking a table", "no header row"):
         assert needle in flat
+
+
+# ----------------------------------------------------------- T409: no "None", no silent loss
+
+
+def test_a_none_list_item_is_dropped_not_rendered_as_none():
+    out = _one(_lists(["a", None, "b"], ["c", "d"]))
+    assert out["left"] == ["a", "b"]
+
+
+def test_a_none_compare_cell_makes_the_row_incomplete_not_the_word_none():
+    rows = [["1", None]] + [[f"old {i}", f"new {i}"] for i in range(4)]
+    out = _one({"type": "compare", "headline": "H", "left_title": "A", "right_title": "B", "rows": rows})
+    assert out["type"] == "compare" and ["1", "None"] not in out["rows"] and len(out["rows"]) == 4
+
+
+def test_a_facts_row_missing_a_side_is_dropped():
+    out = _one(_facts([[None, "1"], ["a", "2"], ["b", "3"]], left_title="K", right_title="V"))
+    assert out["rows"] == [["a", "2"], ["b", "3"]]
+
+
+def test_a_thin_facts_table_with_a_blank_label_keeps_the_value_as_a_bullet():
+    out = _one(_facts([[None, "1"], ["a", "2"]], left_title="K", right_title="V"))
+    assert out["type"] == "point" and out["bullets"] == ["1", "a: 2"]
+
+
+def test_dropped_malformed_matrix_rows_are_logged(caplog):
+    rows = [["p", "1", "2"], ["q", "3", "4"], ["r", "5", "6"], ["bad", "1"]]
+    with caplog.at_level("INFO"):
+        out = _one(_matrix(rows))
+    assert out["rows"] == rows[:3]
+    assert "dropped 1 malformed row" in caplog.text
+
+
+def test_lists_prompt_says_split_and_never_drop():
+    collapsed = " ".join(SYSTEM.split())
+    assert 'Split across two "lists" slides; never drop an item.' in collapsed
+
+
+def test_a_string_lists_side_counts_as_one_item_for_headline_counts():
+    # The headline's 11 matches the string's character count, not its one item:
+    # counting characters would "correct" a headline that was never about them.
+    slide = _lists("PB-100 only", ["p", "q"], headline="11 models affected")
+    assert _one(slide)["headline"] == "11 models affected"
+
+
+def test_an_overlong_point_continues_on_a_second_slide_keeping_every_bullet():
+    bullets = [f"PB-{i}" for i in range(6)]
+    out = normalise_slides([{"type": "point", "headline": "Six models pulled", "bullets": bullets}])
+    assert [s["headline"] for s in out] == ["Six models pulled", "Six models pulled (cont.)"]
+    assert sum((s["bullets"] for s in out), []) == bullets
+
+
+def test_an_overlong_lists_side_continues_without_losing_an_item():
+    left = [f"PB-{i}" for i in range(6)]
+    out = normalise_slides([_lists(left, ["PB-700", "PB-800"])])
+    assert out[0]["type"] == "lists" and out[0]["left"] == left[:5]
+    assert "PB-5" in " ".join(out[1]["bullets"])
+
+
+def test_no_split_when_the_deck_would_pass_the_carousel_maximum():
+    from pipeline.deck_shape import MAX_SLIDES
+    fillers = [{"type": "point", "headline": f"S{i}", "bullets": ["x"]} for i in range(MAX_SLIDES - 1)]
+    long = {"type": "point", "headline": "Long", "bullets": [f"b{i}" for i in range(6)]}
+    out = normalise_slides(fillers + [long])
+    assert len(out) == MAX_SLIDES and out[-1]["headline"] == "Long"

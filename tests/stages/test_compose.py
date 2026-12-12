@@ -523,18 +523,27 @@ def test_normalise_drops_unknown_types_and_empty_headlines():
     assert [s["type"] for s in out] == ["hook"]
 
 
+def _in_full_deck(*slides):
+    """``slides`` normalised at the end of a deck with no room left, so an overlong
+    point is trimmed to its cap rather than continued on another slide (T409)."""
+    from pipeline.deck_shape import MAX_SLIDES
+    fillers = [{"type": "point", "headline": f"S{i}", "bullets": ["x"]}
+               for i in range(MAX_SLIDES - len(slides))]
+    return normalise_slides(fillers + list(slides))[-len(slides):]
+
+
 def test_normalise_caps_bullets_rows_and_urls_at_the_measured_registry_value():
     """The cap is no longer a flat 4 — it is measured per (type, field). See
     scripts/measure_slide_capacity.py and MAX_BODY_ITEMS."""
     point_cap = MAX_BODY_ITEMS[("point", "bullets")]
     facts_cap = MAX_BODY_ITEMS[("facts", "rows")]
-    out = normalise_slides([{
+    out = _in_full_deck({
         "type": "point", "headline": "H",
         "bullets": [f"b{i}" for i in range(point_cap + 3)],
     }, {
         "type": "facts", "headline": "F",
         "rows": [[f"l{i}", f"v{i}"] for i in range(facts_cap + 3)],
-    }])
+    })
     assert len(out[0]["bullets"]) == point_cap
     assert len(out[1]["rows"]) == facts_cap
 
@@ -740,10 +749,10 @@ def test_every_trim_logs_type_field_kept_dropped(caplog):
     import logging as _logging
 
     with caplog.at_level(_logging.INFO, logger="pipeline.stages.compose"):
-        out = normalise_slides([{
+        out = _in_full_deck({
             "type": "point", "headline": "H",
             "bullets": [f"b{i}" for i in range(10)],
-        }])
+        })
     cap = MAX_BODY_ITEMS[("point", "bullets")]
     assert len(out[0]["bullets"]) == cap
 
@@ -846,10 +855,10 @@ def test_trimmed_bullets_reconcile_the_headlines_own_promise():
     trimmed to the measured cap leaves compose()'s output headlined with the
     number that actually shipped."""
     cap = MAX_BODY_ITEMS[("point", "bullets")]
-    out = normalise_slides([{
+    out = _in_full_deck({
         "type": "point", "headline": "7 best practices",
         "bullets": [f"b{i}" for i in range(7)],
-    }])
+    })
     assert len(out[0]["bullets"]) == cap
     assert out[0]["headline"] == f"{cap} best practices"
 
@@ -1238,8 +1247,8 @@ async def test_compose_without_a_brief_is_retryable(fake_llm, settings):
 async def test_compose_reconciles_a_headline_the_trim_broke(fake_llm, settings):
     """AC: the user's original report — "the heading says 7 best, the image
     has 4 points" — through the real compose() path, not just normalise_slides
-    directly."""
-    cap = MAX_BODY_ITEMS[("point", "bullets")]
+    directly. Since T409 a deck with room continues the point on a second
+    slide, so all 7 ship and the headline's promise is simply true."""
     fake_llm.queue(_doc(slides=[
         {"type": "hook", "headline": "Big news", "sub": "Why it matters."},
         {"type": "point", "headline": "7 best practices",
@@ -1248,9 +1257,9 @@ async def test_compose_reconciles_a_headline_the_trim_broke(fake_llm, settings):
     ]))
     out = await compose(_item(), fake_llm, settings)
 
-    point = next(s for s in out["slides"] if s["type"] == "point")
-    assert len(point["bullets"]) == cap
-    assert point["headline"] == f"{cap} best practices"
+    points = [s for s in out["slides"] if s["type"] == "point"]
+    assert [p["headline"] for p in points] == ["7 best practices", "7 best practices (cont.)"]
+    assert sum((p["bullets"] for p in points), []) == [f"tip {i}" for i in range(7)]
 
 
 async def test_regen_note_reaches_the_prompt_and_is_cleared(fake_llm, settings):

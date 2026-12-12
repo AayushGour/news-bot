@@ -44,6 +44,7 @@ from ..coverage import unaddressed
 from ..integrity import HEADLINE_COUNT_RE, check_deck, headline_counts
 from ..errors import Retryable
 from ..models import Item, Status
+from ..slide_trim import ELLIPSIS
 from ..verify import run_advisory
 
 log = logging.getLogger(__name__)
@@ -505,7 +506,8 @@ going over means text gets cut:
               as long as "columns", none blank.
 - "lists":    headline <= 45, "left_title"/"right_title" <= 22 name two
               groups, "left" and "right" each <<LISTS_ITEMS_MIN>>-<<LISTS_ITEMS>>
-              items <= 30; lengths may differ. A longer side? Use "point".
+              items <= 30; lengths may differ. More? Split across two "lists"
+              slides; never drop an item.
 - "quote":    headline <= 40, "quote" <= 180, "attribution" <= 40. Only when
               the brief contains an actual quoted statement. Never fabricate
               or paraphrase one into quotation marks.
@@ -1292,7 +1294,10 @@ def _cap_for(kind: str, field: str) -> int:
 
 def _clean_text_item(value) -> str | None:
     """A bare string body item — a bullet, a url, a link. An object's values are
-    joined, never shown as its repr (item 809 showed "{'label': ...}")."""
+    joined, never shown as its repr (item 809 showed "{'label': ...}"). None is no
+    text, never the word "None"."""
+    if value is None:
+        return None
     if isinstance(value, dict):
         value = ": ".join(str(v).strip() for v in value.values() if str(v).strip())
     text = str(value).strip()
@@ -1302,14 +1307,14 @@ def _clean_text_item(value) -> str | None:
 def _clean_row(row) -> list | None:
     if not isinstance(row, (list, tuple)) or len(row) < 2:
         return None
-    return [str(row[0]).strip(), str(row[1]).strip()]
+    return [_clean_cell(row[0]), _clean_cell(row[1])]
 
 
 def _clean_cell(value) -> str:
     """One grid cell as text. Never dropped: a blank criterion head is legal, and
     removing it would slide every other header one column left. None and objects
     read as text the way bullets do (never "None" or a dict repr)."""
-    return "" if value is None else _clean_text_item(value) or ""
+    return _clean_text_item(value) or ""
 
 
 #: Hard backstop on one matrix cell (editorial). The prompt asks for <= 30; this is
@@ -1322,7 +1327,7 @@ def _clip(text: str, limit: int) -> str:
     if len(text) <= limit:
         return text
     head = text[: limit - 1]
-    return (head.rsplit(None, 1)[0] if " " in head else head).rstrip() + "…"
+    return (head.rsplit(None, 1)[0] if " " in head else head).rstrip() + ELLIPSIS
 
 
 def _loose_row(row) -> list | None:
@@ -1441,16 +1446,16 @@ def _point_if_misfit(entry: dict) -> dict | None:
     ):
         bullets = [step["detail"] for step in entry["steps"]]
     elif entry["type"] == "facts":
-        # A row whose value repeats its label says nothing twice; a header row is
-        # not data at all.
+        # A row whose value repeats its label says nothing twice, one missing a side
+        # is half a fact, and a header row is not data at all.
         body = _without_header_row(entry.get("rows", []), entry.get("left_title", ""),
                                    entry.get("right_title", ""))
-        rows = [r for r in body if r[0].casefold() != r[1].casefold()]
+        rows = [r for r in body if r[0] and r[1] and r[0].casefold() != r[1].casefold()]
         if len(rows) >= 2:
             entry["rows"] = rows
             return entry
-        bullets = [r[0] if r[0].casefold() == r[1].casefold() else f"{r[0]}: {r[1]}"
-                   for r in body]
+        bullets = [f"{r[0]}: {r[1]}" if r[0] and r[1] and r[0].casefold() != r[1].casefold()
+                   else r[0] or r[1] for r in body]
     elif entry["type"] == MATRIX_TYPE:
         columns, rows = entry.get("columns", []), entry.get("rows", [])
         if (MATRIX_MIN_COLS <= len(columns) <= MATRIX_MAX_COLS and all(columns[1:])
@@ -1506,6 +1511,34 @@ def _point_if_misfit(entry: dict) -> dict | None:
     return point
 
 
+def _split_overflow(slide: dict) -> list[dict]:
+    """A point (string bullets) or lists slide with more items than its layout fits,
+    as consecutive slides that between them carry every item. The cap would
+    otherwise cut the tail: a 6-model recall list lost 2 models (T409). Each part
+    reports its own item count, so headline-count repair never renumbers it."""
+    kind = slide.get("type")
+    fields = {"point": ("bullets",), LISTS_TYPE: ("left", "right")}.get(kind, ())
+    if not fields or not all(isinstance(slide.get(f), list) for f in fields):
+        return [slide]
+    if kind == "point" and not all(isinstance(b, str) for b in slide["bullets"]):
+        return [slide]  # dict bullets are steps: normalise turns them into a flow
+    cap = _cap_for(kind, fields[0])
+    longest = max(len(slide[f]) for f in fields)
+    if longest <= cap:
+        return [slide]
+    log.info("%s %r has %d items (cap %d): split across %d slides",
+             kind, slide.get("headline"), longest, cap, -(-longest // cap))
+    parts = []
+    for n, start in enumerate(range(0, longest, cap)):
+        part = {**slide, **{f: slide[f][start:start + cap] for f in fields}}
+        if n:
+            part["headline"] = f"{str(slide.get('headline', '')).strip()} (cont.)"
+            for extra in ("stat", "image", "image_mode", "sub"):
+                part.pop(extra, None)
+        parts.append(part)
+    return parts
+
+
 def normalise_slides(slides: list[dict], images: list[dict] | None = None) -> list[dict]:
     """Enforce structure the JSON schema cannot express.
 
@@ -1513,6 +1546,10 @@ def normalise_slides(slides: list[dict], images: list[dict] | None = None) -> li
     so the deck shape is fixed here instead of hoped for.
     """
     cleaned: list[dict] = []
+    split = [part for s in slides for part in (_split_overflow(s) if isinstance(s, dict) else [s])]
+    # Only when the deck still fits the carousel: past MAX_SLIDES the tail of the
+    # deck would be cut instead, which loses more than the logged item trim does.
+    slides = split if len(split) <= MAX_SLIDES else slides
     for slide in slides:
         if not isinstance(slide, dict):
             continue  # item 1113: a model sent a bare sentence as a slide
@@ -1588,7 +1625,11 @@ def normalise_slides(slides: list[dict], images: list[dict] | None = None) -> li
             rows = _cap_items(kind, "rows", slide["rows"], cap, clean_row)
             if width:  # keep the well-formed rows if enough remain, else all, for the point
                 whole = [r for r in rows if len(r) == width and all(r)]
-                rows = whole if len(whole) >= _MIN_MATRIX_ROWS else rows
+                if len(whole) >= _MIN_MATRIX_ROWS:
+                    if len(whole) < len(rows):
+                        log.info("matrix %r: dropped %d malformed row(s)",
+                                 entry["headline"], len(rows) - len(whole))
+                    rows = whole
             if rows:
                 entry["rows"] = rows
             if _HEADLINE_ITEM_FIELD.get(kind) == "rows":
@@ -1648,7 +1689,7 @@ def normalise_slides(slides: list[dict], images: list[dict] | None = None) -> li
                 items = slide[side] if isinstance(slide[side], list) else [slide[side]]
                 entry[side] = [t for t in map(_clean_text_item, items) if t]
                 if _HEADLINE_ITEM_FIELD.get(kind) == side:
-                    entry[_RECEIVED_COUNT_KEY] = len(slide[side])
+                    entry[_RECEIVED_COUNT_KEY] = len(items)
         if slide.get("links"):
             cap = _cap_for(kind, "links")
             entry["links"] = _cap_items(kind, "links", slide["links"], cap, _clean_text_item)
