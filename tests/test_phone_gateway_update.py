@@ -55,7 +55,7 @@ def post(gw, monkeypatch, token="s3cret", csrf=True, confirm="yes", csrf_val=Non
 
 def test_valid_post_spawns_and_303s(gw, monkeypatch):
     f, spawned = post(gw, monkeypatch)
-    assert f.sent[0] == 303 and ("Location", "/?tab=updates") in f.sent
+    assert f.sent[0] == 303 and ("Location", "/updates") in f.sent
     assert spawned == [1]
 
 

@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
-"""Central gateway: a mobile-first server monitoring dashboard. Stdlib only.
+"""Central gateway: a mobile-first, four-page server console. Stdlib only.
 
-Shows, for the phone running the telegram-automation stack:
+Pages: / (dashboard), /updates, /settings, /config (read-only .env view; secrets
+masked, allow-listed keys only), plus /logs?svc= as a child of the dashboard.
+The dashboard shows, for the phone running the telegram-automation stack:
   - per-core CPU usage bars (sampled from /proc/stat deltas between requests),
   - memory and swap meters,
   - one card per supervised service (status, uptime, RSS mem, CPU%), with
@@ -329,89 +331,233 @@ def bar_color(pct):
     return "var(--ok)" if pct < 50 else ("var(--warn)" if pct < 80 else "var(--bad)")
 
 
-HEAD = """<!doctype html><html lang="en"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>{title}</title>
-<style>
-:root{{--bg:#0f172a;--surface:#161e33;--surface2:#1e2740;--fg:#f1f5f9;--muted:#94a3b8;
- --border:rgba(255,255,255,.09);--accent:#6366f1;--amber:#d97706;
+# ---------------------------------------------------------------- chrome / CSS
+NAV = (  # (path, label, svg path d) -- 24x24 stroke icons, no assets
+    ("/", "Dashboard", "M3 12l9-8 9 8M5 10v10h5v-6h4v6h5V10"),
+    ("/updates", "Updates", "M12 3v12m0 0l-4-4m4 4l4-4M4 20h16"),
+    ("/settings", "Settings", "M4 7h10M18 7h2M4 17h2M10 17h10M14 4v6M6 14v6"),
+    (
+        "/config",
+        "Config",
+        "M7 4h10a1 1 0 011 1v14a1 1 0 01-1 1H7a1 1 0 01-1-1V5a1 1 0 011-1zM9 9h6M9 13h6",
+    ),
+)
+
+# Plain string (never str.format), so braces are single.
+CSS = """
+:root{--bg:#0f172a;--surface:#161e33;--surface2:#1e2740;--fg:#f1f5f9;--muted:#94a3b8;
+ --border:rgba(255,255,255,.09);--accent:#6366f1;--accent-strong:#4f46e5;--accent-text:#a5b4fc;
  --ok:#22c55e;--warn:#f59e0b;--bad:#ef4444;--track:rgba(255,255,255,.08);
- --s1:8px;--s2:12px;--s3:16px;--s4:24px;--r:14px}}
-@media(prefers-color-scheme:light){{:root:not([data-theme=dark]){{--bg:#f1f5f9;--surface:#fff;
- --surface2:#f8fafc;--fg:#0f172a;--muted:#64748b;--border:rgba(15,23,42,.1);
- --track:rgba(15,23,42,.08)}}}}
-*{{box-sizing:border-box;-webkit-tap-highlight-color:transparent}}
-body{{margin:0;background:var(--bg);color:var(--fg);
+ --ok-t:#22c55e;--warn-t:#f59e0b;--bad-t:#f87171;
+ --s1:8px;--s2:12px;--s3:16px;--s4:24px;--r:14px;--nav-h:60px;--tap:44px}
+@media(prefers-color-scheme:light){:root:not([data-theme=dark]){--bg:#f1f5f9;--surface:#fff;
+ --surface2:#f8fafc;--fg:#0f172a;--muted:#566377;--border:rgba(15,23,42,.12);
+ --track:rgba(15,23,42,.08);--accent-text:#4f46e5;--ok-t:#15803d;--warn-t:#b45309;--bad-t:#b91c1c}}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{margin:0;background:var(--bg);color:var(--fg);
  font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,system-ui,sans-serif;
- padding:max(var(--s3),env(safe-area-inset-top)) var(--s3) calc(var(--s4)+env(safe-area-inset-bottom))}}
-.wrap{{max-width:680px;margin:0 auto}}
-.top{{display:flex;align-items:baseline;justify-content:space-between;gap:var(--s2);margin-bottom:2px}}
-h1{{font-size:19px;margin:0;letter-spacing:-.02em;font-weight:700}}
-.sub{{color:var(--muted);font-size:12px;margin:0 0 var(--s3)}}
-.live{{display:inline-flex;align-items:center;gap:6px;color:var(--muted);font-size:11px}}
-.live i{{width:7px;height:7px;border-radius:50%;background:var(--ok);display:inline-block;
- animation:pulse 2s infinite}}
-@keyframes pulse{{0%,100%{{opacity:1}}50%{{opacity:.3}}}}
-@media(prefers-reduced-motion:reduce){{.live i{{animation:none}}}}
-.row2{{display:flex;gap:var(--s2);margin-bottom:var(--s2);align-items:stretch}}
-.row2>.panel{{flex:1 1 0;min-width:0;margin-bottom:0}}
-.panel{{background:var(--surface);border:1px solid var(--border);border-radius:var(--r);
- padding:var(--s3);margin-bottom:var(--s2)}}
-.ptitle{{font-size:11px;text-transform:uppercase;letter-spacing:.07em;color:var(--muted);
- margin:0 0 var(--s2);font-weight:600}}
-.meters{{display:flex;flex-direction:column;gap:var(--s3)}}
-.meter .mlabel{{display:flex;flex-direction:column;gap:2px;font-size:13px;margin-bottom:6px}}
-.meter .mlabel b{{font-weight:600}} .meter .mv{{color:var(--muted);font-size:11.5px}}
-.track{{height:9px;background:var(--track);border-radius:6px;overflow:hidden}}
-.fill{{height:100%;border-radius:6px;transition:width .4s ease}}
-.die{{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;padding:6px;
- background:var(--bg);border:1px solid var(--border);border-radius:9px}}
-.ctile{{position:relative;overflow:hidden;min-width:0;height:40px;border-radius:6px;
+ padding:max(var(--s3),env(safe-area-inset-top)) var(--s3)
+  calc(var(--nav-h) + var(--s4) + env(safe-area-inset-bottom))}
+.wrap{max-width:680px;margin:0 auto}
+.skip{position:absolute;left:-999px;top:0;background:var(--accent-strong);color:#fff;padding:var(--s2);z-index:20}
+.skip:focus{left:var(--s2);top:var(--s2)}
+:focus-visible{outline:3px solid var(--accent-text);outline-offset:2px;border-radius:6px}
+.nav{position:fixed;left:0;right:0;bottom:0;z-index:10;display:flex;background:var(--surface);
+ border-top:1px solid var(--border);padding-bottom:env(safe-area-inset-bottom)}
+.nav a{flex:1;min-height:var(--nav-h);display:flex;flex-direction:column;align-items:center;
+ justify-content:center;gap:2px;color:var(--muted);text-decoration:none;font-size:11px;font-weight:600}
+.nav svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.nav a[aria-current=page]{color:var(--accent-text);box-shadow:inset 0 3px 0 var(--accent)}
+@media(min-width:720px){
+ body{padding-bottom:var(--s4);padding-top:calc(var(--nav-h) + var(--s3))}
+ .nav{top:0;bottom:auto;border-top:0;border-bottom:1px solid var(--border);padding:0 max(var(--s3),calc(50% - 340px))}
+ .nav a{flex:0 0 auto;flex-direction:row;gap:var(--s1);padding:0 var(--s3);font-size:14px;min-height:var(--nav-h)}
+ .nav a[aria-current=page]{box-shadow:inset 0 -3px 0 var(--accent)}}
+.top{display:flex;align-items:baseline;justify-content:space-between;gap:var(--s2);margin-bottom:2px}
+h1{font-size:19px;margin:0;letter-spacing:-.02em;font-weight:700}
+.sub{color:var(--muted);font-size:12px;margin:0 0 var(--s3)}
+.live{display:inline-flex;align-items:center;gap:6px;color:var(--muted);font-size:11px}
+.live i{width:7px;height:7px;border-radius:50%;background:var(--ok);display:inline-block;animation:pulse 2s infinite}
+@keyframes pulse{0%,100%{opacity:1}50%{opacity:.3}}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+.panel{background:var(--surface);border:1px solid var(--border);border-radius:var(--r);padding:var(--s3);margin-bottom:var(--s2)}
+.ptitle{font-size:11px;text-transform:uppercase;letter-spacing:.07em;color:var(--muted);margin:0 0 var(--s2);font-weight:600}
+.row2{display:flex;gap:var(--s2);margin-bottom:var(--s2);align-items:stretch}
+.row2>.panel{flex:1 1 0;min-width:0;margin-bottom:0}
+@media(max-width:380px){.row2{flex-direction:column}}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:4px;text-decoration:none;font:inherit;
+ font-weight:600;font-size:14px;padding:0 var(--s3);border-radius:10px;min-height:var(--tap);min-width:var(--tap);
+ border:1px solid var(--border);background:var(--surface2);color:var(--fg);cursor:pointer;white-space:nowrap}
+.btn.primary{background:var(--accent-strong);border-color:var(--accent-strong);color:#fff}
+.btn.danger{background:transparent;border-color:var(--bad-t);color:var(--bad-t)}
+.btn .port{opacity:.75;font-weight:500;font-size:11px}
+.btn:active{filter:brightness(.9)}.btn[disabled]{opacity:.5;cursor:not-allowed}
+.ok{color:var(--ok-t)}.warn{color:var(--warn-t)}.bad{color:var(--bad-t)}
+.label{color:var(--muted);font-size:12px}
+.setrow{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:var(--s3);
+ padding:var(--s2) 0;border-top:1px solid var(--border)}.setrow:first-of-type{border-top:0}
+.setrow form{margin:0}.setrow h3{margin:0;font-size:15px}.setrow p{margin:2px 0 var(--s1);color:var(--muted);font-size:12px}
+.state{display:inline-block;font-size:11px;font-weight:700;letter-spacing:.04em;padding:2px 8px;border-radius:999px;
+ border:1px solid currentColor}
+.kv{display:grid;grid-template-columns:minmax(0,40%) minmax(0,1fr);gap:6px var(--s2);margin:0}
+.kv dt{color:var(--muted);font-size:12px}.kv dd{margin:0;font:12.5px ui-monospace,Menlo,monospace;word-break:break-all}
+.kv ol{margin:0;padding-left:var(--s3)}
+.masked{color:var(--muted);letter-spacing:.1em}
+.steps{margin:0 0 var(--s2);padding-left:var(--s3);font-size:13px;color:var(--muted)}
+.steps [aria-current=step]{color:var(--fg);font-weight:700}
+input{width:100%;min-height:var(--tap);padding:0 var(--s2);margin:var(--s1) 0;border-radius:10px;
+ border:1px solid var(--border);background:var(--surface2);color:var(--fg);font:inherit}
+pre{background:var(--surface);border:1px solid var(--border);border-radius:var(--r);padding:var(--s2);overflow:auto;
+ font:12px/1.45 ui-monospace,SFMono-Regular,Menlo,monospace;white-space:pre-wrap;word-break:break-word;max-height:68vh}
+.meters{display:flex;flex-direction:column;gap:var(--s3)}
+.meter .mlabel{display:flex;flex-direction:column;gap:2px;font-size:13px;margin-bottom:6px}
+.meter .mlabel b{font-weight:600}.meter .mv{color:var(--muted);font-size:11.5px}
+.track{height:9px;background:var(--track);border-radius:6px;overflow:hidden}
+.fill{height:100%;border-radius:6px;transition:width .4s ease}
+.die{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;padding:6px;
+ background:var(--bg);border:1px solid var(--border);border-radius:9px}
+.ctile{position:relative;overflow:hidden;min-width:0;height:40px;border-radius:6px;
  border:1px solid var(--border);background:var(--surface2);
  display:flex;flex-direction:column;align-items:center;justify-content:center;gap:0;
- font-variant-numeric:tabular-nums}}
-.ctile .cfillv{{position:absolute;left:0;right:0;bottom:0;opacity:.30;transition:height .4s ease}}
-.ctile .ci{{position:relative;z-index:1;font-size:8px;font-weight:600;color:var(--muted);
- line-height:1.1}}
-.ctile .cp{{position:relative;z-index:1;font-size:11px;font-weight:700;color:var(--fg);
- line-height:1.2;white-space:nowrap}}
-.grid{{display:flex;flex-direction:column;gap:var(--s1)}}
-.card{{display:flex;align-items:center;gap:var(--s2);background:var(--surface);
- border:1px solid var(--border);border-radius:12px;padding:10px var(--s2)}}
-.dot{{flex:0 0 auto;width:9px;height:9px;border-radius:50%;align-self:flex-start;margin-top:5px}}
-.dot.up{{animation:pulse 2.5s infinite}}
-.meta{{flex:1 1 auto;min-width:0}}
-.nrow{{display:flex;align-items:baseline;gap:7px;flex-wrap:wrap}}
-.name{{font-weight:650;font-size:15px}}
-.label{{color:var(--muted);font-size:12px}}
-.stats{{color:var(--muted);font-size:11.5px;margin-top:2px;display:flex;gap:9px;flex-wrap:wrap;
- font-variant-numeric:tabular-nums}}
-.stats b{{color:var(--fg);font-weight:600}}
-.actions{{flex:0 0 auto;display:flex;flex-direction:row;gap:6px}}
-.btn{{display:inline-flex;align-items:center;justify-content:center;gap:3px;text-decoration:none;
- font-weight:600;font-size:13px;padding:7px 11px;border-radius:8px;min-height:36px;white-space:nowrap;
- transition:filter .15s,background .15s}}
-.open{{background:var(--accent);color:#fff}}.open .port{{opacity:.7;font-weight:500;font-size:10px}}
-.logs{{background:var(--surface2);color:var(--fg);border:1px solid var(--border);font-weight:500}}
-.btn:hover{{filter:brightness(1.08)}}.btn:active{{filter:brightness(.9)}}
-.foot{{margin-top:var(--s3);color:var(--muted);font-size:12px;text-align:center}}
-.foot a{{color:var(--accent);text-decoration:none}}
-pre{{background:var(--surface);border:1px solid var(--border);border-radius:var(--r);padding:var(--s2);
- overflow:auto;font:12px/1.45 ui-monospace,SFMono-Regular,Menlo,monospace;
- white-space:pre-wrap;word-break:break-word;max-height:68vh}}
-.tabs{{display:flex;gap:var(--s1);margin:0 0 var(--s2)}}
-.tab{{padding:8px 14px;border-radius:9px;border:1px solid var(--border);text-decoration:none;
- color:var(--fg);font-size:13px;min-height:40px;display:inline-flex;align-items:center}}
-.tab.on{{background:var(--accent);color:#fff;border-color:var(--accent)}}
-.cap{{display:flex;align-items:center;justify-content:space-between;gap:var(--s2)}}
-.cap form{{margin:0}}.cap button{{border:0;font:inherit;cursor:pointer}}
-.warn{{color:var(--warn)}}.bad{{color:var(--bad)}}.ok{{color:var(--ok)}}
-.panel input{{width:100%;padding:10px;margin:var(--s1) 0;border-radius:8px;border:1px solid var(--border);
- background:var(--surface2);color:var(--fg);font:inherit}}
-.back{{color:var(--accent);text-decoration:none;font-size:13px}}
-</style></head><body><div class="wrap">"""
+ font-variant-numeric:tabular-nums}
+.ctile .cfillv{position:absolute;left:0;right:0;bottom:0;opacity:.30;transition:height .4s ease}
+.ctile .ci{position:relative;z-index:1;font-size:8px;font-weight:600;color:var(--muted);line-height:1.1}
+.ctile .cp{position:relative;z-index:1;font-size:11px;font-weight:700;color:var(--fg);
+ line-height:1.2;white-space:nowrap}
+.grid{display:flex;flex-direction:column;gap:var(--s1)}
+.card{display:flex;align-items:center;flex-wrap:wrap;gap:var(--s2);background:var(--surface);
+ border:1px solid var(--border);border-radius:12px;padding:10px var(--s2)}
+.dot{flex:0 0 auto;width:9px;height:9px;border-radius:50%;align-self:flex-start;margin-top:5px}
+.dot.up{animation:pulse 2.5s infinite}
+.meta{flex:1 1 140px;min-width:0}
+.nrow{display:flex;align-items:baseline;gap:7px;flex-wrap:wrap}
+.name{font-weight:650;font-size:15px}
+.stats{color:var(--muted);font-size:11.5px;margin-top:2px;display:flex;gap:9px;flex-wrap:wrap;
+ font-variant-numeric:tabular-nums}
+.stats b{color:var(--fg);font-weight:600}
+.actions{flex:0 0 auto;display:flex;flex-direction:row;gap:6px}
+.foot{margin-top:var(--s3);color:var(--muted);font-size:12px;text-align:center}
+.foot a,.back{color:var(--accent-text);text-decoration:none;font-size:13px}
+.tabs{display:flex;gap:var(--s1);margin:0 0 var(--s2)}
+.tab{padding:0 14px;border-radius:9px;border:1px solid var(--border);text-decoration:none;
+ color:var(--fg);font-size:13px;min-height:var(--tap);display:inline-flex;align-items:center}
+.tab.on{background:var(--accent-strong);color:#fff;border-color:var(--accent-strong)}
+"""
 
-REFRESH = "<script>setTimeout(()=>location.reload(),5000)</script>"
+# Tiny auto-refresh: only when a page asks; skips while the tab is hidden or an
+# input is focused (a half-typed update token must survive).
+REFRESH_JS = """<script>(function(ms){setInterval(function(){
+if(document.hidden)return;var a=document.activeElement;
+if(a&&/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName))return;location.reload()},ms)})(5000)</script>"""
+
+#: POST redirect targets a form may ask for via a hidden `next` field. Allow-list
+#: only: anything else falls back to the handler's default (no open redirect).
+NEXT_ALLOWED = ("/updates", "/settings")
+#: apply-update.sh in-progress states, in order, for the Updates stepper
+STEPS = ("fetching", "syncing", "restarting", "health-checking")
+FAIL_STATES = ("rolled-back", "failed", "aborted")
+ENV_MAX = 65536  # bytes of .env the config page will read
+
+# /config: the ONLY keys it can ever show (allow-list, never a deny-list).
+# kind: text = shown verbatim, url = scheme+host only, list = ordered csv,
+#       secret = "set"/"not set" only (the value is never rendered).
+CONFIG_KEYS = (
+    (
+        "LLM",
+        (
+            ("LLM_PROVIDER", "text"),
+            ("LLM_PROVIDER_CHEAP", "text"),
+            ("LLM_PROVIDER_GOOD", "text"),
+            ("LLM_PROVIDER_VISION", "text"),
+            ("FALLBACK_TO_LOCAL", "text"),
+            ("VISION_OPTIONAL", "text"),
+            ("LOCAL_VISION_URL", "url"),
+            ("OLLAMA_HOST", "url"),
+        ),
+    ),
+    (
+        "Model rotation (tried in order)",
+        (
+            ("OPENROUTER_MODELS_CHEAP", "list"),
+            ("OPENROUTER_MODELS_GOOD", "list"),
+            ("OPENROUTER_MODELS_VISION", "list"),
+        ),
+    ),
+    (
+        "Pipeline",
+        (
+            ("TRIAGE_THRESHOLD", "text"),
+            ("RESEARCH_CONCURRENCY", "text"),
+            ("VERIFY", "text"),
+            ("REVISE_ENABLED", "text"),
+            ("FEW_SHOT_EXAMPLES", "text"),
+            ("DRY_RUN", "text"),
+        ),
+    ),
+    (
+        "Retention",
+        (
+            ("RETENTION_ENABLED", "text"),
+            ("RETENTION_DRY_RUN", "text"),
+            ("AWAITING_APPROVAL_MAX_DAYS", "text"),
+            ("TERMINAL_MEDIA_GRACE_DAYS", "text"),
+            ("FAILED_MEDIA_GRACE_DAYS", "text"),
+            ("CLEANUP_INTERVAL_S", "text"),
+        ),
+    ),
+    (
+        "Publishing / media",
+        (
+            ("THEME", "text"),
+            ("HANDLE", "text"),
+            ("S3_ENDPOINT", "url"),
+            ("R2_BUCKET", "text"),
+            ("R2_PUBLIC_BASE", "url"),
+        ),
+    ),
+    (
+        "Secrets (set / not set only)",
+        (
+            ("OPENROUTER_API_KEY", "secret"),
+            ("TELEGRAM_BOT_TOKEN", "secret"),
+            ("TELEGRAM_API_HASH", "secret"),
+            ("R2_ACCESS_KEY", "secret"),
+            ("R2_SECRET_KEY", "secret"),
+            ("IG_ACCESS_TOKEN", "secret"),
+            ("REDDIT_CLIENT_SECRET", "secret"),
+            ("UPDATE_TOKEN", "secret"),
+        ),
+    ),
+)
+CONFIG_ALLOWED = frozenset(k for _, keys in CONFIG_KEYS for k, _ in keys)
+CONFIG_TEXT_MAX = 200
+
+
+def nav(active):
+    items = "".join(
+        f'<a href="{p}"' + (' aria-current="page"' if p == active else "") + ">"
+        f'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="{d}"/></svg>{lbl}</a>'
+        for p, lbl, d in NAV
+    )
+    return f'<nav class="nav" aria-label="Main">{items}</nav>'
+
+
+def page(title, active, body, *, heading=None, sub="", refresh=False):
+    """The ONLY place a full document is emitted. `body` and `sub` are trusted,
+    pre-escaped HTML; `title`/`heading` are escaped here."""
+    h = html.escape(heading or title)
+    live = '<span class="live"><i></i>live &middot; 5s</span>' if refresh else ""
+    return (
+        '<!doctype html><html lang="en"><head><meta charset="utf-8">'
+        '<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">'
+        '<meta name="color-scheme" content="dark light"><link rel="icon" href="data:,">'
+        f"<title>{html.escape(title)} &middot; Phone Gateway</title><style>{CSS}</style></head><body>"
+        '<a class="skip" href="#main">Skip to content</a>'
+        f'{nav(active)}<main id="main" class="wrap">'
+        f'<div class="top"><h1>{h}</h1>{live}</div><p class="sub">{sub}</p>{body}</main>'
+        + (REFRESH_JS if refresh else "")
+        + "</body></html>"
+    )
 
 
 def meter(label, used, total, unit="GB"):
@@ -424,109 +570,147 @@ def meter(label, used, total, unit="GB"):
     )
 
 
+def service_card(p, host):
+    name = p.get("name", "?")
+    state = p.get("statename", "?")
+    grp = p.get("group", "")
+    full = f"{grp}:{name}" if grp else name
+    up = state == "RUNNING"
+    uptime = (p.get("now", 0) - p.get("start", 0)) if up else 0
+    rss, cpu = proc_metrics(p.get("pid", 0), uptime) if up else (None, None)
+    port, label = LINKS.get(name, (None, ""))
+    dot = (
+        "var(--ok)"
+        if up
+        else ("var(--warn)" if state in ("STARTING", "BACKOFF") else "var(--bad)")
+    )
+    # state is always text, never colour alone
+    chips = [
+        f'<b class="{"warn" if dot == "var(--warn)" else "bad"}">{html.escape(state)}</b>'
+    ]
+    if up:
+        chips = [f"up <b>{fmt_uptime(uptime)}</b>"]
+        if rss is not None:
+            chips.append(f"mem <b>{rss:.0f}MB</b>")
+        if cpu is not None:
+            chips.append(f"cpu <b>{cpu:.0f}%</b>")
+    stats = "".join(f"<span>{c}</span>" for c in chips)
+    openb = (
+        (
+            f'<a class="btn primary" href="http://{host}:{port}/" target="_blank" '
+            f'rel="noopener">Open<span class="port">:{port}</span></a>'
+        )
+        if port
+        else ""
+    )
+    logsb = f'<a class="btn" href="/logs?svc={html.escape(full)}">Logs</a>'
+    return f'''<div class="card"><span class="{"dot up" if up else "dot"}" style="background:{dot}"></span>
+      <div class="meta"><div class="nrow"><span class="name">{html.escape(name)}</span>
+        <span class="label">{html.escape(label)}</span></div>
+        <div class="stats">{stats}</div></div>
+      <div class="actions">{openb}{logsb}</div></div>'''
+
+
 def render_index(host):
     host = html.escape(host)  # from the Host header: escape once, used in links below
     cores = cpu_per_core()
     mi = meminfo()
     la = loadavg()
-    # system panel: mem + swap meters
     meters = meter("Memory", mi["mem_used"], mi["mem_total"])
     if mi["swap_total"]:
         meters += meter("Swap", mi["swap_used"], mi["swap_total"])
-    # cpu cores: a 4x2 grid of core tiles — a stylised CPU die. Each tile fills
-    # from the bottom by load, tinted green idle / amber active / red busy.
-    core_tiles = []
-    for n, p in cores:
-        core_tiles.append(
-            f'<div class="ctile"><div class="cfillv" style="height:{p:.0f}%;'
-            f'background:{bar_color(p)}"></div>'
-            f'<div class="ci">{html.escape(n)}</div><div class="cp">{p:.0f}%</div></div>'
-        )
+    # cpu cores: a stylised CPU die. Each tile fills from the bottom by load.
+    core_tiles = [
+        f'<div class="ctile"><div class="cfillv" style="height:{p:.0f}%;'
+        f'background:{bar_color(p)}"></div>'
+        f'<div class="ci">{html.escape(n)}</div><div class="cp">{p:.0f}%</div></div>'
+        for n, p in cores
+    ]
     core_cells = "".join(core_tiles) or '<div class="label">no per-core data</div>'
-    # services
-    cards = []
-    for p in procs():
-        name = p.get("name", "?")
-        state = p.get("statename", "?")
-        grp = p.get("group", "")
-        full = f"{grp}:{name}" if grp else name
-        up = state == "RUNNING"
-        uptime = (p.get("now", 0) - p.get("start", 0)) if up else 0
-        rss, cpu = proc_metrics(p.get("pid", 0), uptime) if up else (None, None)
-        port, label = LINKS.get(name, (None, ""))
-        dot = (
-            "var(--ok)"
-            if up
-            else ("var(--warn)" if state in ("STARTING", "BACKOFF") else "var(--bad)")
+    plist = procs()
+    if any(p.get("statename") == "UNREACHABLE" for p in plist):
+        services = (
+            '<p class="bad"><b>Supervisor not reachable.</b></p>'
+            '<p class="label">Service status is unavailable until supervisord '
+            'answers. This page retries every 5s.</p><a class="btn" href="/">Retry now</a>'
         )
-        chips = [html.escape(state)]
-        if up:
-            chips = [f"up <b>{fmt_uptime(uptime)}</b>"]
-            if rss is not None:
-                chips.append(f"mem <b>{rss:.0f}MB</b>")
-            if cpu is not None:
-                chips.append(f"cpu <b>{cpu:.0f}%</b>")
-        stats = "".join(f"<span>{c}</span>" for c in chips)
-        openb = (
-            (
-                f'<a class="btn open" href="http://{host}:{port}/" target="_blank" '
-                f'rel="noopener">Open<span class="port">:{port}</span></a>'
-            )
-            if port
-            else ""
+    else:
+        services = (
+            f'<div class="grid">{"".join(service_card(p, host) for p in plist)}</div>'
         )
-        logsb = f'<a class="btn logs" href="/logs?svc={html.escape(full)}">Logs</a>'
-        cls = "dot up" if up else "dot"
-        cards.append(f'''<div class="card"><span class="{cls}" style="background:{dot}"></span>
-          <div class="meta"><div class="nrow"><span class="name">{html.escape(name)}</span>
-            <span class="label">{html.escape(label)}</span></div>
-            <div class="stats">{stats}</div></div>
-          <div class="actions">{openb}{logsb}</div></div>''')
-    return (
-        HEAD.format(title="Phone Server Gateway")
-        + '<div class="top"><h1>Phone Gateway</h1>'
-        + '<span class="live"><i></i>live · 5s</span></div>'
-        + f'<p class="sub">telegram-automation · {host}</p>'
-        + '<div class="row2">'
-        + f'<div class="panel"><p class="ptitle">System</p><div class="meters">{meters}</div>'
-        + '<p class="ptitle" style="margin:var(--s3) 0 0;text-transform:none;letter-spacing:0">'
-        + f'load <b style="color:var(--fg)">{" ".join(la)}</b></p></div>'
-        + f'<div class="panel"><p class="ptitle">CPU · {len(cores)} cores</p>'
-        + f'<div class="die">{core_cells}</div></div>'
-        + "</div>"
-        + '<div class="panel cap"><div><p class="ptitle" style="margin:0">Battery</p>'
-        + f"<b>{'FULL CHARGE' if os.path.exists(charge_flag()) else 'CAPPED @80%'}</b></div>"
-        + f'<form method="post" action="/charge"><input type="hidden" name="csrf" value="{csrf_issue()}">'
-        + '<button class="btn logs" type="submit">'
-        + f"{'Cap at 80%' if os.path.exists(charge_flag()) else 'Allow 100%'}</button></form></div>"
-        + '<div class="panel cap"><div><p class="ptitle" style="margin:0">Code</p>'
-        + '<b>Updates</b></div><a class="btn logs" href="/?tab=updates">Open</a></div>'
-        + f'<div class="panel"><p class="ptitle">Services</p><div class="grid">{"".join(cards)}</div></div>'
-        + '<p class="foot">supervisor control · '
-        + f'<a href="http://{host}:{SUPERVISOR_PORT}/" target="_blank" rel="noopener">:{SUPERVISOR_PORT}</a></p>'
-        + "</div>"
-        + REFRESH
-        + "</body></html>"
+    body = (
+        '<div class="row2">'
+        f'<div class="panel"><p class="ptitle">System</p><div class="meters">{meters}</div>'
+        '<p class="ptitle" style="margin:var(--s3) 0 0;text-transform:none;letter-spacing:0">'
+        f'load <b style="color:var(--fg)">{" ".join(map(html.escape, la))}</b></p></div>'
+        f'<div class="panel"><p class="ptitle">CPU · {len(cores)} cores</p>'
+        f'<div class="die">{core_cells}</div></div></div>'
+        f'<div class="panel"><p class="ptitle">Services</p>{services}</div>'
+        '<p class="foot">supervisor control · '
+        f'<a href="http://{host}:{SUPERVISOR_PORT}/" target="_blank" rel="noopener">:{SUPERVISOR_PORT}</a></p>'
     )
+    return page(
+        "Dashboard",
+        "/",
+        body,
+        sub=f"telegram-automation · {host}",
+        refresh=True,
+    )
+
+
+def kill_control(next_path):
+    """The kill-switch form for the CURRENT state, shared by Updates + Settings.
+    Both post to /update-kill; `next` (allow-listed) picks where to land."""
+    nxt = f'<input type="hidden" name="next" value="{html.escape(next_path)}">'
+    csrf = f'<input type="hidden" name="csrf" value="{csrf_issue()}">'
+    if kill_active():
+        # re-enabling is the privileged direction: token + CSRF (see do_update_kill)
+        return (
+            '<form method="post" action="/update-kill"><input type="hidden" name="action" value="disarm">'
+            f"{csrf}{nxt}"
+            '<input type="password" name="token" placeholder="update token" aria-label="update token" '
+            'autocomplete="off" required>'
+            '<button class="btn" type="submit">Re-enable updates</button></form>'
+        )
+    # arming is always safe (it only disables): CSRF only, no token
+    return (
+        '<form method="post" action="/update-kill"><input type="hidden" name="action" value="arm">'
+        f"{csrf}{nxt}"
+        '<button class="btn danger" type="submit">&#9940; Kill switch: disable updates</button></form>'
+    )
+
+
+def stepper(state):
+    if state == "idle":
+        return '<p class="label">No update running</p>'
+    idx = (
+        STEPS.index(state)
+        if state in STEPS
+        else (len(STEPS) if state == "success" else -1)
+    )
+    items = []
+    for i, s in enumerate(STEPS + ("done",)):
+        cur = ' aria-current="step"' if i == idx else ""
+        mark = " (done)" if i < idx else (" (now)" if i == idx else "")
+        items.append(f"<li{cur}>{s}{mark}</li>")
+    return f'<ol class="steps">{"".join(items)}</ol>'
 
 
 def render_updates(confirm=False):
     cur, inc = incoming_commits()
     st = read_update_status()
     state = st.get("state", "idle")
-    cls = (
-        "ok"
-        if state == "success"
-        else ("bad" if state in ("rolled-back", "failed", "aborted") else "warn")
-    )
-    pid = (
-        f" · pid {st['pid']}"
-        if apply_busy() and str(st.get("pid", "")).isdigit()
-        else ""
-    )
+    busy = apply_busy()
+    cls = "ok" if state == "success" else ("bad" if state in FAIL_STATES else "warn")
+    pid = f" · pid {st['pid']}" if busy and str(st.get("pid", "")).isdigit() else ""
     status = (
-        f'<div class="panel"><p class="ptitle">Status</p><b class="{cls}">{html.escape(state)}</b> '
-        f'<span class="label">{html.escape(st.get("detail", ""))}{pid}</span></div>'
+        f'<div class="panel"><p class="ptitle">Apply status</p>{stepper(state)}'
+        f'<b class="{cls}">{html.escape(state)}</b> '
+        f'<span class="label">{html.escape(str(st.get("detail", "")))}{pid}</span></div>'
+    )
+    version = (
+        f'<div class="panel"><p class="ptitle">Deployed</p><b>{html.escape(cur)}</b> '
+        f'<span class="label">tracking origin/{html.escape(update_ref())}</span></div>'
     )
     if inc is None:
         listing = '<p class="label">could not reach origin (no network or no git checkout)</p>'
@@ -535,47 +719,186 @@ def render_updates(confirm=False):
     else:
         listing = "<pre>" + html.escape("\n".join(inc)) + "</pre>"
     if kill_active():
-        # re-enabling is the privileged direction: token + CSRF (see do_update_kill)
         action = (
-            '<form method="post" action="/update-kill"><p class="bad"><b>&#9940; UPDATES DISABLED '
-            '(kill switch)</b></p><input type="hidden" name="action" value="disarm">'
-            f'<input type="hidden" name="csrf" value="{csrf_issue()}">'
-            '<input type="password" name="token" placeholder="update token" autocomplete="off" required>'
-            '<button class="btn logs" type="submit">Re-enable updates</button></form>'
+            '<p class="bad"><b>&#9940; UPDATES DISABLED (kill switch)</b></p>'
+            + kill_control("/updates")
         )
     elif not update_token():
         action = '<p class="label">updates disabled: UPDATE_TOKEN is not set</p>'
-    elif apply_busy():
+    elif busy:
         action = '<p class="label">update in progress</p>'
     elif confirm:
         action = (
             '<form method="post" action="/update"><p class="warn">Pull and restart the whole stack?</p>'
             f'<input type="hidden" name="csrf" value="{csrf_issue()}">'
             '<input type="hidden" name="confirm" value="yes">'
-            '<input type="password" name="token" placeholder="update token" autocomplete="off" required>'
-            '<button class="btn open" type="submit">Confirm pull &amp; apply</button> '
-            '<a class="btn logs" href="/?tab=updates">Cancel</a></form>'
+            '<input type="hidden" name="next" value="/updates">'
+            '<input type="password" name="token" placeholder="update token" aria-label="update token" '
+            'autocomplete="off" required>'
+            '<button class="btn primary" type="submit">Confirm pull &amp; apply</button> '
+            '<a class="btn" href="/updates">Cancel</a></form>'
+        )
+    elif not inc:
+        action = (
+            '<button class="btn primary" type="button" disabled>Pull &amp; apply</button>'
+            '<p class="label">Nothing to pull: '
+            + ("already up to date." if inc is not None else "origin is unreachable.")
+            + "</p>"
         )
     else:
-        action = '<a class="btn open" href="/?tab=updates&amp;confirm=1">Pull &amp; apply</a>'
+        action = '<a class="btn primary" href="/updates?confirm=1">Pull &amp; apply</a>'
     if not kill_active():
-        # arming is always safe (it only disables): CSRF only, no token
         action += (
-            '<form method="post" action="/update-kill" style="margin-top:var(--s2)">'
-            '<input type="hidden" name="action" value="arm">'
-            f'<input type="hidden" name="csrf" value="{csrf_issue()}">'
-            '<button class="btn logs" type="submit">&#9940; Kill switch: disable updates</button></form>'
+            '<div style="margin-top:var(--s2)">' + kill_control("/updates") + "</div>"
         )
+    body = (
+        status
+        + version
+        + f'<div class="panel"><p class="ptitle">Incoming commits</p>{listing}</div>'
+        + f'<div class="panel"><p class="ptitle">Actions</p>{action}</div>'
+    )
+    return page(
+        "Updates",
+        "/updates",
+        body,
+        sub="Pull the latest code and restart the stack",
+        refresh=busy and not confirm,
+    )
+
+
+def setrow(title, hint, pill, control):
     return (
-        HEAD.format(title="Phone Updates")
-        + '<a class="back" href="/">&larr; dashboard</a>'
-        + '<div class="top" style="margin-top:10px"><h1>Updates</h1>'
-        + '<span class="live"><i></i>live · 5s</span></div>'
-        + f'<p class="sub">at {html.escape(cur)} · tracking origin/{html.escape(update_ref())}</p>'
-        + status
-        + f'<div class="panel"><p class="ptitle">Incoming commits</p>{listing}{action}</div>'
-        + ("" if confirm else REFRESH)
-        + "</div></body></html>"
+        f'<div class="setrow"><div><h3>{title}</h3><p>{hint}</p>{pill}</div>'
+        f"<div>{control}</div></div>"
+    )
+
+
+def pill(text, cls):
+    return f'<span class="state {cls}">{text}</span>'
+
+
+def render_settings():
+    full = os.path.exists(charge_flag())
+    charge = setrow(
+        "Battery charge cap",
+        "Capped keeps the battery near 80% to slow wear; full allows 100%.",
+        pill("FULL CHARGE", "warn") if full else pill("CAPPED @80%", "ok"),
+        '<form method="post" action="/charge">'
+        f'<input type="hidden" name="csrf" value="{csrf_issue()}">'
+        '<input type="hidden" name="next" value="/settings">'
+        f'<button class="btn" type="submit">{"Cap at 80%" if full else "Allow 100%"}</button></form>',
+    )
+    armed = kill_active()
+    kill = setrow(
+        "Update kill switch",
+        "Armed blocks every update and aborts a running one. Re-enabling needs the update token.",
+        pill("ARMED", "bad") if armed else pill("OFF", "ok"),
+        kill_control("/settings"),
+    )
+    theme = (read_env(("THEME",)) or {}).get("THEME") or "(default)"
+    theme_row = setrow(
+        "Slide theme",
+        "Set in .env on the phone (THEME); read-only here.",
+        pill(html.escape(theme[:CONFIG_TEXT_MAX]), "label"),
+        "",
+    )
+    body = f'<div class="panel">{charge}{kill}{theme_row}</div>'
+    return page("Settings", "/settings", body, sub="Operational switches")
+
+
+def env_path():
+    return os.path.join(REPO, ".env")
+
+
+def parse_env(path, wanted):
+    """Minimal KEY=VALUE reader. Keeps ONLY keys in `wanted` (so a non-listed
+    key's value is never even held in memory). None if the file is unreadable.
+    Deliberately not pipeline.config: stdlib only, and no defaults duplicated."""
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            data = f.read(ENV_MAX)
+    except OSError:
+        return None
+    out = {}
+    for line in data.splitlines():
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("export "):
+            line = line[7:].lstrip()
+        k, sep, v = line.partition("=")
+        k = k.strip()
+        if not sep or k not in wanted:
+            continue
+        v = v.strip()
+        if len(v) >= 2 and v[0] in "\"'" and v[-1] == v[0]:
+            v = v[1:-1]
+        else:
+            v = v.split(" #")[0].rstrip()
+        out[k] = v
+    return out
+
+
+def read_env(wanted):
+    return parse_env(env_path(), wanted)
+
+
+def mask_url(raw):
+    """scheme://host[:port] only (userinfo, path, query dropped); None if not a URL."""
+    try:
+        u = urlparse(raw)
+        host, port = u.hostname, u.port
+    except ValueError:
+        return None
+    if not u.scheme or not host:
+        return None
+    return f"{u.scheme}://{host}" + (f":{port}" if port else "")
+
+
+def config_value(kind, raw):
+    """HTML for one config value. For secrets only truthiness of `raw` is used."""
+    if kind == "secret":
+        if raw:
+            return '<span class="masked">&bull;&bull;&bull;&bull; set</span>'
+        return '<span class="label">not set</span>'
+    if not raw:
+        return (
+            '<span class="label">(default rotation)</span>'
+            if kind == "list"
+            else '<span class="label">(default)</span>'
+        )
+    if kind == "list":
+        items = [s.strip() for s in raw.split(",") if s.strip()]
+        return (
+            "<ol>"
+            + "".join(f"<li>{html.escape(s[:CONFIG_TEXT_MAX])}</li>" for s in items)
+            + "</ol>"
+        )
+    if kind == "url":
+        return html.escape(mask_url(raw) or "(invalid url)")
+    return html.escape(raw[:CONFIG_TEXT_MAX])
+
+
+def render_config():
+    env = read_env(CONFIG_ALLOWED)
+    if env is None:
+        body = f'<div class="panel bad">Config file not found at {html.escape(env_path())}</div>'
+    else:
+        groups = []
+        for title, keys in CONFIG_KEYS:
+            rows = "".join(
+                f"<dt>{html.escape(k)}</dt><dd>{config_value(kind, env.get(k))}</dd>"
+                for k, kind in keys
+            )
+            groups.append(
+                f'<div class="panel"><p class="ptitle">{html.escape(title)}</p><dl class="kv">{rows}</dl></div>'
+            )
+        body = "".join(groups)
+    return page(
+        "Config",
+        "/config",
+        body,
+        sub="Read-only. Edit <code>.env</code> on the phone, then restart.",
     )
 
 
@@ -598,41 +921,76 @@ def render_logs(full, which):
     def tab(w, lbl):
         return (
             f'<a class="tab{" on" if w == which else ""}" '
-            f'href="/logs?svc={html.escape(full)}&s={w}">{lbl}</a>'
+            f'href="/logs?svc={html.escape(full)}&amp;s={w}">{lbl}</a>'
         )
 
-    return (
-        HEAD.format(title=f"logs · {html.escape(full)}")
-        + '<a class="back" href="/">&larr; dashboard</a>'
-        + f'<div class="top" style="margin-top:10px"><h1>{html.escape(full)}</h1>'
-        + '<span class="live"><i></i>5s</span></div>'
-        + '<p class="sub">last 16KB of supervisor-captured output</p>'
-        + f'<div class="tabs">{tab("err", "stderr")}{tab("out", "stdout")}</div>'
-        + f'<pre id="log">{html.escape(txt)}</pre>'
-        + '<script>const p=document.getElementById("log");p.scrollTop=p.scrollHeight;'
-        + "setTimeout(()=>location.reload(),5000)</script></body></html>"
+    body = (
+        '<a class="back" href="/">&larr; dashboard</a>'
+        f'<div class="tabs" style="margin-top:var(--s2)">{tab("err", "stderr")}{tab("out", "stdout")}</div>'
+        f'<pre id="log">{html.escape(txt)}</pre>'
+        '<script>const p=document.getElementById("log");p.scrollTop=p.scrollHeight</script>'
+    )
+    return page(
+        f"logs · {full}",
+        "/",
+        body,
+        heading=full,
+        sub="last 16KB of supervisor-captured output",
+        refresh=True,
     )
 
 
+def redirect(h, loc):
+    h.send_response(303)
+    h.send_header("Location", loc)
+    h.send_header("Content-Length", "0")
+    h.end_headers()
+
+
+def safe_next(supplied, default):
+    return supplied if supplied in NEXT_ALLOWED else default
+
+
 class H(http.server.BaseHTTPRequestHandler):
+    def send_page(self, code, body, no_store=False):
+        out = body.encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        if no_store:
+            self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", str(len(out)))
+        self.end_headers()
+        self.wfile.write(out)
+
     def do_GET(self):
         host = (self.headers.get("Host") or "").rsplit(":", 1)[0].strip(
             "[]"
         ) or lan_ip()
         u = urlparse(self.path)
         q = parse_qs(u.query)
-        if q.get("tab") == ["updates"]:
-            body = render_updates(confirm=q.get("confirm") == ["1"])
-        elif u.path == "/logs" and q.get("svc"):
-            body = render_logs(q["svc"][0], (q.get("s") or ["err"])[0])
-        else:
-            body = render_index(host)
-        out = body.encode()
-        self.send_response(200)
-        self.send_header("Content-Type", "text/html; charset=utf-8")
-        self.send_header("Content-Length", str(len(out)))
-        self.end_headers()
-        self.wfile.write(out)
+        if u.path == "/" and q.get("tab") == ["updates"]:  # pre-multipage bookmark
+            return redirect(
+                self, "/updates" + ("?confirm=1" if q.get("confirm") == ["1"] else "")
+            )
+        if u.path == "/":
+            return self.send_page(200, render_index(host))
+        if u.path == "/updates":
+            return self.send_page(
+                200, render_updates(confirm=q.get("confirm") == ["1"])
+            )
+        if u.path == "/settings":
+            return self.send_page(200, render_settings())
+        if u.path == "/config":
+            return self.send_page(200, render_config(), no_store=True)
+        if u.path == "/logs":
+            if not q.get("svc"):
+                return redirect(self, "/")
+            return self.send_page(
+                200, render_logs(q["svc"][0], (q.get("s") or ["err"])[0])
+            )
+        self.send_page(
+            404, page("Not found", "", '<p>No such page. <a href="/">Dashboard</a></p>')
+        )
 
     def reply(self, code, text=""):
         out = text.encode()
@@ -663,10 +1021,7 @@ class H(http.server.BaseHTTPRequestHandler):
             stop_running_apply()
         else:
             set_kill(False)
-        self.send_response(303)
-        self.send_header("Location", "/?tab=updates")
-        self.send_header("Content-Length", "0")
-        self.end_headers()
+        redirect(self, safe_next(field("next"), "/updates"))
 
     def do_update(self):
         if kill_active():  # first, before any auth work or spawn
@@ -688,32 +1043,28 @@ class H(http.server.BaseHTTPRequestHandler):
         if apply_busy():
             return self.reply(409, "update already running")
         spawn_apply()
-        self.send_response(303)
-        self.send_header("Location", "/?tab=updates")
-        self.send_header("Content-Length", "0")
-        self.end_headers()
+        redirect(self, safe_next(field("next"), "/updates"))
+
+    def do_charge(self):
+        # CSRF only (not the full token+confirm of /update): the battery
+        # toggle is a low-impact local policy flip, but it IS a mutating
+        # network route, so it must not be blind-POSTable cross-site.
+        f = read_post(self)
+        if not csrf_consume((f.get("csrf") or [""])[0]):
+            time.sleep(1)
+            return self.reply(403, "forbidden")
+        toggle_charge_flag()
+        redirect(self, safe_next((f.get("next") or [""])[0], "/settings"))
 
     def do_POST(self):
         path = urlparse(self.path).path
         if path == "/update":
-            return self.do_update()
+            return H.do_update(self)
         if path == "/update-kill":
-            return self.do_update_kill()
+            return H.do_update_kill(self)
         if path == "/charge":
-            # CSRF only (not the full token+confirm of /update): the battery
-            # toggle is a low-impact local policy flip, but it IS a mutating
-            # network route, so it must not be blind-POSTable cross-site
-            # (coding-standards.md: every mutating route needs D348 auth; this
-            # is the deliberate minimum for /charge).
-            f = read_post(self)
-            if not csrf_consume((f.get("csrf") or [""])[0]):
-                time.sleep(1)
-                return self.reply(403, "forbidden")
-            toggle_charge_flag()
-        self.send_response(303)
-        self.send_header("Location", "/")
-        self.send_header("Content-Length", "0")
-        self.end_headers()
+            return H.do_charge(self)
+        self.reply(404, "not found")
 
     def log_message(self, *a):
         pass
