@@ -15,9 +15,16 @@ BUCKET = os.environ.get("R2_BUCKET", "slides")
 PORT = int(os.environ.get("MEDIAPROXY_PORT", "9100"))
 
 
+def upstream_path(path):
+    """/<bucket>/key either way: R2_PUBLIC_BASE already ends in /<bucket>, so the
+    publisher's URLs carry it; prepending it again 404'd every slide (2026-12-13)."""
+    prefix = f"/{BUCKET}/"
+    return path if path.startswith(prefix) else f"/{BUCKET}{path}"
+
+
 class H(http.server.BaseHTTPRequestHandler):
     def _proxy(self, body):
-        url = f"{UPSTREAM}/{BUCKET}{self.path}"
+        url = f"{UPSTREAM}{upstream_path(self.path)}"
         try:
             r = urllib.request.urlopen(url, timeout=25)
             data = r.read()
