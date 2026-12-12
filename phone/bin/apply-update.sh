@@ -19,12 +19,15 @@ HEALTH_GRACE=${HEALTH_GRACE:-30}      # all RUNNING this long (> app startsecs=1
 HEALTH_TIMEOUT=${HEALTH_TIMEOUT:-90}  # give up overall
 HEALTH_POLL=${HEALTH_POLL:-2}
 DRYRUN=${DRYRUN:-0}
+KILL_FILE=${KILL_FILE:-$HOME/.update-kill}  # kill switch; `touch` it by hand to stop updates
 ROOT_NOTE=""
+PREV=""      # SHA before the update
+MUTATED=0    # 1 once git reset has moved the tree
 
 status() { # state step detail
   local d=${3//[\"\\]/\'}; d=${d//$'\n'/ }
   mkdir -p "$(dirname "$STATUS_FILE")"
-  printf '{"state":"%s","step":"%s","detail":"%s","ts":%s}\n' "$1" "$2" "$d" "$(date +%s)" \
+  printf '{"state":"%s","step":"%s","detail":"%s","ts":%s,"pid":%s}\n' "$1" "$2" "$d" "$(date +%s)" "$$" \
     > "$STATUS_FILE.tmp" && mv "$STATUS_FILE.tmp" "$STATUS_FILE"
 }
 
@@ -55,6 +58,20 @@ root_drift() {
     echo "root artifact update pending (${drift# }) — run phone/bin/sync-root-artifacts.sh as root"
   fi
 }
+
+killed() { [ -e "$KILL_FILE" ]; }
+
+# put the tree back if the reset already happened, then mark aborted
+abort() { # reason
+  if [ "$MUTATED" = 1 ] && [ -n "$PREV" ]; then
+    act git reset --hard "$PREV"
+    sync_user
+  fi
+  status aborted abort "$1"
+}
+
+# SIGTERM/SIGINT (e.g. gateway kill switch): same clean abort
+on_signal() { abort "signalled; tree restored to ${PREV:0:8}"; exit 143; }
 
 restart_stack() { act "$SUPERVISORCTL" -s "$SUPERVISOR_URL" restart stack: ; }
 
@@ -91,17 +108,23 @@ PY
 main() {
   case "$UPDATE_REF" in -*|*[!A-Za-z0-9._/-]*|"") status failed validate "bad UPDATE_REF"; return 2;; esac
   cd "$REPO" || { status failed validate "no repo $REPO"; return 2; }
+  trap on_signal TERM INT
   local prev
   prev=$(git rev-parse HEAD) || { status failed validate "not a git repo"; return 2; }
+  PREV=$prev
+  killed && { abort "kill switch set"; return 3; }
 
   status fetching fetch "from origin/$UPDATE_REF (was ${prev:0:8})"
   if ! act git fetch origin; then status failed fetch "git fetch failed"; return 1; fi
+  killed && { abort "kill switch set"; return 3; }
+  MUTATED=1
   if ! act git reset --hard "origin/$UPDATE_REF"; then status failed fetch "reset failed"; return 1; fi
 
   status syncing sync "copying phone/ artifacts"
   sync_user
   ROOT_NOTE=$(root_drift)
 
+  killed && { abort "kill switch set; update rolled back"; return 3; }
   status restarting restart "restarting stack:"
   restart_stack
   status health-checking health "waiting up to ${HEALTH_TIMEOUT}s"

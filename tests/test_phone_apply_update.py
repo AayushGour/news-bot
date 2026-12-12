@@ -137,3 +137,82 @@ def test_dryrun_does_nothing(env):
 def test_bad_ref_rejected(env):
     r, st = run(env, UPDATE_REF="--upload-pack=x")
     assert st["state"] == "failed"
+
+
+def real_git():
+    return subprocess.run(["bash", "-c", "command -v git"], capture_output=True, text=True).stdout.strip()
+
+
+def test_kill_flag_before_start_aborts_untouched(env):
+    v1 = sh(env.repo, "git", "rev-parse", "HEAD")
+    push_v2(env)
+    (env.tmp / ".update-kill").touch()
+    r, st = run(env)
+    assert st["state"] == "aborted" and r.returncode != 0
+    assert sh(env.repo, "git", "rev-parse", "HEAD") == v1
+    assert not (env.tmp / "bin").exists() and not (env.tmp / "ctl.log").exists()
+
+
+def test_kill_flag_after_reset_rolls_back_tree_and_never_restarts(env):
+    v1 = sh(env.repo, "git", "rev-parse", "HEAD")
+    push_v2(env)
+    shim = env.tmp / "shim/git"
+    shim.parent.mkdir()
+    # real git, but arms the kill switch right after any `reset` (flag appears mid-run)
+    shim.write_text(f'#!/bin/bash\n{real_git()} "$@"; rc=$?\n'
+                    f'[ "$1" = reset ] && touch {env.tmp}/.update-kill\nexit $rc\n')
+    shim.chmod(0o755)
+    r, st = run(env, PATH=f"{shim.parent}:{env.env['PATH']}")
+    assert st["state"] == "aborted", r.stderr
+    assert sh(env.repo, "git", "rev-parse", "HEAD") == v1  # never half-applied
+    assert (env.tmp / "bin/tool.sh").read_text() == "v1\n"
+    assert not (env.tmp / "ctl.log").exists()  # no restart with the flag set
+
+
+def test_sigterm_trap_marks_aborted_and_restores_tree(env):
+    import signal
+    import time
+    v1 = sh(env.repo, "git", "rev-parse", "HEAD")
+    push_v2(env)
+    slow = env.tmp / "slowctl.sh"
+    slow.write_text("#!/bin/bash\nsleep 2\n")
+    slow.chmod(0o755)
+    p = subprocess.Popen(["bash", str(SCRIPT)], env={**env.env, "SUPERVISORCTL": str(slow)},
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    sf = env.tmp / "status.json"
+    for _ in range(100):
+        if sf.exists() and json.loads(sf.read_text())["state"] == "restarting":
+            break
+        time.sleep(0.05)
+    st = json.loads(sf.read_text())
+    assert st["state"] == "restarting" and st["pid"] == p.pid  # pid recorded
+    p.send_signal(signal.SIGTERM)
+    assert p.wait(timeout=10) == 143
+    st = json.loads(sf.read_text())
+    assert st["state"] == "aborted"
+    assert sh(env.repo, "git", "rev-parse", "HEAD") == v1
+    assert (env.tmp / "bin/tool.sh").read_text() == "v1\n"
+
+
+def git_shim(env, touch_after):
+    """Real git, logs each subcommand, and arms the kill flag after `touch_after`."""
+    shim = env.tmp / "shim2/git"
+    shim.parent.mkdir()
+    shim.write_text(f'#!/bin/bash\necho "$1" >> {env.tmp}/gitcalls\n{real_git()} "$@"; rc=$?\n'
+                    f'[ "$1" = {touch_after} ] && touch {env.tmp}/.update-kill\nexit $rc\n')
+    shim.chmod(0o755)
+    return f"{shim.parent}:{env.env['PATH']}"
+
+
+def test_kill_at_start_does_not_even_fetch(env):
+    (env.tmp / ".update-kill").touch()
+    run(env, PATH=git_shim(env, "none"))
+    calls = (env.tmp / "gitcalls").read_text().split()
+    assert "fetch" not in calls and "reset" not in calls
+
+
+def test_kill_after_fetch_never_resets(env):
+    push_v2(env)
+    r, st = run(env, PATH=git_shim(env, "fetch"))
+    calls = (env.tmp / "gitcalls").read_text().split()
+    assert st["state"] == "aborted" and "fetch" in calls and "reset" not in calls

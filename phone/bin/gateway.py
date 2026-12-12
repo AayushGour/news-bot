@@ -23,6 +23,7 @@ import hmac
 import json
 import secrets
 import shutil
+import signal
 import subprocess
 import time
 from urllib.parse import urlparse, parse_qs
@@ -54,6 +55,8 @@ FETCH_EVERY = 30  # seconds between read-only `git fetch`es (page polls every 5s
 BUSY_STATES = ("starting", "fetching", "syncing", "restarting", "health-checking")
 BUSY_MAX_AGE = 600  # a stale busy status (crashed apply) stops blocking after this
 MAX_POST = 4096
+#: manual/dashboard kill switch. Also settable by hand: `touch ~/.update-kill`.
+KILL_FILE = os.path.join(os.path.expanduser("~"), ".update-kill")
 _CSRF: dict[str, float] = {}
 _FETCH_AT = [0.0]
 #: previous /proc/stat per-cpu jiffie snapshot, for between-request CPU deltas
@@ -113,6 +116,39 @@ def read_post(h):
         n = 0
     n = max(0, min(n, MAX_POST))
     return parse_qs(h.rfile.read(n).decode(errors="replace"))
+
+
+def kill_active():
+    """Fail-CLOSED: the switch is off only if the flag is provably absent; any
+    error other than "no such file" (e.g. unreadable dir) counts as armed."""
+    try:
+        os.stat(KILL_FILE)
+        return True
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
+
+
+def set_kill(on):
+    if on:
+        open(KILL_FILE, "w").close()
+    elif kill_active():
+        os.remove(KILL_FILE)
+
+
+def stop_running_apply():
+    """Best-effort SIGTERM of a busy apply (its PID is in the status file); the
+    script's trap rolls back and marks it aborted. Only a *busy* status is
+    trusted, so a stale pid from a finished run is never signalled."""
+    if not apply_busy():
+        return
+    try:
+        pid = int(read_update_status().get("pid"))
+        if pid > 1:
+            os.kill(pid, signal.SIGTERM)
+    except (TypeError, ValueError, OSError):
+        pass
 
 
 def git(*args):
@@ -481,11 +517,12 @@ def render_updates(confirm=False):
     cls = (
         "ok"
         if state == "success"
-        else ("bad" if state in ("rolled-back", "failed") else "warn")
+        else ("bad" if state in ("rolled-back", "failed", "aborted") else "warn")
     )
+    pid = f" · pid {st['pid']}" if apply_busy() and str(st.get("pid", "")).isdigit() else ""
     status = (
         f'<div class="panel"><p class="ptitle">Status</p><b class="{cls}">{html.escape(state)}</b> '
-        f'<span class="label">{html.escape(st.get("detail", ""))}</span></div>'
+        f'<span class="label">{html.escape(st.get("detail", ""))}{pid}</span></div>'
     )
     if inc is None:
         listing = '<p class="label">could not reach origin (no network or no git checkout)</p>'
@@ -493,7 +530,16 @@ def render_updates(confirm=False):
         listing = "<p>up to date</p>"
     else:
         listing = "<pre>" + html.escape("\n".join(inc)) + "</pre>"
-    if not update_token():
+    if kill_active():
+        # re-enabling is the privileged direction: token + CSRF (see do_update_kill)
+        action = (
+            '<form method="post" action="/update-kill"><p class="bad"><b>&#9940; UPDATES DISABLED '
+            '(kill switch)</b></p><input type="hidden" name="action" value="disarm">'
+            f'<input type="hidden" name="csrf" value="{csrf_issue()}">'
+            '<input type="password" name="token" placeholder="update token" autocomplete="off" required>'
+            '<button class="btn logs" type="submit">Re-enable updates</button></form>'
+        )
+    elif not update_token():
         action = '<p class="label">updates disabled: UPDATE_TOKEN is not set</p>'
     elif apply_busy():
         action = '<p class="label">update in progress</p>'
@@ -508,6 +554,14 @@ def render_updates(confirm=False):
         )
     else:
         action = '<a class="btn open" href="/?tab=updates&amp;confirm=1">Pull &amp; apply</a>'
+    if not kill_active():
+        # arming is always safe (it only disables): CSRF only, no token
+        action += (
+            '<form method="post" action="/update-kill" style="margin-top:var(--s2)">'
+            '<input type="hidden" name="action" value="arm">'
+            f'<input type="hidden" name="csrf" value="{csrf_issue()}">'
+            '<button class="btn logs" type="submit">&#9940; Kill switch: disable updates</button></form>'
+        )
     return (
         HEAD.format(title="Phone Updates")
         + '<a class="back" href="/">&larr; dashboard</a>'
@@ -583,7 +637,36 @@ class H(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(out)
 
+    def do_update_kill(self):
+        """Arm/disarm the kill switch. Asymmetric on purpose: ARMING only ever
+        disables the updater, so CSRF alone suffices (anyone on the tailnet can
+        hit stop). DISARMING re-enables remote code execution, so it needs the
+        UPDATE_TOKEN too. Both checks always run (uniform 403)."""
+        f = read_post(self)
+
+        def field(k):
+            return (f.get(k) or [""])[0]
+
+        csrf = csrf_consume(field("csrf"))
+        arm = field("action") == "arm"
+        # anything but an explicit "arm" is treated as the privileged disarm
+        ok = csrf and (arm or token_ok(field("token")))
+        if not ok:
+            time.sleep(1)
+            return self.reply(403, "forbidden")
+        if arm:
+            set_kill(True)
+            stop_running_apply()
+        else:
+            set_kill(False)
+        self.send_response(303)
+        self.send_header("Location", "/?tab=updates")
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
     def do_update(self):
+        if kill_active():  # first, before any auth work or spawn
+            return self.reply(403, "updates disabled (kill switch)")
         f = read_post(self)
 
         def field(k):
@@ -610,6 +693,8 @@ class H(http.server.BaseHTTPRequestHandler):
         path = urlparse(self.path).path
         if path == "/update":
             return self.do_update()
+        if path == "/update-kill":
+            return self.do_update_kill()
         if path == "/charge":
             # CSRF only (not the full token+confirm of /update): the battery
             # toggle is a low-impact local policy flip, but it IS a mutating
