@@ -1378,6 +1378,26 @@ def test_compare_under_the_row_floor_becomes_a_point_keeping_every_side():
     assert out[0]["bullets"] == ["a vs b", "c vs d", "e"]
 
 
+def test_compare_with_row_labels_in_the_left_cell_is_regrouped_as_a_point():
+    """User report 2026-12-13: "Winter 1 vs Winter 2" came back with labels on
+    the left ("Trigger" twice) and both eras stacked on the right."""
+    rows = [["Trigger", "Failed grand promises"], ["Trigger", "Expert-system limits"],
+            ["Casualty", "Basic research grants"], ["Casualty", "Commercial AI firms"],
+            ["Revival path", "Rule-based systems"], ["Revival path", "Statistical learning"]]
+    out = normalise_slides([_compare(rows)])
+    assert out[0]["type"] == "point"
+    assert out[0]["bullets"] == [
+        "Trigger: Failed grand promises vs Expert-system limits",
+        "Casualty: Basic research grants vs Commercial AI firms",
+        "Revival path: Rule-based systems vs Statistical learning",
+    ]
+
+
+def test_a_real_compare_with_distinct_points_is_untouched():
+    rows = [["Grants", "Firms"], ["Promises", "Limits"], ["Rules", "Statistics"], ["Labs", "Startups"]]
+    assert normalise_slides([_compare(rows)])[0]["rows"] == rows
+
+
 def test_a_blank_side_does_not_count_toward_the_compare_floor():
     full = [[f"old {i}", f"new {i}"] for i in range(4)]
     out = normalise_slides([_compare(full + [["only left", ""]])])

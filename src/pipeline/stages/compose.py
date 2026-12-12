@@ -458,9 +458,10 @@ going over means text gets cut:
               label names its step, never just "1", "2".
 - "compare":  headline <= 45, "left_title" and "right_title" <= 22 each,
               <<COMPARE_ROWS_MIN>>-<<COMPARE_ROWS>> "rows" as [left <= 40, right <= 40],
-              none blank. A genuine
-              A-vs-B: before and after, old and new. Not a
-              label/value table - that is "facts".
+              none blank. Each row is ONE point: left is what "left_title"
+              says, right what "right_title" says. Never a row label in
+              the left cell. A genuine A-vs-B: before and after, old and
+              new. Fewer than <<COMPARE_ROWS_MIN>> real points? Use "point".
 - "quote":    headline <= 40, "quote" <= 180, "attribution" <= 40. Only when
               the brief contains an actual quoted statement. Never fabricate
               or paraphrase one into quotation marks.
@@ -1328,13 +1329,24 @@ def _point_if_misfit(entry: dict) -> dict | None:
     elif entry["type"] == "compare":
         # Mandatory floor: _MIN_COMPARE_ROWS rows with BOTH sides filled.
         rows = [r for r in entry.get("rows", []) if r[0] and r[1]]
-        if len(rows) >= _MIN_COMPARE_ROWS:
+        lefts = [r[0].casefold() for r in rows]
+        labelled = len(set(lefts)) < len(lefts)
+        if len(rows) >= _MIN_COMPARE_ROWS and not labelled:
             entry["rows"] = rows
             return entry
-        log.info("compare %r has %d complete rows (< %d): shown as a point",
-                 entry["headline"], len(rows), _MIN_COMPARE_ROWS)
-        bullets = [f"{r[0]} vs {r[1]}" if r[0] and r[1] else r[0] or r[1]
-                   for r in entry.get("rows", [])]
+        log.info("compare %r has %d complete rows (floor %d), labelled=%s: shown as a point",
+                 entry["headline"], len(rows), _MIN_COMPARE_ROWS, labelled)
+        if labelled:
+            # A repeated left cell is a row label, not side A: the model wrote
+            # ["Trigger", <side A>], ["Trigger", <side B>] (user report
+            # 2026-12-13, "Winter 1 vs Winter 2"). Regroup by label.
+            groups: dict[str, list[str]] = {}
+            for left, right in rows:
+                groups.setdefault(left, []).append(right)
+            bullets = [f"{label}: {' vs '.join(values)}" for label, values in groups.items()]
+        else:
+            bullets = [f"{r[0]} vs {r[1]}" if r[0] and r[1] else r[0] or r[1]
+                       for r in entry.get("rows", [])]
     else:
         return entry
     bullets = [b for b in bullets if b]

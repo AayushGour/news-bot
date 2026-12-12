@@ -352,7 +352,7 @@ async def test_rewrite_caption_empty_and_retryforever(fake_llm):
 
 
 # --- compose must be untouched by the alias (first-compose prompt byte-identical) ---
-FIRST_COMPOSE_FINGERPRINT = "c92d83f1de588be33843d08c7f6c77a785d0386f87be6b7f9c5bfef6e7c5ea4d"
+FIRST_COMPOSE_FINGERPRINT = "6855c1e81721000d30b2df45c1a17b0f98a438a98f1a37e3518c3429deb81c5a"
 
 
 async def test_first_compose_prompt_fingerprint_unchanged(fake_llm):
