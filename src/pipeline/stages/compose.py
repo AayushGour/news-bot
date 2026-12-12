@@ -17,7 +17,6 @@ import logging
 import re
 import secrets
 import sys
-from functools import partial
 
 from ..budget import (
     CHARS_PER_TOKEN,
@@ -506,7 +505,7 @@ going over means text gets cut:
               as long as "columns", none blank.
 - "lists":    headline <= 45, "left_title"/"right_title" <= 22 name two
               groups, "left" and "right" each <<LISTS_ITEMS_MIN>>-<<LISTS_ITEMS>>
-              items <= 30; the two lengths may differ.
+              items <= 30; lengths may differ. A longer side? Use "point".
 - "quote":    headline <= 40, "quote" <= 180, "attribution" <= 40. Only when
               the brief contains an actual quoted statement. Never fabricate
               or paraphrase one into quotation marks.
@@ -560,7 +559,8 @@ Reach for the richer types whenever they explain better than prose does:
   or more events? Use "flow".
 - Two options, two eras, two companies, before and after? Use "compare".
 - Picking a table, by the shape of the material:
-  "facts" describes ONE thing (specs, versions); not two subjects.
+  "facts" gives several label -> value details about ONE thing (specs,
+  versions); not two subjects.
   "compare" sets A against B point by point; each row says one thing per
   side, so never a criterion in the left cell.
   "matrix" scores 2-3 subjects on the SAME criteria (status, cost, trigger);
@@ -1307,18 +1307,43 @@ def _clean_row(row) -> list | None:
 
 def _clean_cell(value) -> str:
     """One grid cell as text. Never dropped: a blank criterion head is legal, and
-    removing it would slide every other header one column left."""
-    return str(value).strip()
+    removing it would slide every other header one column left. None and objects
+    read as text the way bullets do (never "None" or a dict repr)."""
+    return "" if value is None else _clean_text_item(value) or ""
 
 
-def _clean_wide_row(row, width: int | None) -> list | None:
-    """A matrix row: exactly ``width`` cells (any 2+ when the header is unusable and
-    the slide is about to become a point), none blank. Anything else is malformed
-    (a short row would shift cells under the wrong subject; a long one has no head)."""
-    if not isinstance(row, (list, tuple)) or len(row) < 2 or (width and len(row) != width):
-        return None
-    cells = [_clean_cell(c) for c in row]
-    return cells if all(cells) else None
+#: Hard backstop on one matrix cell (editorial). The prompt asks for <= 30; this is
+#: ~2.5x that, so a slight overrun reaches the renderer's shrink pass untouched and
+#: only a runaway cell is cut (at a word boundary, with an ellipsis).
+MATRIX_CELL_MAX_CHARS = 80
+
+
+def _clip(text: str, limit: int) -> str:
+    if len(text) <= limit:
+        return text
+    head = text[: limit - 1]
+    return (head.rsplit(None, 1)[0] if " " in head else head).rstrip() + "…"
+
+
+def _loose_row(row) -> list | None:
+    """A matrix row as a list of clipped cells, whatever the model sent: a list, or
+    anything else as one cell (an object's values are joined by _clean_text_item). None when it carries no text at all. Width
+    and blank cells are judged later, once the header is known."""
+    cells = row if isinstance(row, (list, tuple)) else [row]
+    cleaned = [_clip(_clean_cell(c), MATRIX_CELL_MAX_CHARS) for c in cells]
+    return cleaned if any(cleaned) else None
+
+
+def _matrix_bullet(columns: list, row: list) -> str:
+    """One matrix row as a point bullet: "criterion: head a; head b" (or "a vs b" when
+    the row does not line up with the header)."""
+    label, cells = row[0], [c for c in row[1:] if c]
+    if len(columns) == len(row) and all(columns[1:]):
+        cells = [f"{head} {cell}" for head, cell in zip(columns[1:], row[1:]) if cell]
+        joined = "; ".join(cells)
+    else:
+        joined = " vs ".join(cells)
+    return f"{label}: {joined}" if label and joined else label or joined
 
 
 def _clean_step(step) -> dict | None:
@@ -1394,28 +1419,14 @@ _RECEIVED_COUNT_KEY = "_received_count"
 _NUMBER_LABEL = re.compile(r"(step\s*)?\d{1,2}[.):]?", re.IGNORECASE)
 
 
-#: Longest cell a column heading can be: a header row is short labels, never prose
-#: (editorial; a data row this short and Title-case with no digit looks like one too).
-_HEADER_CELL_MAX_CHARS = 20
-
-
-def _headerish(row: list) -> bool:
-    if row[0].casefold() == row[1].casefold():
-        return False  # a value that repeats its label is a data slip, not a header
-    return all(len(c) <= _HEADER_CELL_MAX_CHARS and c.istitle() and not any(ch.isdigit() for ch in c)
-               for c in row)
-
-
 def _without_header_row(rows: list, left_title: str, right_title: str) -> list:
-    """``rows`` minus a first row that is only column headings: one that repeats a
-    column title, or the lone header-looking row in a table whose data rows are not
-    (["Parameters", "Count"] over ["GPT-4", "1.8T"]). A table where every row looks
-    like that (["Owner", "Google"], ["Founder", "Larry"]) is data and is left alone."""
+    """``rows`` minus a first row that repeats a column title (["Package", "Fixed in"]
+    under those titles). Only that: whether a row "looks like" a header cannot be told
+    from data (["Developer", "Google"] is a real fact), so nothing else is dropped."""
     if not rows:
         return rows
     titles = (left_title.casefold(), right_title.casefold())
-    repeats_title = any(t and cell.casefold() == t for cell, t in zip(rows[0], titles))
-    if repeats_title or (_headerish(rows[0]) and not any(_headerish(r) for r in rows[1:])):
+    if any(t and cell.casefold() == t for cell, t in zip(rows[0], titles)):
         log.info("facts: dropped header row %r", rows[0])
         return rows[1:]
     return rows
@@ -1442,24 +1453,24 @@ def _point_if_misfit(entry: dict) -> dict | None:
                    for r in body]
     elif entry["type"] == MATRIX_TYPE:
         columns, rows = entry.get("columns", []), entry.get("rows", [])
-        if len(columns) >= MATRIX_MIN_COLS and all(columns[1:]) and len(rows) >= _MIN_MATRIX_ROWS:
+        if (MATRIX_MIN_COLS <= len(columns) <= MATRIX_MAX_COLS and all(columns[1:])
+                and len(rows) >= _MIN_MATRIX_ROWS
+                and all(len(r) == len(columns) and all(r) for r in rows)):
             return entry
-        log.info("matrix %r has %d columns, %d complete rows (floor %d): shown as a point",
+        log.info("matrix %r has %d columns, %d rows (floor %d): shown as a point",
                  entry["headline"], len(columns), len(rows), _MIN_MATRIX_ROWS)
-        bullets = [
-            f"{r[0]}: " + ("; ".join(f"{head} {cell}" for head, cell in zip(columns[1:], r[1:]))
-                           if len(columns) == len(r) else " / ".join(r[1:]))
-            for r in rows
-        ]
+        bullets = [_matrix_bullet(columns, r) for r in rows]
     elif entry["type"] == LISTS_TYPE:
         left, right = entry.get("left", []), entry.get("right", [])
         titles = (entry.get("left_title", ""), entry.get("right_title", ""))
-        if all(titles) and min(len(left), len(right)) >= _MIN_LISTS_ITEMS:
+        most = MAX_BODY_ITEMS[(LISTS_TYPE, "left")]
+        if all(titles) and _MIN_LISTS_ITEMS <= min(len(left), len(right)) and max(len(left), len(right)) <= most:
             return entry
-        log.info("lists %r has %d + %d items (floor %d each), titles %s: shown as a point",
-                 entry["headline"], len(left), len(right), _MIN_LISTS_ITEMS, titles)
-        bullets = [f"{title}: {item}" if title else item
-                   for title, items in zip(titles, (left, right)) for item in items]
+        log.info("lists %r has %d + %d items (%d-%d each), titles %s: shown as a point",
+                 entry["headline"], len(left), len(right), _MIN_LISTS_ITEMS, most, titles)
+        # One bullet per side, so no item is lost to the point's own bullet cap.
+        bullets = [f"{title}: {'; '.join(items)}" if title else "; ".join(items)
+                   for title, items in zip(titles, (left, right)) if items]
     elif entry["type"] == "compare":
         # Mandatory floor: _MIN_COMPARE_ROWS rows with BOTH sides filled.
         rows = [r for r in entry.get("rows", []) if r[0] and r[1]]
@@ -1562,16 +1573,22 @@ def normalise_slides(slides: list[dict], images: list[dict] | None = None) -> li
                 "label": str(slide["stat"].get("label", "")),
             }
         clean_row = _clean_row
-        if kind == MATRIX_TYPE and isinstance(slide.get("columns"), list):
-            # The header decides the row width, so it is cleaned first.
-            columns = _cap_items(kind, "columns", slide["columns"],
-                                 _cap_for(kind, "columns"), _clean_cell)
-            entry["columns"] = columns
-            usable = len(columns) >= MATRIX_MIN_COLS and all(columns[1:])
-            clean_row = partial(_clean_wide_row, width=len(columns) if usable else None)
+        width = 0  # a matrix's usable header fixes its row width; 0 = no usable header
+        if kind == MATRIX_TYPE:
+            # Rows are cleaned loosely and judged against the header afterwards, so a
+            # matrix that cannot be used still reaches the point fallback with its text.
+            clean_row = _loose_row
+            if isinstance(slide.get("columns"), list):
+                columns = [_clean_cell(c) for c in slide["columns"]]
+                entry["columns"] = columns
+                if MATRIX_MIN_COLS <= len(columns) <= MATRIX_MAX_COLS and all(columns[1:]):
+                    width = len(columns)
         if slide.get("rows"):
             cap = _cap_for(kind, "rows")
             rows = _cap_items(kind, "rows", slide["rows"], cap, clean_row)
+            if width:  # keep the well-formed rows if enough remain, else all, for the point
+                whole = [r for r in rows if len(r) == width and all(r)]
+                rows = whole if len(whole) >= _MIN_MATRIX_ROWS else rows
             if rows:
                 entry["rows"] = rows
             if _HEADLINE_ITEM_FIELD.get(kind) == "rows":
@@ -1627,8 +1644,9 @@ def normalise_slides(slides: list[dict], images: list[dict] | None = None) -> li
             entry["stars"] = slide["stars"]
         for side in ("left", "right"):
             if kind == LISTS_TYPE and slide.get(side):
-                entry[side] = _cap_items(kind, side, slide[side], _cap_for(kind, side),
-                                         _clean_text_item)
+                # Not capped: a side over its limit becomes a point that keeps every item.
+                items = slide[side] if isinstance(slide[side], list) else [slide[side]]
+                entry[side] = [t for t in map(_clean_text_item, items) if t]
                 if _HEADLINE_ITEM_FIELD.get(kind) == side:
                     entry[_RECEIVED_COUNT_KEY] = len(slide[side])
         if slide.get("links"):

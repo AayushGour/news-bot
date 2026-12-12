@@ -93,16 +93,19 @@ def test_lists_keep_independent_lengths():
     assert out["type"] == "lists" and len(out["left"]) == 4 and len(out["right"]) == 2
 
 
-def test_lists_cap_each_side():
+def test_lists_at_the_cap_are_kept_and_over_it_become_a_point_with_every_item():
     cap = MAX_BODY_ITEMS[("lists", "left")]
-    out = _one(_lists([f"l{i}" for i in range(cap + 4)], [f"r{i}" for i in range(cap + 4)]))
-    assert len(out["left"]) == len(out["right"]) == cap
+    at = _one(_lists([f"l{i}" for i in range(cap)], ["x", "y"]))
+    assert at["type"] == "lists" and len(at["left"]) == cap
+    over = _one(_lists([f"l{i}" for i in range(cap + 1)], ["x", "y"]))
+    assert over["type"] == "point"
+    assert over["bullets"] == ["Hit: " + "; ".join(f"l{i}" for i in range(cap + 1)), "Safe: x; y"]
 
 
 def test_a_lists_side_under_the_floor_becomes_a_point():
     out = _one(_lists(["a", "b", "c"], ["x"]))
     assert out["type"] == "point"
-    assert out["bullets"] == ["Hit: a", "Hit: b", "Hit: c", "Safe: x"]
+    assert out["bullets"] == ["Hit: a; b; c", "Safe: x"]
 
 
 def test_lists_without_a_title_become_a_point():
@@ -127,10 +130,14 @@ def test_a_facts_header_row_that_repeats_the_titles_is_dropped():
     assert out["rows"] == [["openssl", "3.0.2"], ["curl", "8.1"]]
 
 
-def test_a_lone_header_looking_first_row_is_dropped():
-    out = _one(_facts([["Parameters", "Count"], ["GPT-4", "1.8T"], ["Llama", "70B"]],
-                      left_title="Model", right_title="Size"))
-    assert out["rows"] == [["GPT-4", "1.8T"], ["Llama", "70B"]]
+def test_a_real_fact_that_looks_like_a_label_is_never_dropped_as_a_header():
+    rows = [["Developer", "Google"], ["Parameters", "70B"], ["Released", "2024"]]
+    assert _one(_facts(rows, left_title="Model", right_title="Size"))["rows"] == rows
+    rows = [["Status", "Patched"], ["CVE-2026-1", "9.9"], ["CVE-2026-2", "7.5"]]
+    assert _one(_facts(rows, left_title="Item", right_title="Value"))["rows"] == rows
+    rows = [["License", "Apache"], ["Stars", "12k"]]
+    out = _one(_facts(rows, left_title="Item", right_title="Value"))
+    assert out["type"] == "facts" and out["rows"] == rows
 
 
 def test_a_table_whose_rows_all_look_like_labels_is_data_not_a_header():
@@ -138,17 +145,58 @@ def test_a_table_whose_rows_all_look_like_labels_is_data_not_a_header():
     assert _one(_facts(rows, left_title="Fact", right_title="Value"))["rows"] == rows
 
 
-def test_a_header_with_digits_or_a_long_cell_is_not_a_header():
-    rows = [["Version", "2.0"], ["Owner", "Google"], ["GPT-4", "1.8T"]]
-    assert _one(_facts(rows, left_title="A", right_title="B"))["rows"] == rows
-    long = [["A Remarkably Long Heading Here", "Count"], ["GPT-4", "1.8T"], ["Llama", "70B"]]
-    assert _one(_facts(long, left_title="A", right_title="B"))["rows"] == long
-
-
 def test_the_header_row_is_never_a_bullet_when_the_table_falls_back_to_a_point():
     out = _one(_facts([["Package", "Fixed in"], ["openssl", "3.0.2"]],
                       left_title="Package", right_title="Fixed in"))
     assert out["type"] == "point" and out["bullets"] == ["openssl: 3.0.2"]
+
+
+def test_a_matrix_with_too_many_columns_falls_back_to_a_point_not_nothing():
+    cols = ["", "A", "B", "C", "D"]
+    out = _one(_matrix([[f"c{i}", "1", "2", "3", "4"] for i in range(3)], columns=cols))
+    assert out["type"] == "point"
+    assert out["bullets"][0] == "c0: A 1; B 2; C 3; D 4"
+
+
+def test_matrix_cells_that_are_none_or_objects_read_as_text_or_blank():
+    rows = [["x", None, "b"], ["y", {"k": 1}, "b"], ["z", "c", "d"], ["w", "e", "f"]]
+    out = _one(_matrix(rows))
+    assert out["rows"] == [["y", "1", "b"], ["z", "c", "d"], ["w", "e", "f"]]
+    assert "None" not in str(out)
+
+
+def test_a_matrix_without_columns_keeps_every_cell_in_its_point():
+    slide = _matrix([["a", "1", "2", "3"], ["b", "4", "5", "6"]])
+    del slide["columns"]
+    out = _one(slide)
+    assert out["type"] == "point" and out["bullets"] == ["a: 1 vs 2 vs 3", "b: 4 vs 5 vs 6"]
+
+
+def test_a_ragged_matrix_keeps_its_text_as_a_point():
+    rows = [["a", "1", "2"], ["b", "3"], ["c", "4", "5", "6"]]  # only one row fits the header
+    out = _one(_matrix(rows))
+    assert out["type"] == "point"
+    assert out["bullets"] == ["a: 2011 1; 2026 2", "b: 3", "c: 4 vs 5 vs 6"]
+
+
+def test_matrix_rows_that_are_not_lists_are_recovered_as_text():
+    out = _one(_matrix(["Speed: fast vs slow", {"k": "Cost", "v": "low"}, ["Size", "S", "L"]]))
+    assert out["type"] == "point"
+    assert out["bullets"] == ["Speed: fast vs slow", "Cost: low", "Size: 2011 S; 2026 L"]
+
+
+def test_a_matrix_with_nothing_recoverable_is_dropped():
+    assert normalise_slides([_matrix([None, "", [" ", ""]])]) == []
+
+
+def test_a_runaway_matrix_cell_is_clipped_but_a_slight_overrun_is_left_alone():
+    from pipeline.stages.compose import MATRIX_CELL_MAX_CHARS
+
+    slight = "word " * 8  # over the prompt's 30, under the backstop
+    runaway = "word " * 60
+    out = _one(_matrix([["a", slight.strip(), "x"], ["b", runaway, "x"], ["c", "y", "x"]]))
+    assert out["rows"][0][1] == slight.strip()
+    assert len(out["rows"][1][1]) <= MATRIX_CELL_MAX_CHARS and out["rows"][1][1].endswith("…")
 
 
 # ------------------------------------------------- trim, quality, kickers

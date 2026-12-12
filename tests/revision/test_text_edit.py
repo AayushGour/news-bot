@@ -353,7 +353,7 @@ async def test_rewrite_caption_empty_and_retryforever(fake_llm):
 
 # --- compose must be untouched by the alias (first-compose prompt byte-identical) ---
 # Re-pinned deliberately in T408: matrix + lists prompt text and schema arms.
-FIRST_COMPOSE_FINGERPRINT = "56b7dcee36eb9342b38ae84b3dbcdc6d299393035495699340a6842c83967c19"
+FIRST_COMPOSE_FINGERPRINT = "78b5e79f8a1f52b89b55a5cca58d97d2a6199634b0d2ba8a7323c569808c65d3"
 
 
 async def test_first_compose_prompt_fingerprint_unchanged(fake_llm):
