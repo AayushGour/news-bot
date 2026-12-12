@@ -1154,7 +1154,7 @@ def test_trim_caption_prose_preserves_the_hook_line_break():
 def test_trim_caption_prose_hard_cuts_a_single_runaway_sentence():
     """No sentence boundary within the limit: hard-cut at a word boundary and
     mark it, rather than emit prose that busts the band."""
-    tokens = [f"token{i:03d}" for i in range(100)]  # distinct, no punctuation
+    tokens = [f"token{i:03d}" for i in range(400)]  # distinct, no punctuation
     out = trim_caption_prose(" ".join(tokens))
     assert len(out) <= MAX_CAPTION_CHARS
     assert out.endswith("…")

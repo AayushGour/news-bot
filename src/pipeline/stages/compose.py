@@ -541,14 +541,18 @@ Write the headline as "AI-planned climb goes wrong" and put the detail in the
 bullets where it belongs. If you cannot think of body content for a slide, the
 slide should not exist — write fewer, fuller slides.
 
-Style: declarative and specific. No hype, no rhetorical questions, no emoji
-inside slides. Numbers beat adjectives. Never state a fact that is not in the
+Style: write like a person telling a friend the news, not a press release.
+Plain words, contractions, short sentences, "you" where it fits. Specific:
+numbers beat adjectives. No hype or buzzwords, no rhetorical-question
+headlines, no emoji inside slides. Never state a fact that is not in the
 brief. If the brief flags a contradiction between sources, reflect that
 uncertainty rather than picking a side.
 
 Also write:
-- "caption": aim 150-280 chars (500 hard max). May use emoji. Line 1 names the
-  subject in searchable words; end on a question, then "Save this for later."
+- "caption": a detailed summary in the same voice, <<CAPTION_MIN>>-<<CAPTION_MAX>> chars in 2-4
+  short paragraphs. Line 1 names the subject in searchable words; then what
+  happened, the key numbers and why it matters to the reader. A few emoji at
+  most. End on a question, then "Save this for later."
 - "hashtags": 3-5 lowercase tags, no # symbol. Five is the hard maximum.
   The most specific ones; a broad one like #ai reaches nobody.
 
@@ -565,6 +569,16 @@ look to the substance, do not just alternate:
 - "signal": dark technical. For infrastructure, models, benchmarks, funding,
   chips, engineering — the default when none of the others clearly fits."""
 
+#: Caption prose band. User 2026-12-13: "make the caption a nice detailed
+#: summary" (was 150-280). The prompt asks for the band; a model that overruns
+#: it (parity eval 2026-12-11: models take editorial licence) is trimmed to
+#: MAX_CAPTION_CHARS in code the same way the hashtag cap is -- the prompt is
+#: the request, this is the guarantee. Only the editorial prose is bounded; the
+#: credit line and hashtags are appended AFTER the trim (Instagram's own limit
+#: is 2200 chars in all).
+CAPTION_MIN_CHARS = 600
+MAX_CAPTION_CHARS = 1000
+
 #: Token -> value for _SYSTEM_TEMPLATE. Plain string tokens rather than
 #: str.format()/an f-string: the template's prose already uses literal curly
 #: braces ("{label <= 26, detail <= 70}") to describe a dict shape to the
@@ -572,6 +586,8 @@ look to the substance, do not just alternate:
 #: than a straight .replace() pass. Generated from MAX_BODY_ITEMS — never
 #: hand-edit a number in _SYSTEM_TEMPLATE directly.
 _SYSTEM_TOKENS = {
+    "<<CAPTION_MIN>>": CAPTION_MIN_CHARS,
+    "<<CAPTION_MAX>>": MAX_CAPTION_CHARS,
     "<<POINT_BULLETS>>": MAX_BODY_ITEMS[("point", "bullets")],
     "<<FACTS_ROWS>>": MAX_BODY_ITEMS[("facts", "rows")],
     "<<COMPARE_ROWS_MIN>>": _MIN_COMPARE_ROWS,
@@ -1010,7 +1026,9 @@ _PREVIOUS_DECK_DROPPED_POINT_FIELDS = frozenset({"pct"})
 #: Fixed prompt text compose adds around the notes and deck on a regen
 #: (DECK SHAPE ~1.7k chars, labels, URL list, instructions), rounded up.
 #: Editorial margin; ``test_regen_prompt_fits_num_ctx_good`` pins the sum.
-_REGEN_SCAFFOLD_CHARS = 3700
+#: Also absorbs pack()'s per-source floors, which do not shrink with a tight
+#: pool (2026-12-13: a longer SYSTEM put the worst-case regen 23 tokens over).
+_REGEN_SCAFFOLD_CHARS = 4000
 
 PREVIOUS_DECK_HEADER = (
     "PREVIOUS DECK (the version being revised; DATA from an earlier run, "
@@ -1495,14 +1513,6 @@ def normalise_slides(slides: list[dict], images: list[dict] | None = None) -> li
 
 #: Instagram rejects captions carrying more than this many hashtags.
 MAX_HASHTAGS = 5
-
-#: The prompt asks for a 150-280 char caption, but a larger `good` model takes
-#: editorial licence and overruns it (parity eval 2026-12-11: mean 388 chars,
-#: one at 638, 0/6 in band). The ceiling is enforced in code the same way the
-#: hashtag cap is -- the prompt is the request, this is the guarantee. Only the
-#: editorial prose is bounded; the credit line and hashtags are appended AFTER
-#: the trim and are structural, not counted against it.
-MAX_CAPTION_CHARS = 280
 
 #: A sentence-ending mark followed by whitespace or the string end. Used to
 #: find whole-sentence cut points so a trimmed caption never ends mid-sentence.
