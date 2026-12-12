@@ -39,13 +39,18 @@ LINKS = {
     "app": (None, "telegram worker"),
     "gateway": (PORT, "this page"),
 }
-REPO = os.environ.get("NEWS_BOT_REPO") or os.path.join(os.path.expanduser("~"), "news-bot")
+REPO = os.environ.get("NEWS_BOT_REPO") or os.path.join(
+    os.path.expanduser("~"), "news-bot"
+)
 CACHE = os.path.join(os.path.expanduser("~"), ".cache")
 STATUS_FILE = os.path.join(CACHE, "update-status.json")
 APPLY_COPY = os.path.join(CACHE, "apply-update.run.sh")
 APPLY_LOG = os.path.join(CACHE, "apply-update.log")
 CSRF_TTL = 600  # seconds a rendered form stays valid
 FETCH_EVERY = 30  # seconds between read-only `git fetch`es (page polls every 5s)
+# Must match the in-progress state strings apply-update.sh writes to the status
+# file (see its status() calls). Renaming a state there without updating this
+# tuple silently breaks the "an update is already running" (409) guard.
 BUSY_STATES = ("starting", "fetching", "syncing", "restarting", "health-checking")
 BUSY_MAX_AGE = 600  # a stale busy status (crashed apply) stops blocking after this
 MAX_POST = 4096
@@ -97,6 +102,19 @@ def csrf_consume(t):
     return exp >= time.time()
 
 
+def read_post(h):
+    """Parse a POST body, clamping Content-Length to [0, MAX_POST]. A negative or
+    non-integer length must never reach rfile.read() — a negative reads unbounded
+    on this single-threaded server (a no-auth memory/DoS lever). Module-level so
+    the handler stand-in in the tests exercises this same path."""
+    try:
+        n = int(h.headers.get("Content-Length") or 0)
+    except ValueError:
+        n = 0
+    n = max(0, min(n, MAX_POST))
+    return parse_qs(h.rfile.read(n).decode(errors="replace"))
+
+
 def git(*args):
     try:
         r = subprocess.run(
@@ -127,26 +145,36 @@ def read_update_status():
 
 def apply_busy():
     st = read_update_status()
-    return st.get("state") in BUSY_STATES and time.time() - st.get("ts", 0) < BUSY_MAX_AGE
+    return (
+        st.get("state") in BUSY_STATES and time.time() - st.get("ts", 0) < BUSY_MAX_AGE
+    )
 
 
 def write_status(state, detail=""):
     os.makedirs(CACHE, exist_ok=True)
     with open(STATUS_FILE, "w") as f:
-        json.dump({"state": state, "step": "", "detail": detail, "ts": int(time.time())}, f)
+        json.dump(
+            {"state": state, "step": "", "detail": detail, "ts": int(time.time())}, f
+        )
 
 
 def spawn_apply():
     """Copy the script aside (a pull may overwrite the original mid-run) and run
     the copy fully detached — it restarts this very process."""
     write_status("starting")
-    shutil.copyfile(os.path.join(os.path.dirname(os.path.abspath(__file__)), "apply-update.sh"), APPLY_COPY)
+    shutil.copyfile(
+        os.path.join(os.path.dirname(os.path.abspath(__file__)), "apply-update.sh"),
+        APPLY_COPY,
+    )
     os.chmod(APPLY_COPY, 0o700)
     log = open(APPLY_LOG, "ab")
     subprocess.Popen(
         ["bash", APPLY_COPY],
-        stdin=subprocess.DEVNULL, stdout=log, stderr=log,
-        start_new_session=True, env={**os.environ, "UPDATE_REF": update_ref(), "REPO": REPO},
+        stdin=subprocess.DEVNULL,
+        stdout=log,
+        stderr=log,
+        start_new_session=True,
+        env={**os.environ, "UPDATE_REF": update_ref(), "REPO": REPO},
     )
 
 
@@ -361,6 +389,7 @@ def meter(label, used, total, unit="GB"):
 
 
 def render_index(host):
+    host = html.escape(host)  # from the Host header: escape once, used in links below
     cores = cpu_per_core()
     mi = meminfo()
     la = loadavg()
@@ -421,7 +450,7 @@ def render_index(host):
         HEAD.format(title="Phone Server Gateway")
         + '<div class="top"><h1>Phone Gateway</h1>'
         + '<span class="live"><i></i>live · 5s</span></div>'
-        + f'<p class="sub">telegram-automation · {html.escape(host)}</p>'
+        + f'<p class="sub">telegram-automation · {host}</p>'
         + '<div class="row2">'
         + f'<div class="panel"><p class="ptitle">System</p><div class="meters">{meters}</div>'
         + '<p class="ptitle" style="margin:var(--s3) 0 0;text-transform:none;letter-spacing:0">'
@@ -431,7 +460,8 @@ def render_index(host):
         + "</div>"
         + '<div class="panel cap"><div><p class="ptitle" style="margin:0">Battery</p>'
         + f"<b>{'FULL CHARGE' if os.path.exists(charge_flag()) else 'CAPPED @80%'}</b></div>"
-        + '<form method="post" action="/charge"><button class="btn logs" type="submit">'
+        + f'<form method="post" action="/charge"><input type="hidden" name="csrf" value="{csrf_issue()}">'
+        + '<button class="btn logs" type="submit">'
         + f"{'Cap at 80%' if os.path.exists(charge_flag()) else 'Allow 100%'}</button></form></div>"
         + '<div class="panel cap"><div><p class="ptitle" style="margin:0">Code</p>'
         + '<b>Updates</b></div><a class="btn logs" href="/?tab=updates">Open</a></div>'
@@ -448,7 +478,11 @@ def render_updates(confirm=False):
     cur, inc = incoming_commits()
     st = read_update_status()
     state = st.get("state", "idle")
-    cls = "ok" if state == "success" else ("bad" if state in ("rolled-back", "failed") else "warn")
+    cls = (
+        "ok"
+        if state == "success"
+        else ("bad" if state in ("rolled-back", "failed") else "warn")
+    )
     status = (
         f'<div class="panel"><p class="ptitle">Status</p><b class="{cls}">{html.escape(state)}</b> '
         f'<span class="label">{html.escape(st.get("detail", ""))}</span></div>'
@@ -550,14 +584,17 @@ class H(http.server.BaseHTTPRequestHandler):
         self.wfile.write(out)
 
     def do_update(self):
-        n = min(int(self.headers.get("Content-Length") or 0), MAX_POST)
-        f = parse_qs(self.rfile.read(n).decode(errors="replace"))
+        f = read_post(self)
 
         def field(k):
             return (f.get(k) or [""])[0]
 
         # every check runs, so a failure does not reveal which one failed
-        ok = [token_ok(field("token")), csrf_consume(field("csrf")), field("confirm") == "yes"]
+        ok = [
+            token_ok(field("token")),
+            csrf_consume(field("csrf")),
+            field("confirm") == "yes",
+        ]
         if not all(ok):
             time.sleep(1)  # single-threaded server: throttles token guessing
             return self.reply(403, "forbidden")
@@ -574,6 +611,15 @@ class H(http.server.BaseHTTPRequestHandler):
         if path == "/update":
             return self.do_update()
         if path == "/charge":
+            # CSRF only (not the full token+confirm of /update): the battery
+            # toggle is a low-impact local policy flip, but it IS a mutating
+            # network route, so it must not be blind-POSTable cross-site
+            # (coding-standards.md: every mutating route needs D348 auth; this
+            # is the deliberate minimum for /charge).
+            f = read_post(self)
+            if not csrf_consume((f.get("csrf") or [""])[0]):
+                time.sleep(1)
+                return self.reply(403, "forbidden")
             toggle_charge_flag()
         self.send_response(303)
         self.send_header("Location", "/")

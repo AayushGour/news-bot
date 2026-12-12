@@ -107,3 +107,23 @@ def test_spawn_detached_copy(gw, monkeypatch):
     assert calls["a"][0] == ["bash", gw.APPLY_COPY]
     assert pathlib.Path(gw.APPLY_COPY).read_text() == (ROOT / "phone/bin/apply-update.sh").read_text()
     assert gw.read_update_status()["state"] == "starting"
+
+
+def test_charge_requires_csrf(gw, monkeypatch):
+    """POST /charge is a mutating network route, so it must not be blind-POSTable
+    cross-site: no/forged CSRF -> 403 and no toggle; a valid single-use token toggles."""
+    toggled = []
+    monkeypatch.setattr(gw, "toggle_charge_flag", lambda: toggled.append(1))
+
+    bad = Fake(gw, "csrf=forged")
+    bad.path = "/charge"
+    bad.reply = lambda code, text="": bad.sent.append(code)
+    gw.H.do_POST(bad)
+    assert bad.sent == [403] and toggled == []
+
+    c = gw.csrf_issue()
+    good = Fake(gw, f"csrf={c}")
+    good.path = "/charge"
+    good.reply = lambda code, text="": good.sent.append(code)
+    gw.H.do_POST(good)
+    assert toggled == [1] and 303 in good.sent
