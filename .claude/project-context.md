@@ -2474,3 +2474,6 @@ senior-dev (apply-update.sh, gateway Updates tab + auth, health/rollback), junio
 path-ref fixes, legacy ruff debt), ux-designer (Updates-tab spec), product-engineer (de-risk spike),
 reviewer (+ mandatory security pass), tester (suite-green through moves, updater flow, verified
 how-to), PM (L coordination).
+
+### D352 — the live phone runs the OLD 45-60% charge watcher; the repo's 80/75+toggle is not yet deployed
+Clarified 2026-12-12 from the setup session. `/data/adb/charge-watch.sh` on the phone is the pre-this-session 45-60% watcher (deployed 2026-12-11). The repo's `phone/charge-watch.sh` is the new 80/75 + `$HOME/.charge-full` toggle version (T397), built-not-deployed. So the wireless updater's root-drift detection will (correctly) flag `charge-watch.sh` as pending until the user runs `sync-root-artifacts.sh` as root. The real Magisk boot script is now committed verbatim at `phone/service.d/start-telegram-stack.sh` (repo==live, drift-clean): it launches `charge-watch.sh` by path (so it runs whichever version is deployed) and `start-stack.sh` as uid u0_a124 with groups 3003,3004. Its inline "45-60% band" comment matches the live file and reconciles when the 80/75 watcher deploys. The server-stack launcher is `~/bin/start-stack.sh` (invoked by this script), NOT the Termux:Boot one.
