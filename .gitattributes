@@ -1,0 +1,46 @@
+# Normalize line endings: LF in the repo, LF on checkout everywhere.
+* text=auto eol=lf
+
+# Shell scripts MUST be LF — a CRLF shebang breaks execution on Termux
+# (the phone deploy) and inside the Docker image.
+*.sh    text eol=lf
+*.py    text eol=lf
+*.j2    text eol=lf
+*.html  text eol=lf
+*.css   text eol=lf
+*.js    text eol=lf
+*.json  text eol=lf
+*.toml  text eol=lf
+*.yml   text eol=lf
+*.yaml  text eol=lf
+*.md    text eol=lf
+*.ini   text eol=lf
+
+# Binary assets — never touched by line-ending normalization or diffed as text.
+*.png     binary
+*.jpg     binary
+*.jpeg    binary
+*.gif     binary
+*.webp    binary
+*.ico     binary
+*.woff    binary
+*.woff2   binary
+*.ttf     binary
+*.otf     binary
+*.gguf    binary
+*.onnx    binary
+*.bin     binary
+*.db      binary
+*.session binary
+
+# Linguist: keep language stats + diffs honest.
+.agents/**       linguist-vendored
+graphify-out/**  linguist-generated
+*.lock           linguist-generated -diff
+
+# Keep `git archive` lean — exclude repo scaffolding from source tarballs.
+tests/          export-ignore
+.github/        export-ignore
+.claude/        export-ignore
+.gitattributes  export-ignore
+.editorconfig   export-ignore
