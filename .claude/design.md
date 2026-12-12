@@ -639,3 +639,306 @@ Built-in: no Delete. Edited built-in adds `Reset`. Hidden shows `Unhide` instead
 6. Delete and Reset need the second tap; Keep it changes nothing; Reset only on an edited built-in; Delete only on custom.
 7. All callback_data ≤64 bytes for a 24-char name.
 8. Idle 30 min: next tap on a draft button shows the expired message and nothing is saved.
+
+
+---
+
+# Design — Phone Gateway multi-page app (`phone/bin/gateway.py`)  ·  T-TBD (PM to assign)
+
+Owner: ux-designer. Scope: `phone/bin/gateway.py` ONLY (stdlib `http.server`, :8900, Tailscale/LAN, viewed on a phone).
+Separate surface from the Mission-control doc above. Hard constraints: no frameworks/build/CDN, inline CSS, minimal vanilla JS,
+cheap to render on a weak phone. Evidence: skeleton rendered via Playwright at 390 and 1000 px (light scheme; 0 console errors
+after adding a `data:` favicon); contrast numbers computed from the real token values. Not yet built: this is a spec.
+
+## 1. Problem (current)
+One page, ad-hoc `?tab=updates`, a "Battery" and a "Code" panel wedged between metrics and services, 36px buttons, whole-page
+`location.reload()` every 5s on every page (wipes a half-typed update token on /?tab=updates; the confirm view opts out, nothing
+else does), `{{ }}`-escaped CSS because HEAD goes through `str.format`.
+
+## 2. IA + navigation
+| Page | Path | Job | Refresh |
+|---|---|---|---|
+| Dashboard | `/` | Is everything healthy right now? | 5s |
+| Updates | `/updates` | What is deployed, what is incoming, apply / kill | 5s only while apply is busy |
+| Settings | `/settings` | Flip operational switches | none |
+| Config | `/config` | Read-only view of resolved pipeline config | none |
+| (drill-down) Logs | `/logs?svc=` | Tail one service; child of Dashboard, nav keeps "Dashboard" active | 5s |
+
+Pattern: **fixed bottom tab bar on phones** (thumb reach, 4 items = ideal for bottom nav, always visible, no hamburger),
+**top bar >=720px** (same markup, CSS-only switch). Active = `aria-current="page"` + accent colour + 3px indicator (not colour
+alone: indicator + icon fill-stroke + label). Each item = icon + visible text label (no icon-only). Skip-link first.
+Same `<nav>` on every page including /logs. Back-compat: `/?tab=updates[&confirm=1]` -> 303 to `/updates[?confirm=1]`.
+Moved actions: Battery toggle -> Settings. "Code -> Updates Open" panel -> deleted (nav replaces it). Kill switch lives in
+BOTH Updates (contextual, next to Pull) and Settings (operational home): one handler `/update-kill`, one renderer
+function `kill_control(next_path)` used by both; POST redirects back to a validated `next` (allow-list `/updates`,`/settings`).
+Nav badge: red dot on Updates when `kill_active()` or last status is rolled-back/failed (cheap: one stat + one JSON read, both
+already done per request) - optional, cut if it costs a render.
+
+## 3. Per-page content map (reuse existing data sources; no new collectors)
+### Dashboard `/`  (render_index minus Battery/Code panels)
+1. Header "Dashboard", sub = host, live pill (`live . 5s`; add `.off` class when `document.hidden`).
+2. `row2`: System panel (`meter()` Memory, Swap, load) + CPU die (`cpu_per_core()`, 4-col grid; keep `.ctile`/`.cfillv` CSS as is).
+3. Services panel: one `.card` per `procs()` entry: dot (+ text state for non-RUNNING, not colour alone), name, label, stats
+   `up/mem/cpu`, actions Open (`LINKS`) + Logs. Buttons now `min-height:44px`; on <=380px actions wrap under the stats.
+4. Footer: supervisor link. Empty state: supervisor unreachable -> panel "Supervisor not reachable" + retry link (today: silent
+   empty grid). Error state for `cpu_per_core()` empty already exists ("no per-core data").
+```
++----------------------------+
+| Dashboard        o live 5s |
+| host.ts.net                |
+| [System    ][CPU die     ] |
+| [mem/swap  ][ 4x2 tiles  ] |
+| SERVICES                   |
+| o app   up 3d mem 210MB    |
+|         [Open :8770][Logs] |
+| ...x9                      |
+|----------------------------|
+| Dash  Upd  Set  Cfg  <-nav |
++----------------------------+
+```
+### Updates `/updates`  (render_updates, de-tabbed)
+1. Status panel FIRST (what is it doing now): state word + detail + `pid` when busy (existing logic) + a 5-step stepper
+   `fetching > syncing > restarting > health-checking > done` (text list with the current step `aria-current="step"`; terminal
+   states success = ok, rolled-back/failed/aborted = bad with text). idle = "No update running".
+2. Version panel: `at <sha> . tracking origin/<ref>`.
+3. Incoming panel: commit list (`<pre>`) | "up to date" | "could not reach origin" (error state, keep).
+4. Action panel (mutually exclusive, existing precedence kept): kill active -> disabled banner + Re-enable (token+CSRF) ; no
+   UPDATE_TOKEN -> "updates disabled: UPDATE_TOKEN is not set" ; busy -> "update in progress" ; confirm -> token + confirm form
+   (two-step, Cancel returns to `/updates`) ; else `Pull & apply` primary button -> `/updates?confirm=1`. Disable Pull when
+   incoming is empty/unknown with reason text (error prevention).
+5. Kill switch: `kill_control()` (arm = CSRF only; disarm = token+CSRF, asymmetry unchanged).
+Refresh: render `refresh=apply_busy()` only; never when `confirm` or when an input is focused (JS guard in skeleton).
+
+### Settings `/settings`
+One panel of `.setrow`s (label + one-line consequence + control). Each mutating control is its own `<form method=post>` with a
+fresh single-use `csrf` hidden field (existing `csrf_issue()`); NOTHING weaker than today.
+| Setting | State shown (text pill, not colour only) | Control | Auth |
+|---|---|---|---|
+| Battery charge cap | `CAPPED @80%` / `FULL CHARGE` | `<button role="switch" aria-checked>` labelled "Allow 100%" / "Cap at 80%" -> POST /charge | CSRF (as today) |
+| Update kill switch | `OFF` (updates allowed) / `ARMED` (disabled) | Arm (CSRF) / Re-enable (token+CSRF, inline password field in same row) | as today |
+| Slide theme | current `THEME` (read-only text) | none in v1 | see section 6 |
+Success feedback: POST 303s back to the page; the new state IS the confirmation (visible status), plus `role="status"` line
+"Saved: charge cap -> FULL CHARGE" via `?msg=` allow-listed codes (never echo free text). 403 page: plain "forbidden" today;
+improve: "Session expired - go back and retry" link (still uniform 403 body semantics; no info leak).
+
+### Config `/config`  (read-only)
+Grouped `<dl class="kv">` panels: **LLM** (LLM_PROVIDER, per-role overrides, FALLBACK_TO_LOCAL, VISION_OPTIONAL,
+LOCAL_VISION_URL host only) · **Model rotation** (OPENROUTER_MODELS_CHEAP / GOOD / VISION as ordered `<ol>`, rotation order
+is meaning) · **Pipeline** (TRIAGE_THRESHOLD, RESEARCH_CONCURRENCY, VERIFY, REVISE_ENABLED, FEW_SHOT_EXAMPLES, DRY_RUN) ·
+**Retention** (RETENTION_ENABLED, RETENTION_DRY_RUN, AWAITING_APPROVAL_MAX_DAYS, TERMINAL_MEDIA_GRACE_DAYS,
+FAILED_MEDIA_GRACE_DAYS, CLEANUP_INTERVAL_S) · **Publishing/Media** (THEME, HANDLE, R2_BUCKET, R2_PUBLIC_BASE; secrets masked).
+Rules (security-binding, tester must check):
+- **Allow-list, never deny-list.** The page renders only keys in a hard-coded `CONFIG_KEYS` tuple. A key not listed can
+  never appear. Secret keys that ARE worth showing as set/unset (OPENROUTER_API_KEY, TELEGRAM_BOT_TOKEN, TELEGRAM_API_HASH,
+  R2_ACCESS_KEY, R2_SECRET_KEY, IG_ACCESS_TOKEN, REDDIT_CLIENT_SECRET, UPDATE_TOKEN) render as `.masked` "&bull;&bull;&bull;&bull; set" /
+  "not set" - **no prefix/suffix/length leak**. URLs (S3_ENDPOINT, OLLAMA_HOST, LOCAL_VISION_URL) render scheme+host only
+  (strip userinfo/query).
+- Source of truth: parse `<NEWS_BOT_REPO>/.env` with a tiny `KEY=VALUE` reader (gateway cannot import `pipeline`; stdlib-only,
+  and the gateway process does not source `.env`). Missing key -> "(default)" - the gateway does NOT duplicate pipeline defaults
+  (DRY). Missing/unreadable .env -> error panel "Config file not found at <path>" (path only).
+- Page header banner: "Read-only. Edit `.env` on the phone, then restart." Ship no form, no POST route. GET only.
+- `Cache-Control: no-store` on this page.
+Empty/error: no .env, empty rotation list ("(default rotation)").
+
+## 4. Visual direction
+Keep the existing indigo-on-slate system (it is already coherent: `--bg/--surface/--surface2/--accent`, 8px grid, 14px radius);
+extend, do not replace. Aesthetic = "instrument panel": dense, tabular numerals, uppercase micro-labels, status as pills, and
+the CPU die as the one signature motif. No gradients/images/webfonts (system stack only). Additions to tokens: `--accent-strong`
+(filled-button bg), `--accent-text`, and text-safe status colours `--ok-t/--warn-t/--bad-t` (the raw `--ok/--warn/--bad` stay for
+fills/dots). `--tap:44px`, `--nav-h:60px`.
+Contrast fixes found while computing (these are real bugs in today's CSS):
+| Pair | Today | Fix |
+|---|---|---|
+| white on `#6366f1` (.open button) | 4.47 (fail) | bg `#4f46e5` = 6.29 |
+| dark `--bad #ef4444` text on surface | 4.40 (fail) | `--bad-t #f87171` = 5.99 |
+| light `--muted #64748b` on `--bg #f1f5f9` | 4.34 (fail) | `#566377` = 5.56 (6.09 on white) |
+| light ok/warn text (`#22c55e`,`#f59e0b` on white) | ~2.3 / ~2.1 (fail) | `#15803d` 5.02 / `#b45309` 5.02 |
+dark muted on surface 6.46, fg on surface 15.1, accent-text `#a5b4fc` 8.31 - pass.
+Light/dark follows `prefers-color-scheme`; the existing `[data-theme=dark]` override hook is kept (no toggle UI in v1).
+
+## 5. Shared chrome skeleton (drop-in; verified rendering)
+Implementation rules for senior-dev:
+1. Replace `HEAD`/`REFRESH` with this module (or inline it). CSS is a PLAIN string - the `{{ }}` escaping is gone. It is a
+   constant: built once at import, zero per-request formatting cost (~7 KB per page).
+2. Every route builds through `page()`. `body` is trusted pre-escaped HTML; every dynamic value still goes through `html.escape`
+   (unchanged rule). `title`/`heading` are escaped inside `page()`.
+3. Existing component CSS you still need and which was NOT repeated below to keep this short: `.meter/.mlabel/.track/.fill`,
+   `.die/.ctile/.cfillv/.ci/.cp`, `.grid/.card/.dot/.meta/.nrow/.name/.label/.stats/.actions`, `.tabs/.tab` (logs). Copy them
+   verbatim from current gateway.py (single `{`/`}`), change `.btn`-using markup: `open` -> `btn primary`, `logs` -> `btn`.
+4. Routing: `GET /`, `/updates`, `/settings`, `/config`, `/logs`; `/?tab=updates` -> 303 `/updates`; unknown path -> real 404
+   (today everything falls through to the dashboard). POST routes unchanged (`/update`, `/update-kill`, `/charge`); change only
+   the 303 `Location` (to `/updates`, `/settings`, or validated `next`).
+5. Do NOT add a JS framework/router; navigation = plain links (full loads are cheaper than SPA on this phone).
+
+```python
+"""Shared chrome for phone/bin/gateway.py (skeleton). CSS is a PLAIN string (not
+str.format), so braces are single - no more {{ }} escaping. Pages are built with
+page(); nothing else emits <html>."""
+import html
+
+NAV = (  # (path, label, svg path d) -- 24x24 stroke icons, no assets
+    ("/", "Dashboard", "M3 12l9-8 9 8M5 10v10h5v-6h4v6h5V10"),
+    ("/updates", "Updates", "M12 3v12m0 0l-4-4m4 4l4-4M4 20h16"),
+    ("/settings", "Settings", "M4 7h10M18 7h2M4 17h2M10 17h10M14 4v6M6 14v6"),
+    ("/config", "Config", "M7 4h10a1 1 0 011 1v14a1 1 0 01-1 1H7a1 1 0 01-1-1V5a1 1 0 011-1zM9 9h6M9 13h6"),
+)
+
+CSS = """
+:root{--bg:#0f172a;--surface:#161e33;--surface2:#1e2740;--fg:#f1f5f9;--muted:#94a3b8;
+ --border:rgba(255,255,255,.09);--accent:#6366f1;--accent-strong:#4f46e5;--accent-text:#a5b4fc;
+ --ok:#22c55e;--warn:#f59e0b;--bad:#ef4444;--track:rgba(255,255,255,.08);
+ --ok-t:#22c55e;--warn-t:#f59e0b;--bad-t:#f87171;
+ --s1:8px;--s2:12px;--s3:16px;--s4:24px;--r:14px;--nav-h:60px;--tap:44px}
+@media(prefers-color-scheme:light){:root:not([data-theme=dark]){--bg:#f1f5f9;--surface:#fff;
+ --surface2:#f8fafc;--fg:#0f172a;--muted:#566377;--border:rgba(15,23,42,.12);
+ --track:rgba(15,23,42,.08);--accent-text:#4f46e5;--ok-t:#15803d;--warn-t:#b45309;--bad-t:#b91c1c}}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{margin:0;background:var(--bg);color:var(--fg);
+ font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,system-ui,sans-serif;
+ padding:max(var(--s3),env(safe-area-inset-top)) var(--s3)
+  calc(var(--nav-h) + var(--s4) + env(safe-area-inset-bottom))}
+.wrap{max-width:680px;margin:0 auto}
+.skip{position:absolute;left:-999px;top:0;background:var(--accent-strong);color:#fff;padding:var(--s2);z-index:20}
+.skip:focus{left:var(--s2);top:var(--s2)}
+:focus-visible{outline:3px solid var(--accent-text);outline-offset:2px;border-radius:6px}
+/* nav: fixed bottom tab bar on phones, top bar >=720px. Pure CSS, no JS. */
+.nav{position:fixed;left:0;right:0;bottom:0;z-index:10;display:flex;background:var(--surface);
+ border-top:1px solid var(--border);padding-bottom:env(safe-area-inset-bottom)}
+.nav a{flex:1;min-height:var(--nav-h);display:flex;flex-direction:column;align-items:center;
+ justify-content:center;gap:2px;color:var(--muted);text-decoration:none;font-size:11px;font-weight:600}
+.nav svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.nav a[aria-current=page]{color:var(--accent-text);box-shadow:inset 0 3px 0 var(--accent)}
+.nav .dotbad{position:absolute;margin:-18px -22px 0 0;width:9px;height:9px;border-radius:50%;background:var(--bad)}
+@media(min-width:720px){
+ body{padding-bottom:var(--s4);padding-top:calc(var(--nav-h) + var(--s3))}
+ .nav{top:0;bottom:auto;border-top:0;border-bottom:1px solid var(--border);padding:0 max(var(--s3),calc(50% - 340px))}
+ .nav a{flex:0 0 auto;flex-direction:row;gap:var(--s1);padding:0 var(--s3);font-size:14px;min-height:var(--nav-h)}
+ .nav a[aria-current=page]{box-shadow:inset 0 -3px 0 var(--accent)}}
+/* page header */
+.top{display:flex;align-items:baseline;justify-content:space-between;gap:var(--s2);margin-bottom:2px}
+h1{font-size:19px;margin:0;letter-spacing:-.02em;font-weight:700}
+.sub{color:var(--muted);font-size:12px;margin:0 0 var(--s3)}
+.live{display:inline-flex;align-items:center;gap:6px;color:var(--muted);font-size:11px}
+.live i{width:7px;height:7px;border-radius:50%;background:var(--ok);display:inline-block;animation:pulse 2s infinite}
+.live.off i{background:var(--muted);animation:none}
+@keyframes pulse{0%,100%{opacity:1}50%{opacity:.3}}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+/* surfaces (unchanged names so existing render code keeps working) */
+.panel{background:var(--surface);border:1px solid var(--border);border-radius:var(--r);padding:var(--s3);margin-bottom:var(--s2)}
+.ptitle{font-size:11px;text-transform:uppercase;letter-spacing:.07em;color:var(--muted);margin:0 0 var(--s2);font-weight:600}
+.row2{display:flex;gap:var(--s2);margin-bottom:var(--s2);align-items:stretch}
+.row2>.panel{flex:1 1 0;min-width:0;margin-bottom:0}
+@media(max-width:380px){.row2{flex-direction:column}}
+/* controls: all >=44px */
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:4px;text-decoration:none;font:inherit;
+ font-weight:600;font-size:14px;padding:0 var(--s3);border-radius:10px;min-height:var(--tap);min-width:var(--tap);
+ border:1px solid var(--border);background:var(--surface2);color:var(--fg);cursor:pointer;white-space:nowrap}
+.btn.primary{background:var(--accent-strong);border-color:var(--accent-strong);color:#fff}
+.btn.danger{background:transparent;border-color:var(--bad-t);color:var(--bad-t)}
+.btn:active{filter:brightness(.9)}.btn[disabled]{opacity:.5;cursor:not-allowed}
+.ok{color:var(--ok-t)}.warn{color:var(--warn-t)}.bad{color:var(--bad-t)}
+/* settings row: label+state left, one control right; the switch is a real <button role=switch> */
+.setrow{display:flex;align-items:center;justify-content:space-between;gap:var(--s3);padding:var(--s2) 0;
+ border-top:1px solid var(--border)}.setrow:first-of-type{border-top:0}
+.setrow form{margin:0}.setrow h3{margin:0;font-size:15px}.setrow p{margin:2px 0 0;color:var(--muted);font-size:12px}
+.state{display:inline-block;font-size:11px;font-weight:700;letter-spacing:.04em;padding:2px 8px;border-radius:999px;
+ border:1px solid currentColor}
+/* key/value list for /config (dl, read-only) */
+.kv{display:grid;grid-template-columns:minmax(0,40%) minmax(0,1fr);gap:6px var(--s2);margin:0}
+.kv dt{color:var(--muted);font-size:12px}.kv dd{margin:0;font:12.5px ui-monospace,Menlo,monospace;word-break:break-all}
+.masked{color:var(--muted);letter-spacing:.1em}
+input{width:100%;min-height:var(--tap);padding:0 var(--s2);margin:var(--s1) 0;border-radius:10px;
+ border:1px solid var(--border);background:var(--surface2);color:var(--fg);font:inherit}
+pre{background:var(--surface);border:1px solid var(--border);border-radius:var(--r);padding:var(--s2);overflow:auto;
+ font:12px/1.45 ui-monospace,SFMono-Regular,Menlo,monospace;white-space:pre-wrap;word-break:break-word;max-height:68vh}
+"""
+
+# Tiny, opt-in auto-refresh: only when a page asks, never while typing, paused when tab hidden.
+REFRESH_JS = """<script>(function(ms){var t=setInterval(function(){
+if(document.hidden)return;var a=document.activeElement;
+if(a&&/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName))return;location.reload()},ms)})(5000)</script>"""
+
+
+def nav(active):
+    items = "".join(
+        f'<a href="{p}"' + (' aria-current="page"' if p == active else "") + ">"
+        f'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="{d}"/></svg>{l}</a>'
+        for p, l, d in NAV
+    )
+    return f'<nav class="nav" aria-label="Main">{items}</nav>'
+
+
+def page(title, active, body, *, heading=None, sub="", refresh=False):
+    """The ONLY place a full document is emitted. `body` is trusted, pre-escaped HTML."""
+    h = html.escape(heading or title)
+    live = '<span class="live"><i></i>live &middot; 5s</span>' if refresh else ""
+    return (
+        '<!doctype html><html lang="en"><head><meta charset="utf-8">'
+        '<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">'
+        '<meta name="color-scheme" content="dark light"><link rel="icon" href="data:,">'
+        f"<title>{html.escape(title)} &middot; Phone Gateway</title><style>{CSS}</style></head><body>"
+        '<a class="skip" href="#main">Skip to content</a>'
+        f'{nav(active)}<main id="main" class="wrap">'
+        f'<div class="top"><h1>{h}</h1>{live}</div><p class="sub">{sub}</p>{body}</main>'
+        + (REFRESH_JS if refresh else "")
+        + "</body></html>"
+    )
+```
+
+## 6. Decisions needed (product / security) - see handoff
+1. **THEME selector: recommend DEFER.** Theme is the pipeline's `THEME` env (`.env`), read by the worker at start (also
+   `rotate` and custom themes in `themes.json`). A gateway toggle would have to write `.env` or a new state file the pipeline
+   reads = pipeline change + a second config writer, and "which theme" is a slide-design choice the Telegram bot already owns
+   (`theme_store`). v1: show current value read-only in Settings + Config. Needs architect/PM call if the user insists.
+2. **Config editing: deferred** (v1 read-only, GET only, no route). Future edit = separate task: token+CSRF like /update,
+   allow-listed keys with per-key validation, write `.env` atomically, require restart confirm, never edit secrets.
+3. **Config source (.env parse vs import pipeline.config)**: spec'd as an allow-listed `.env` reader; confirm OK. Reviewer to
+   run the security checklist: this route reads a secrets file (hard trigger), mask logic must be tested.
+4. **Kill switch in two places** (Updates + Settings): spec'd as one shared renderer/handler; confirm that is wanted.
+5. Settings POSTs get a `next` redirect param: allow-listed to 2 paths (no open redirect).
+6. Auto-refresh scope reduced (Updates only while busy; Settings/Config never; paused when tab hidden or input focused).
+
+## 7. Acceptance criteria (tester-checkable; Playwright at 390x760 and 1024x768, dark + light via `emulateMedia`)
+Navigation
+- N1 Every page (incl. /logs) renders `<nav aria-label="Main">` with exactly 4 links in order Dashboard, Updates, Settings, Config;
+  the current page's link has `aria-current="page"`; /logs?svc=x marks Dashboard.
+- N2 <720px nav is fixed to the viewport bottom, honours safe-area inset, and does not cover the last content (body bottom
+  padding >= nav height); >=720px it is a top bar. Same DOM in both.
+- N3 `/?tab=updates` -> 303 `/updates`; `/nope` -> 404; no old route breaks (`/logs`, POST routes).
+- N4 First Tab stop is the "Skip to content" link; it jumps to `#main`. Whole nav reachable and operable by keyboard alone.
+Accessibility (WCAG 2.2 AA)
+- A1 Text contrast >=4.5:1 and UI-component/focus contrast >=3:1 in BOTH schemes, incl. every row of the section 4 table.
+- A2 Every interactive element (nav link, .btn, input, switch) has a >=44x44 CSS px hit box; no two targets overlap.
+- A3 `:focus-visible` ring (3px, >=3:1) on all controls; no keyboard traps; logical tab order = visual order.
+- A4 State never colour-only: service dot has text state when not RUNNING; kill/charge states are text pills; active nav has
+  indicator + weight/colour; status uses words (success/rolled-back/...).
+- A5 Switch controls expose `role="switch"` + `aria-checked`, or are buttons whose label states the action; every input has a
+  visible label or `aria-label`; token field `autocomplete="off"` `type=password`.
+- A6 Feedback messages in `role="status"`; reduced-motion disables pulse/transition; 200% zoom/320px width: no horizontal scroll.
+- A7 Auto-refresh does not reload while an input is focused or the tab is hidden; typing a token on /updates?confirm=1 for >5s
+  loses nothing.
+Pages
+- D1 Dashboard shows System meters, load, N-core die, one card per `procs()` item with state/uptime/RSS/CPU and Open/Logs; no
+  Battery/Code panels. Supervisor down -> explicit error panel, nav still works.
+- U1 Updates shows sha + ref, incoming list or "up to date"/"could not reach origin", live status with pid only when busy; the
+  apply stepper reflects status file state; Pull is two-step; token + CSRF required (wrong token -> 403, no state change).
+- U2 Kill armed: Pull absent, "UPDATES DISABLED" banner, Re-enable needs token; arming needs CSRF only; POST /update while armed
+  -> 403. All pre-existing kill-switch tests stay green.
+- S1 Settings charge control flips `~/.charge-full`; displayed pill matches file after redirect; POST without valid CSRF -> 403,
+  no flip; CSRF single-use (replay -> 403).
+- S2 `next` param other than the allow-list falls back to `/settings` (no open redirect).
+- C1 /config is GET-only (POST -> 404/405), has no form/input; secrets (every key in the secret list) never appear in the
+  response body: seed .env with sentinel secret values and grep the HTML for them = 0 hits (also no prefix/suffix/length);
+  keys outside `CONFIG_KEYS` never appear; URL userinfo stripped; missing .env -> error panel, HTTP 200, no traceback.
+- C2 Rotation lists render in configured order; `vision_optional`, triage threshold, retention windows present.
+Performance
+- P1 Each page <= ~20 KB HTML uncompressed (dashboard with 9 cards); no external request (network panel: only same-origin);
+  no JS except the <=10-line refresh snippet; `/updates` and `/config` do not call `git fetch` more than once per `FETCH_EVERY`.
+
+## 8. Nielsen check (condensed)
+Status visibility (live pill, apply stepper, state pills) · real-world language (no env-var names as page titles; "Config" shows
+raw keys only because the operator edits .env by those names) · control/freedom (Cancel on confirm, Arm is one tap, kill aborts
+a running apply) · consistency (one chrome, one button set, one kill renderer) · error prevention (two-step apply, Pull disabled
+with reason when nothing incoming, read-only config) · recognition (persistent labelled nav) · minimalism (Battery/Code panels
+removed from landing) · error recovery (403 -> retry link; origin unreachable; .env missing; supervisor down) · help (one-line
+consequence under each setting).

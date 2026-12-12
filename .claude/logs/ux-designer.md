@@ -4,3 +4,4 @@
 - 2026-11-07 [T322] rev2: redesigned .claude/design.md as admin-dashboard (app shell, Overview KPIs with DB-sourced queries, tokens light/dark, tables, gallery); re-cut packages UX-1..UX-7 with deps; folded senior-dev contrast/page()/test-string facts
 - 2026-11-20 [T384d] spec appended to design.md (tones, hero, scrim, doodle frame, contact sheet); contrast computed; not browser-rendered; → senior-dev T384e
 - 2026-11-23 [T388] design.md: chat-template draft flow, copy, /templates card, knob cuts (decoration, rule colour), AC; → architect
+- 2026-12-12 [gateway-ux] spec + verified chrome skeleton for 4-page phone gateway appended to .claude/design.md; open decisions: THEME defer, config .env allow-list, dual kill-switch placement; → senior-dev via orchestrator
