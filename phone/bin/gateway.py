@@ -437,7 +437,7 @@ pre{background:var(--surface);border:1px solid var(--border);border-radius:var(-
 .stats b{color:var(--fg);font-weight:600}
 .actions{flex:0 0 auto;display:flex;flex-direction:row;gap:6px}
 .foot{margin-top:var(--s3);color:var(--muted);font-size:12px;text-align:center}
-.foot a,.back{color:var(--accent-text);text-decoration:none;font-size:13px}
+.foot a,.back{color:var(--accent-text);text-decoration:none;font-size:13px;display:inline-flex;align-items:center;min-height:44px;min-width:44px}
 .tabs{display:flex;gap:var(--s1);margin:0 0 var(--s2)}
 .tab{padding:0 14px;border-radius:9px;border:1px solid var(--border);text-decoration:none;
  color:var(--fg);font-size:13px;min-height:var(--tap);display:inline-flex;align-items:center}

@@ -283,3 +283,13 @@ def test_parse_env_only_keeps_wanted_keys(env, tmp_path):
     p.write_text("A=1\nexport B='two'\nC=3 # c\nbad line\n")
     assert env.parse_env(str(p), {"A", "B", "C"}) == {"A": "1", "B": "two", "C": "3"}
     assert env.parse_env(str(p), {"A"}) == {"A": "1"}
+
+
+def test_every_secret_looking_config_key_is_masked(gw):  # noqa: F811
+    """A key named like a credential must be tagged "secret", or /config would
+    print its value (reviewer follow-up: guard future additions)."""
+    looks_secret = re.compile(r"KEY|TOKEN|SECRET|HASH|PASS")
+    for _section, keys in gw.CONFIG_KEYS:
+        for name, kind in keys:
+            if looks_secret.search(name):
+                assert kind == "secret", name
