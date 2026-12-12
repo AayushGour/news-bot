@@ -19,16 +19,27 @@ jobs:
           python-version: "3.13"
           cache: "pip"
 
+      # A real .venv at the repo root: the repo's own tooling convention
+      # (.venv/bin/python is the authoritative interpreter), and some tests
+      # (test_mutate) spawn it by that exact path.
       - name: Install
         run: |
-          python -m pip install --upgrade pip
-          pip install -e ".[dev]"
+          python -m venv .venv
+          .venv/bin/pip install --upgrade pip
+          .venv/bin/pip install -e ".[dev]"
 
       - name: Install Chromium (render tests)
-        run: python -m playwright install --with-deps chromium
+        run: .venv/bin/python -m playwright install --with-deps chromium
 
       - name: Lint (ruff)
-        run: ruff check src tests scripts phone deployment
+        run: .venv/bin/ruff check src tests scripts phone deployment
 
+      # Pixel-golden render tests (test_t384 "renders identically to the
+      # golden") compare PNGs byte-for-byte against baselines rendered on the
+      # author's machine; a different host font stack diffs them, so they are a
+      # local-only check, not a CI gate (same reason the `golden` marker is
+      # deselected by default in pyproject).
       - name: Test
-        run: pytest -q
+        run: >
+          .venv/bin/python -m pytest -q
+          --deselect "tests/test_t384_blackbox.py::test_7_pre_t384_deck_renders_identically_to_the_golden"
