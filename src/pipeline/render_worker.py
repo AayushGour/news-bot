@@ -117,8 +117,21 @@ def render_selenium(html_path: Path, out_dir: Path, count: int, prefix: str) -> 
     driver = webdriver.Chrome(service=service, options=opts)
     check = f"return ({OVERFLOWS_JS})(arguments[0]);"
     try:
-        driver.set_window_size(VIEWPORT["width"], VIEWPORT["height"])
+        # Pin the VIEWPORT, not the window. Headless-new Chromium treats
+        # --window-size / set_window_size as the OUTER window and reserves
+        # browser-chrome height inside it: on the phone a 1080x1350 window gave
+        # a 1080x1207 viewport, and every element screenshot was cropped 143px
+        # at the bottom. The device-metrics override sets the layout viewport
+        # exactly, like Playwright's `viewport=` does.
+        driver.execute_cdp_cmd("Emulation.setDeviceMetricsOverride", {
+            "width": VIEWPORT["width"], "height": VIEWPORT["height"],
+            "deviceScaleFactor": 1, "mobile": False,
+        })
         driver.get(html_path.as_uri())
+        inner = driver.execute_script("return [window.innerWidth, window.innerHeight]")
+        if inner != [VIEWPORT["width"], VIEWPORT["height"]]:
+            # Fail the render rather than ship cropped slides silently.
+            raise RuntimeError(f"viewport is {inner}, expected {VIEWPORT}: slides would be cropped")
         time.sleep(0.25)  # let webfonts and layout settle
 
         for index in range(count):
