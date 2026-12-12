@@ -244,3 +244,4 @@ Security (trigger fires -- untrusted fetched web text + user/operator input, D29
 - 2026-11-28 [T391] OpenSERP fallback behind SearXNG (searx(fallback_url), compose service pinned, OPENSERP_URL opt-in); 11 tests, 6 mutants killed, → reviewer
 - 2026-11-28 [T391] follow-ups: outage log, 300s cool-off, early stop at min results, compose env/hardening, dedupe/junk tests; 17 tests, 7 mutants killed (1 survivor strengthened)
 - 2026-11-28 [T389] bounce1 fixes: trim note cleared by compose/requeue, headline counts reconciled, shared MIN_ITEMS floors; mutations red → reviewer
+- 2026-12-12 [charge-cap] built charge-watch.sh (80/75 + ~/.charge-full), gateway POST /charge toggle, docs §7, 13 tests, 4 mutations killed; NOT deployed → reviewer
