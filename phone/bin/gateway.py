@@ -19,6 +19,12 @@ import xmlrpc.client
 import html
 import socket
 import os
+import hmac
+import json
+import secrets
+import shutil
+import subprocess
+import time
 from urllib.parse import urlparse, parse_qs
 
 SUPERVISOR_RPC = "http://127.0.0.1:9001/RPC2"
@@ -33,6 +39,18 @@ LINKS = {
     "app": (None, "telegram worker"),
     "gateway": (PORT, "this page"),
 }
+REPO = os.environ.get("NEWS_BOT_REPO") or os.path.join(os.path.expanduser("~"), "news-bot")
+CACHE = os.path.join(os.path.expanduser("~"), ".cache")
+STATUS_FILE = os.path.join(CACHE, "update-status.json")
+APPLY_COPY = os.path.join(CACHE, "apply-update.run.sh")
+APPLY_LOG = os.path.join(CACHE, "apply-update.log")
+CSRF_TTL = 600  # seconds a rendered form stays valid
+FETCH_EVERY = 30  # seconds between read-only `git fetch`es (page polls every 5s)
+BUSY_STATES = ("starting", "fetching", "syncing", "restarting", "health-checking")
+BUSY_MAX_AGE = 600  # a stale busy status (crashed apply) stops blocking after this
+MAX_POST = 4096
+_CSRF: dict[str, float] = {}
+_FETCH_AT = [0.0]
 #: previous /proc/stat per-cpu jiffie snapshot, for between-request CPU deltas
 _CPU_PREV: dict[str, tuple[int, int]] = {}
 
@@ -48,6 +66,88 @@ def toggle_charge_flag():
         os.remove(f)
     else:
         open(f, "w").close()
+
+
+def update_ref():
+    return os.environ.get("UPDATE_REF") or "main"
+
+
+def update_token():
+    """Shared secret for POST /update (env, sourced by svc). Empty = disabled."""
+    return os.environ.get("UPDATE_TOKEN") or ""
+
+
+def token_ok(supplied):
+    want = update_token()
+    return bool(want) and hmac.compare_digest(supplied.encode(), want.encode())
+
+
+def csrf_issue():
+    now = time.time()
+    for k in [k for k, exp in _CSRF.items() if exp < now]:
+        del _CSRF[k]
+    t = secrets.token_urlsafe(24)
+    _CSRF[t] = now + CSRF_TTL
+    return t
+
+
+def csrf_consume(t):
+    """Single-use: valid once, before expiry."""
+    exp = _CSRF.pop(t, 0)
+    return exp >= time.time()
+
+
+def git(*args):
+    try:
+        r = subprocess.run(
+            ["git", "-C", REPO, *args], capture_output=True, text=True, timeout=20
+        )
+        return r.stdout.strip() if r.returncode == 0 else None
+    except Exception:
+        return None
+
+
+def incoming_commits():
+    """(current_sha, [oneline commits in HEAD..origin/<ref>] or None if unknown)."""
+    if time.time() - _FETCH_AT[0] > FETCH_EVERY:
+        _FETCH_AT[0] = time.time()
+        git("fetch", "origin")
+    cur = git("rev-parse", "--short", "HEAD") or "?"
+    out = git("log", "HEAD..origin/" + update_ref(), "--oneline")
+    return cur, (None if out is None else out.splitlines())
+
+
+def read_update_status():
+    try:
+        with open(STATUS_FILE) as f:
+            return json.load(f)
+    except Exception:
+        return {"state": "idle", "step": "", "detail": "", "ts": 0}
+
+
+def apply_busy():
+    st = read_update_status()
+    return st.get("state") in BUSY_STATES and time.time() - st.get("ts", 0) < BUSY_MAX_AGE
+
+
+def write_status(state, detail=""):
+    os.makedirs(CACHE, exist_ok=True)
+    with open(STATUS_FILE, "w") as f:
+        json.dump({"state": state, "step": "", "detail": detail, "ts": int(time.time())}, f)
+
+
+def spawn_apply():
+    """Copy the script aside (a pull may overwrite the original mid-run) and run
+    the copy fully detached — it restarts this very process."""
+    write_status("starting")
+    shutil.copyfile(os.path.join(os.path.dirname(os.path.abspath(__file__)), "apply-update.sh"), APPLY_COPY)
+    os.chmod(APPLY_COPY, 0o700)
+    log = open(APPLY_LOG, "ab")
+    subprocess.Popen(
+        ["bash", APPLY_COPY],
+        stdin=subprocess.DEVNULL, stdout=log, stderr=log,
+        start_new_session=True, env={**os.environ, "UPDATE_REF": update_ref(), "REPO": REPO},
+    )
 
 
 def rpc():
@@ -241,6 +341,9 @@ pre{{background:var(--surface);border:1px solid var(--border);border-radius:var(
 .tab.on{{background:var(--accent);color:#fff;border-color:var(--accent)}}
 .cap{{display:flex;align-items:center;justify-content:space-between;gap:var(--s2)}}
 .cap form{{margin:0}}.cap button{{border:0;font:inherit;cursor:pointer}}
+.warn{{color:var(--warn)}}.bad{{color:var(--bad)}}.ok{{color:var(--ok)}}
+.panel input{{width:100%;padding:10px;margin:var(--s1) 0;border-radius:8px;border:1px solid var(--border);
+ background:var(--surface2);color:var(--fg);font:inherit}}
 .back{{color:var(--accent);text-decoration:none;font-size:13px}}
 </style></head><body><div class="wrap">"""
 
@@ -330,12 +433,57 @@ def render_index(host):
         + f"<b>{'FULL CHARGE' if os.path.exists(charge_flag()) else 'CAPPED @80%'}</b></div>"
         + '<form method="post" action="/charge"><button class="btn logs" type="submit">'
         + f"{'Cap at 80%' if os.path.exists(charge_flag()) else 'Allow 100%'}</button></form></div>"
+        + '<div class="panel cap"><div><p class="ptitle" style="margin:0">Code</p>'
+        + '<b>Updates</b></div><a class="btn logs" href="/?tab=updates">Open</a></div>'
         + f'<div class="panel"><p class="ptitle">Services</p><div class="grid">{"".join(cards)}</div></div>'
         + '<p class="foot">supervisor control · '
         + f'<a href="http://{host}:{SUPERVISOR_PORT}/" target="_blank" rel="noopener">:{SUPERVISOR_PORT}</a></p>'
         + "</div>"
         + REFRESH
         + "</body></html>"
+    )
+
+
+def render_updates(confirm=False):
+    cur, inc = incoming_commits()
+    st = read_update_status()
+    state = st.get("state", "idle")
+    cls = "ok" if state == "success" else ("bad" if state in ("rolled-back", "failed") else "warn")
+    status = (
+        f'<div class="panel"><p class="ptitle">Status</p><b class="{cls}">{html.escape(state)}</b> '
+        f'<span class="label">{html.escape(st.get("detail", ""))}</span></div>'
+    )
+    if inc is None:
+        listing = '<p class="label">could not reach origin (no network or no git checkout)</p>'
+    elif not inc:
+        listing = "<p>up to date</p>"
+    else:
+        listing = "<pre>" + html.escape("\n".join(inc)) + "</pre>"
+    if not update_token():
+        action = '<p class="label">updates disabled: UPDATE_TOKEN is not set</p>'
+    elif apply_busy():
+        action = '<p class="label">update in progress</p>'
+    elif confirm:
+        action = (
+            '<form method="post" action="/update"><p class="warn">Pull and restart the whole stack?</p>'
+            f'<input type="hidden" name="csrf" value="{csrf_issue()}">'
+            '<input type="hidden" name="confirm" value="yes">'
+            '<input type="password" name="token" placeholder="update token" autocomplete="off" required>'
+            '<button class="btn open" type="submit">Confirm pull &amp; apply</button> '
+            '<a class="btn logs" href="/?tab=updates">Cancel</a></form>'
+        )
+    else:
+        action = '<a class="btn open" href="/?tab=updates&amp;confirm=1">Pull &amp; apply</a>'
+    return (
+        HEAD.format(title="Phone Updates")
+        + '<a class="back" href="/">&larr; dashboard</a>'
+        + '<div class="top" style="margin-top:10px"><h1>Updates</h1>'
+        + '<span class="live"><i></i>live · 5s</span></div>'
+        + f'<p class="sub">at {html.escape(cur)} · tracking origin/{html.escape(update_ref())}</p>'
+        + status
+        + f'<div class="panel"><p class="ptitle">Incoming commits</p>{listing}{action}</div>'
+        + ("" if confirm else REFRESH)
+        + "</div></body></html>"
     )
 
 
@@ -381,7 +529,9 @@ class H(http.server.BaseHTTPRequestHandler):
         ) or lan_ip()
         u = urlparse(self.path)
         q = parse_qs(u.query)
-        if u.path == "/logs" and q.get("svc"):
+        if q.get("tab") == ["updates"]:
+            body = render_updates(confirm=q.get("confirm") == ["1"])
+        elif u.path == "/logs" and q.get("svc"):
             body = render_logs(q["svc"][0], (q.get("s") or ["err"])[0])
         else:
             body = render_index(host)
@@ -392,8 +542,38 @@ class H(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(out)
 
+    def reply(self, code, text=""):
+        out = text.encode()
+        self.send_response(code)
+        self.send_header("Content-Length", str(len(out)))
+        self.end_headers()
+        self.wfile.write(out)
+
+    def do_update(self):
+        n = min(int(self.headers.get("Content-Length") or 0), MAX_POST)
+        f = parse_qs(self.rfile.read(n).decode(errors="replace"))
+
+        def field(k):
+            return (f.get(k) or [""])[0]
+
+        # every check runs, so a failure does not reveal which one failed
+        ok = [token_ok(field("token")), csrf_consume(field("csrf")), field("confirm") == "yes"]
+        if not all(ok):
+            time.sleep(1)  # single-threaded server: throttles token guessing
+            return self.reply(403, "forbidden")
+        if apply_busy():
+            return self.reply(409, "update already running")
+        spawn_apply()
+        self.send_response(303)
+        self.send_header("Location", "/?tab=updates")
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
     def do_POST(self):
-        if urlparse(self.path).path == "/charge":
+        path = urlparse(self.path).path
+        if path == "/update":
+            return self.do_update()
+        if path == "/charge":
             toggle_charge_flag()
         self.send_response(303)
         self.send_header("Location", "/")

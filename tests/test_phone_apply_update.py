@@ -1,0 +1,139 @@
+"""apply-update.sh against a temp git repo + a fake supervisor (off-phone)."""
+import json
+import pathlib
+import subprocess
+import threading
+from xmlrpc.server import SimpleXMLRPCServer
+
+import pytest
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+SCRIPT = ROOT / "phone/bin/apply-update.sh"
+
+
+def sh(cwd, *cmd):
+    return subprocess.run(cmd, cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
+
+
+class FakeSupervisor:
+    """XML-RPC stub; `states` is mutable so tests can flip health."""
+
+    def __init__(self):
+        self.states = ["RUNNING", "RUNNING"]
+        srv = SimpleXMLRPCServer(("127.0.0.1", 0), logRequests=False, allow_none=True)
+        srv.register_function(self._info, "supervisor.getAllProcessInfo")
+        self.srv = srv
+        self.url = f"http://127.0.0.1:{srv.server_address[1]}"
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+
+    def _info(self):
+        return [{"group": "stack", "name": f"p{i}", "statename": s} for i, s in enumerate(self.states)]
+
+
+@pytest.fixture
+def env(tmp_path):
+    origin, repo = tmp_path / "origin", tmp_path / "repo"
+    origin.mkdir()
+    sh(origin, "git", "init", "-q", "-b", "main")
+    sh(origin, "git", "config", "user.email", "t@t")
+    sh(origin, "git", "config", "user.name", "t")
+    (origin / "phone/bin").mkdir(parents=True)
+    (origin / "phone/bin/tool.sh").write_text("v1\n")
+    (origin / "phone/bin/tool.sh").chmod(0o755)
+    (origin / "phone/supervisord.conf").write_text("conf1\n")
+    (origin / "phone/charge-watch.sh").write_text("cw1\n")
+    sh(origin, "git", "add", "-A")
+    sh(origin, "git", "commit", "-qm", "v1")
+    sh(tmp_path, "git", "clone", "-q", str(origin), str(repo))
+    (repo / ".env").write_text("SECRET=1\n")
+    (repo / "data").mkdir()
+    (repo / "data/app.db").write_text("db\n")
+    (repo / ".git/info/exclude").write_text(".env\ndata/\n")
+    sup = FakeSupervisor()
+    ctl = tmp_path / "ctl.sh"
+    ctl.write_text(f'#!/bin/bash\necho "$@" >> {tmp_path}/ctl.log\n')
+    ctl.chmod(0o755)
+    e = dict(
+        PATH="/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin", HOME=str(tmp_path),
+        REPO=str(repo), BIN_DIR=str(tmp_path / "bin"), SUP_DIR=str(tmp_path / "sup"),
+        STATUS_FILE=str(tmp_path / "status.json"), SUPERVISOR_URL=sup.url,
+        SUPERVISORCTL=str(ctl), ROOT_CHARGE=str(tmp_path / "live-cw"),
+        ROOT_BOOT=str(tmp_path / "live-boot"), HEALTH_GRACE="0.3",
+        HEALTH_TIMEOUT="3", HEALTH_POLL="0.1",
+    )
+    return type("E", (), dict(origin=origin, repo=repo, sup=sup, env=e, tmp=tmp_path))
+
+
+def push_v2(o):
+    (o.origin / "phone/bin/tool.sh").write_text("v2\n")
+    (o.origin / "phone/charge-watch.sh").write_text("cw2\n")
+    sh(o.origin, "git", "commit", "-qam", "v2")
+    return sh(o.origin, "git", "rev-parse", "HEAD")
+
+
+def run(o, **extra):
+    r = subprocess.run(["bash", str(SCRIPT)], env={**o.env, **extra}, capture_output=True, text=True)
+    return r, json.loads((o.tmp / "status.json").read_text())
+
+
+def test_happy_path(env):
+    v2 = push_v2(env)
+    r, st = run(env)
+    assert st["state"] == "success", r.stderr
+    assert sh(env.repo, "git", "rev-parse", "HEAD") == v2
+    assert (env.tmp / "bin/tool.sh").read_text() == "v2\n"
+    assert (env.tmp / "bin/tool.sh").stat().st_mode & 0o111  # exec bit kept
+    assert (env.tmp / "sup/supervisord.conf").read_text() == "conf1\n"
+    assert "restart stack:" in (env.tmp / "ctl.log").read_text()
+
+
+def test_root_drift_reported_without_su(env):
+    push_v2(env)
+    (env.tmp / "live-cw").write_text("cw1\n")
+    su = env.tmp / "fakebin/su"
+    su.parent.mkdir()
+    su.write_text(f'#!/bin/bash\ntouch {env.tmp}/SU_CALLED\n')
+    su.chmod(0o755)
+    r, st = run(env, PATH=f"{su.parent}:{env.env['PATH']}")
+    assert st["state"] == "success"
+    assert "root artifact update pending" in st["detail"] and "charge-watch.sh" in st["detail"]
+    assert not (env.tmp / "SU_CALLED").exists()
+
+
+def test_no_root_drift_when_identical(env):
+    (env.tmp / "live-cw").write_text("cw1\n")
+    r, st = run(env)
+    assert "pending" not in st["detail"]
+
+
+def test_health_failure_rolls_back(env):
+    v1 = sh(env.repo, "git", "rev-parse", "HEAD")
+    push_v2(env)
+    env.sup.states = ["RUNNING", "FATAL"]
+    r, st = run(env)
+    assert st["state"] == "rolled-back"
+    assert sh(env.repo, "git", "rev-parse", "HEAD") == v1
+    assert (env.tmp / "bin/tool.sh").read_text() == "v1\n"  # re-synced
+    assert (env.tmp / "ctl.log").read_text().count("restart stack:") == 2
+    assert r.returncode != 0
+
+
+def test_unprotected_files_untouched(env):
+    push_v2(env)
+    run(env)
+    assert (env.repo / ".env").read_text() == "SECRET=1\n"
+    assert (env.repo / "data/app.db").read_text() == "db\n"
+
+
+def test_dryrun_does_nothing(env):
+    v1 = sh(env.repo, "git", "rev-parse", "HEAD")
+    push_v2(env)
+    r, st = run(env, DRYRUN="1")
+    assert "DRYRUN: git reset --hard origin/main" in r.stdout
+    assert sh(env.repo, "git", "rev-parse", "HEAD") == v1
+    assert not (env.tmp / "bin").exists() and not (env.tmp / "ctl.log").exists()
+
+
+def test_bad_ref_rejected(env):
+    r, st = run(env, UPDATE_REF="--upload-pack=x")
+    assert st["state"] == "failed"
