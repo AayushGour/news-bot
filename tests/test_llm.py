@@ -4,7 +4,13 @@ import logging
 
 import pytest
 
-from pipeline.errors import Retryable, Retryforever
+from pipeline.errors import (
+    BadCompletion,
+    ProviderDown,
+    RateLimited,
+    Retryable,
+    Retryforever,
+)
 from pipeline.llm import OPENROUTER_URL, LLMClient, parse_json
 
 SCHEMA = {"type": "object", "properties": {"score": {"type": "integer"}}}
@@ -212,7 +218,7 @@ async def test_openrouter_cheap_uses_its_own_model_setting(openrouter_settings, 
     fake_http.respond(or_reply("ok"))
     await LLMClient(openrouter_settings, fake_http).cheap("s", "u")
 
-    assert fake_http.last_json["model"] == openrouter_settings.openrouter_model_cheap
+    assert fake_http.last_json["model"] == openrouter_settings.openrouter_models('cheap')[0]
     assert fake_http.last_json["model"] != openrouter_settings.model_cheap
 
 
@@ -398,7 +404,7 @@ async def test_openrouter_vision_sends_data_urls_not_an_images_array(
     urls = [part["image_url"]["url"] for part in parts[1:]]
     assert urls[0].startswith("data:image/png;base64,")
     assert urls[1].startswith("data:image/jpeg;base64,"), "mime comes from the extension"
-    assert fake_http.last_json["model"] == openrouter_settings.openrouter_model_vision
+    assert fake_http.last_json["model"] == openrouter_settings.openrouter_models('vision')[0]
 
 
 async def test_openrouter_vision_skips_missing_attachment_without_failing(
@@ -467,7 +473,7 @@ async def test_cheap_and_vision_stay_on_openrouter_when_only_good_is_overridden_
     await LLMClient(settings, fake_http).cheap("s", "u")
 
     assert fake_http.calls[-1].url == OPENROUTER_URL
-    assert fake_http.last_json["model"] == settings.openrouter_model_cheap
+    assert fake_http.last_json["model"] == settings.openrouter_models('cheap')[0]
 
 
 async def test_cheap_can_be_pinned_to_openrouter_while_global_is_ollama(settings, fake_http):
@@ -484,7 +490,7 @@ async def test_cheap_can_be_pinned_to_openrouter_while_global_is_ollama(settings
     await LLMClient(settings, fake_http).cheap("s", "u")
 
     assert fake_http.calls[-1].url == OPENROUTER_URL
-    assert fake_http.last_json["model"] == settings.openrouter_model_cheap
+    assert fake_http.last_json["model"] == settings.openrouter_models('cheap')[0]
 
     # the sibling role is untouched -- still local
     fake_http.respond({"message": {"content": "a brief"}})
@@ -514,10 +520,21 @@ async def test_no_overrides_set_is_byte_identical_to_pre_t216_for_both_globals(
 # ------------------------------------------------ rate limit -> local fallback
 
 
+def _three_model_lists() -> dict:
+    """A three-model rotation for every role, so "the list is exhausted" is
+    three 429s — the arithmetic the pre-rotation tests were written around."""
+    return {
+        f"openrouter_models_{role}": ("a:free", "b:free", "c:free")
+        for role in ("cheap", "good", "vision")
+    }
+
+
 @pytest.fixture
 def openrouter_fallback(openrouter_settings):
     from dataclasses import replace
-    return replace(openrouter_settings, fallback_to_local=True)
+    return replace(
+        openrouter_settings, fallback_to_local=True, **_three_model_lists(),
+    )
 
 
 async def test_rate_limit_retries_three_times_then_falls_back(
@@ -585,12 +602,14 @@ async def test_fallback_can_be_disabled(openrouter_settings, fake_http, monkeypa
     from pipeline.errors import Retryforever
 
     monkeypatch.setattr(llm_mod, "OPENROUTER_BACKOFF_S", 0)
-    settings = replace(openrouter_settings, fallback_to_local=False)
+    settings = replace(
+        openrouter_settings, fallback_to_local=False, **_three_model_lists(),
+    )
     fake_http.respond(429, {"error": {"message": "rate-limited"}})
 
     with pytest.raises(Retryforever):
         await llm_mod.LLMClient(settings, fake_http).cheap("s", "u")
-    assert len(fake_http.calls) == 3, "still retries, just does not fall back"
+    assert len(fake_http.calls) == 3, "still tries every model, just no fallback"
 
 
 async def test_both_providers_down_reports_both(
@@ -1688,3 +1707,242 @@ async def test_missing_jsonschema_warns_once_not_once_per_call(
         # disabled.
         monkeypatch.undo()
         importlib.reload(llm_mod)
+
+
+# ------------------------------------------------------------ model rotation
+
+def _rotating(openrouter_settings, *models, **overrides):
+    from dataclasses import replace
+
+    return replace(
+        openrouter_settings, openrouter_models_cheap=tuple(models), **overrides,
+    )
+
+
+async def test_429_advances_to_the_next_model_and_succeeds(
+    openrouter_settings, fake_http, monkeypatch
+):
+    import pipeline.llm as llm_mod
+
+    slept: list[float] = []
+
+    async def _sleep(delay):
+        slept.append(delay)
+
+    monkeypatch.setattr(llm_mod.asyncio, "sleep", _sleep)
+    settings = _rotating(openrouter_settings, "a:free", "b:free", "c:free")
+    fake_http.respond_sequence([(429, "slow down"), (200, or_reply('{"ok": true}'))])
+
+    out = await llm_mod.LLMClient(settings, fake_http).cheap("s", "u", schema=SCHEMA)
+
+    assert out == {"ok": True}
+    assert [c.json["model"] for c in fake_http.calls] == ["a:free", "b:free"]
+    assert slept == []  # rotating is not a backoff
+
+
+async def test_model_gone_advances_to_the_next_model(
+    openrouter_settings, fake_http
+):
+    settings = _rotating(openrouter_settings, "a:free", "b:free")
+    fake_http.respond_sequence([
+        (404, "No endpoints found for a:free"), (200, or_reply("fine")),
+    ])
+
+    out = await LLMClient(settings, fake_http).cheap("s", "u")
+
+    assert out == "fine"
+    assert [c.json["model"] for c in fake_http.calls] == ["a:free", "b:free"]
+
+
+async def test_whole_list_rate_limited_falls_back_to_local(
+    openrouter_settings, fake_http
+):
+    settings = _rotating(openrouter_settings, "a:free", "b:free", "c:free")
+    fake_http.respond_sequence([
+        (429, "x"), (429, "x"), (429, "x"),
+        (200, {"message": {"content": "local answer"}}),
+    ])
+
+    out = await LLMClient(settings, fake_http).cheap("s", "u")
+
+    assert out == "local answer"
+    urls = [c.url for c in fake_http.calls]
+    assert [c.json["model"] for c in fake_http.calls[:3]] == ["a:free", "b:free", "c:free"]
+    assert all("openrouter" in u for u in urls[:3]) and "openrouter" not in urls[3]
+
+
+async def test_whole_list_rate_limited_raises_when_fallback_is_off(
+    openrouter_settings, fake_http
+):
+    settings = _rotating(
+        openrouter_settings, "a:free", "b:free", fallback_to_local=False,
+    )
+    fake_http.respond(429, "x")
+
+    with pytest.raises(RateLimited):
+        await LLMClient(settings, fake_http).cheap("s", "u")
+
+    assert len(fake_http.calls) == 2  # each model once, no retries of a 429
+
+
+async def test_transient_failures_share_one_attempt_budget_across_the_list(
+    openrouter_settings, fake_http, monkeypatch
+):
+    """An unreachable service is not one model's fault, and it is not the
+    next model's fix either: it retries the SAME model and the budget stays
+    OPENROUTER_ATTEMPTS calls in total, not attempts-per-model. (A 5xx is a
+    different animal — that rotates; see the ProviderDown test below.)"""
+    import pipeline.llm as llm_mod
+
+    monkeypatch.setattr(llm_mod, "OPENROUTER_BACKOFF_S", 0)
+    settings = _rotating(
+        openrouter_settings, "a:free", "b:free", "c:free", "d:free",
+        fallback_to_local=False,
+    )
+    fake_http.raise_on_request = ConnectionError("down")  # unreachable, every call
+
+    with pytest.raises(Retryforever):
+        await llm_mod.LLMClient(settings, fake_http).cheap("s", "u")
+
+    assert len(fake_http.calls) == llm_mod.OPENROUTER_ATTEMPTS
+    assert {c.json["model"] for c in fake_http.calls} == {"a:free"}
+
+
+async def test_a_provider_5xx_rotates_to_the_next_model(
+    openrouter_settings, fake_http, monkeypatch
+):
+    """A 5xx is the provider failing one model (e.g. a 503 'provider returned
+    error', a safety service offline), so it rotates straight to the next
+    model instead of retrying the dead one — one call per model, no backoff."""
+    import pipeline.llm as llm_mod
+
+    monkeypatch.setattr(llm_mod, "OPENROUTER_BACKOFF_S", 0)
+    settings = _rotating(
+        openrouter_settings, "a:free", "b:free", "c:free", fallback_to_local=False,
+    )
+    fake_http.respond(503, "provider returned error")
+
+    with pytest.raises(ProviderDown):
+        await llm_mod.LLMClient(settings, fake_http).cheap("s", "u")
+
+    assert [c.json["model"] for c in fake_http.calls] == ["a:free", "b:free", "c:free"]
+
+
+async def test_a_bad_completion_rotates_to_the_next_model(
+    openrouter_settings, fake_http, monkeypatch
+):
+    """A model that returns prose where a json_schema was required is THAT
+    model's own fault, so the retry lands on the NEXT model (which is how a
+    schema-ignoring model falls through to the local: tail) rather than
+    hammering the same slug three times and never reaching the rest of the
+    list. It still spends a shared attempt, unlike a free 429 rotation."""
+    import pipeline.llm as llm_mod
+
+    monkeypatch.setattr(llm_mod, "OPENROUTER_BACKOFF_S", 0)
+    settings = _rotating(
+        openrouter_settings, "a:free", "b:free", "c:free", fallback_to_local=False,
+    )
+    fake_http.respond_sequence([
+        (200, or_reply("not json, just prose")),
+        (200, or_reply("still not json")),
+        (200, or_reply('{"ok": true}')),
+    ])
+
+    out = await llm_mod.LLMClient(settings, fake_http).cheap("s", "u", schema=SCHEMA)
+
+    assert out == {"ok": True}
+    assert [c.json["model"] for c in fake_http.calls] == ["a:free", "b:free", "c:free"]
+
+
+async def test_bad_completions_across_the_list_reach_the_local_fallback(
+    openrouter_settings, fake_http, monkeypatch
+):
+    """Every model returning junk exhausts the shared attempt budget rotating
+    across models, then the item lands on the local model — it is not stuck
+    retrying the first slug."""
+    import pipeline.llm as llm_mod
+
+    monkeypatch.setattr(llm_mod, "OPENROUTER_BACKOFF_S", 0)
+    settings = _rotating(
+        openrouter_settings, "a:free", "b:free", "c:free", "d:free",
+        fallback_to_local=True,
+    )
+    fake_http.respond_sequence(
+        [(200, or_reply("prose"))] * llm_mod.OPENROUTER_ATTEMPTS
+        + [(200, {"message": {"content": '{"ok": true}'}})]
+    )
+
+    out = await llm_mod.LLMClient(settings, fake_http).cheap("s", "u", schema=SCHEMA)
+
+    assert out == {"ok": True}
+    hit = [c.json["model"] for c in fake_http.calls if "openrouter" in c.url]
+    assert hit == ["a:free", "b:free", "c:free"][:llm_mod.OPENROUTER_ATTEMPTS]
+    assert "openrouter" not in fake_http.calls[-1].url  # local
+
+
+async def test_local_slug_routes_to_the_self_hosted_endpoint(
+    openrouter_settings, fake_http
+):
+    """A `local:<model>` slug in a rotation list routes to LOCAL_VISION_URL
+    with no auth header, and the model name is sent without the prefix."""
+    settings = _rotating(
+        openrouter_settings, "local:smolvlm",
+        local_vision_url="http://127.0.0.1:8099/v1/chat/completions",
+    )
+    fake_http.respond(200, or_reply("ok"))
+
+    assert await LLMClient(settings, fake_http).cheap("s", "u") == "ok"
+    call = fake_http.calls[-1]
+    assert call.url == "http://127.0.0.1:8099/v1/chat/completions"
+    assert call.json["model"] == "smolvlm"
+    assert "Authorization" not in (call.headers or {})
+
+
+async def test_single_model_list_still_works(openrouter_settings, fake_http):
+    """Back-compat: only OPENROUTER_MODEL_CHEAP set -> a one-item list."""
+    from pipeline.config import Settings
+
+    settings = Settings.load(env={
+        "DB_PATH": str(openrouter_settings.db_path),
+        "LLM_PROVIDER": "openrouter", "OPENROUTER_API_KEY": "k",
+        "OPENROUTER_MODEL_CHEAP": "only:free",
+    })
+    fake_http.respond(200, or_reply("hi"))
+
+    assert await LLMClient(settings, fake_http).cheap("s", "u") == "hi"
+    assert fake_http.last_json["model"] == "only:free"
+
+
+async def test_verify_never_rotates_through_openrouter_models(
+    openrouter_everything_settings, fake_http
+):
+    fake_http.respond(200, {"message": {"content": "ok"}})
+    await LLMClient(openrouter_everything_settings, fake_http).verify("s", "u")
+    assert fake_http.calls
+    assert all("openrouter" not in c.url for c in fake_http.calls)
+
+
+async def test_a_free_rotation_does_not_spend_the_transient_attempt_budget(
+    openrouter_settings, fake_http, monkeypatch
+):
+    """A 429 moves on for free, never touching the shared OPENROUTER_ATTEMPTS
+    budget — only a transient failure spends one. With two 429s then unusable
+    completions, all FOUR models are reached; had the 429s spent attempts, the
+    budget (3) would run out at the third model and d:free would never be
+    tried. (An empty 200 body is a BadCompletion, which spends an attempt AND
+    rotates to the next model.)"""
+    import pipeline.llm as llm_mod
+
+    monkeypatch.setattr(llm_mod, "OPENROUTER_BACKOFF_S", 0)
+    settings = _rotating(
+        openrouter_settings, "a:free", "b:free", "c:free", "d:free",
+        fallback_to_local=False,
+    )
+    fake_http.respond_sequence([(429, "x"), (429, "x"), (200, {}), (200, {})])
+
+    with pytest.raises(BadCompletion):
+        await llm_mod.LLMClient(settings, fake_http).cheap("s", "u")
+
+    assert [c.json["model"] for c in fake_http.calls] == [
+        "a:free", "b:free", "c:free", "d:free",
+    ]

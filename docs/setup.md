@@ -449,7 +449,10 @@ Booleans accept `1/true/yes/on`; anything else is false.
 | `MODEL_CHEAP_FALLBACK` / `_GOOD_FALLBACK` / `_VISION_FALLBACK` | unset | a second local model tried when the first fails or is missing. Unset: the chain stops at the first |
 | `NUM_CTX_CHEAP` / `NUM_CTX_GOOD` / `NUM_CTX_VISION` | `8192` / `16384` / `8192` | **must** be pinned: unpinned, Ollama loads the full context and spills to CPU. Not sent to OpenRouter |
 | `OPENROUTER_API_KEY` | unset | required if any role resolves to `openrouter` |
-| `OPENROUTER_MODEL_CHEAP` / `_GOOD` / `_VISION` | see the table above | `:free` slugs only; no auto-routers |
+| `OPENROUTER_MODELS_CHEAP` / `_GOOD` / `_VISION` | built-in free lists | **ordered**, comma-separated rotation list per role: a 429 or a 5xx `ProviderDown` or a gone slug advances to the next model, so one saturated free model never stalls a role. `:free` slugs only; no auto-routers. Supersedes the single `OPENROUTER_MODEL_<ROLE>` below when set |
+| `OPENROUTER_MODEL_CHEAP` / `_GOOD` / `_VISION` | see the table above | legacy single-model form; used only when the `OPENROUTER_MODELS_<ROLE>` list is unset |
+| `VISION_OPTIONAL` | `false` | `true`: a vision outage (every backend exhausted) **skips the image and ships the post text-first** instead of deferring the item until vision recovers (the default, T260). For free-tier deploys where vision can't be kept always-available and shipping beats waiting |
+| `LOCAL_VISION_URL` | unset | an OpenAI-compatible chat endpoint for a self-hosted model, reached by a `local:<model>` entry in a rotation list (e.g. a llama.cpp vision server on the phone). Sits at the tail of the vision rotation as a last resort before degrading — no auth, inherently free |
 | `VERIFY` | `true` | advisory pre-render verifier. `false`: compose calls nothing and writes `verification = null` |
 | `MODEL_VERIFY` / `NUM_CTX_VERIFY` | inherit `MODEL_GOOD` / `NUM_CTX_GOOD` | always local, never routed to OpenRouter |
 

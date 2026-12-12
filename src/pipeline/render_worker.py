@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -50,8 +51,18 @@ async def render(html_path: Path, out_dir: Path, count: int, prefix: str) -> dic
     paths: list[str] = []
     overflows: list[int] = []
 
+    # Default: Playwright's own bundled Chromium (Mac/Docker). On a host with no
+    # Playwright browser download — e.g. the phone, which uses the Termux system
+    # chromium — CHROMIUM_EXECUTABLE_PATH points at it, and Android/rootless
+    # Chromium needs --no-sandbox plus the low-resource flags.
+    launch: dict = {}
+    if exe := os.environ.get("CHROMIUM_EXECUTABLE_PATH"):
+        launch["executable_path"] = exe
+        launch["args"] = ["--no-sandbox", "--disable-dev-shm-usage",
+                          "--disable-gpu", "--single-process"]
+
     async with async_playwright() as p:
-        browser = await p.chromium.launch()
+        browser = await p.chromium.launch(**launch)
         try:
             page = await browser.new_page(viewport=VIEWPORT, device_scale_factor=1)
             await page.goto(html_path.as_uri())
@@ -76,13 +87,66 @@ async def render(html_path: Path, out_dir: Path, count: int, prefix: str) -> dic
     return {"paths": paths, "overflows": overflows}
 
 
+def render_selenium(html_path: Path, out_dir: Path, count: int, prefix: str) -> dict:
+    """Selenium + chromedriver backend for hosts where Playwright's own driver
+    will not run — notably Android/Termux (Playwright raises "Unsupported
+    platform: android"). Uses the Termux system chromium via chromedriver and
+    mirrors the Playwright path's behaviour exactly: same viewport, same
+    overflow predicate, same shrink-and-remeasure, same per-slide element shot.
+    Enabled with RENDER_BACKEND=selenium."""
+    import time
+
+    from selenium import webdriver
+    from selenium.webdriver.chrome.options import Options
+    from selenium.webdriver.chrome.service import Service
+    from selenium.webdriver.common.by import By
+
+    out_dir.mkdir(parents=True, exist_ok=True)
+    paths: list[str] = []
+    overflows: list[int] = []
+
+    opts = Options()
+    if exe := os.environ.get("CHROMIUM_EXECUTABLE_PATH"):
+        opts.binary_location = exe
+    for arg in ("--headless=new", "--no-sandbox", "--disable-dev-shm-usage",
+                "--disable-gpu", "--single-process", "--hide-scrollbars",
+                "--force-device-scale-factor=1",
+                f"--window-size={VIEWPORT['width']},{VIEWPORT['height']}"):
+        opts.add_argument(arg)
+    service = Service(executable_path=os.environ.get("CHROMEDRIVER_PATH", "chromedriver"))
+    driver = webdriver.Chrome(service=service, options=opts)
+    check = f"return ({OVERFLOWS_JS})(arguments[0]);"
+    try:
+        driver.set_window_size(VIEWPORT["width"], VIEWPORT["height"])
+        driver.get(html_path.as_uri())
+        time.sleep(0.25)  # let webfonts and layout settle
+
+        for index in range(count):
+            slide = driver.find_element(By.ID, f"slide-{index}")
+            if driver.execute_script(check, slide):
+                driver.execute_script("arguments[0].setAttribute('data-shrink', '1')", slide)
+                time.sleep(0.06)
+                if driver.execute_script(check, slide):
+                    overflows.append(index)
+            target = out_dir / f"{prefix}_slide_{index + 1:02d}.png"
+            slide.screenshot(str(target))
+            paths.append(str(target))
+    finally:
+        driver.quit()
+
+    return {"paths": paths, "overflows": overflows}
+
+
 def main() -> int:
     if len(sys.argv) != 5:
         print(json.dumps({"error": "usage: html_path out_dir count prefix"}))
         return 2
     html_path, out_dir, count, prefix = sys.argv[1:]
     try:
-        result = asyncio.run(render(Path(html_path), Path(out_dir), int(count), prefix))
+        if os.environ.get("RENDER_BACKEND") == "selenium":
+            result = render_selenium(Path(html_path), Path(out_dir), int(count), prefix)
+        else:
+            result = asyncio.run(render(Path(html_path), Path(out_dir), int(count), prefix))
     except Exception as exc:
         print(json.dumps({"error": f"{type(exc).__name__}: {exc}"}))
         return 1

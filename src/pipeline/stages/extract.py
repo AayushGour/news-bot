@@ -125,11 +125,19 @@ async def _extract_images(llm, paths: list[str]) -> list[dict]:
                 VISION_SYSTEM, "Transcribe, describe, and rate this image.",
                 [path], schema=IMAGE_SCHEMA,
             )
-        except (Retryforever, Terminal):
+        except (Retryforever, Terminal) as exc:
             # An outage is not "this image has no description": degrading would
             # persist a hole where the story may live, and nothing would retry
-            # it. Defer the item instead (T260, D235).
-            raise
+            # it. Defer the item instead (T260, D235) — UNLESS vision is
+            # configured best-effort (free-tier, where vision cannot be kept
+            # always-available): then skip the image and ship text-first.
+            if not getattr(getattr(llm, "settings", None), "vision_optional", False):
+                raise
+            log.warning("vision unavailable for %s; vision_optional, shipping "
+                        "without it: %s", path, exc)
+            descriptions.append({"path": str(path),
+                                 "error": f"vision unavailable: {type(exc).__name__}"})
+            continue
         except Exception as exc:
             # A fault of this image is survivable; the post text usually carries
             # the story. Recorded with an error marker, not dropped silently.

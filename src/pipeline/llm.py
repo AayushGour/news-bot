@@ -84,6 +84,7 @@ from .faults import OnceAlerter
 from .errors import (
     BadCompletion,
     ConfigFault,
+    ProviderDown,
     RateLimited,
     Retryable,
     Retryforever,
@@ -609,50 +610,94 @@ class LLMClient:
                     system, user, schema, temperature, images,
                 )
 
-        # Everything transient gets the same treatment: three attempts at
-        # OpenRouter, then this one call runs on the local model. Free-tier
+        # Everything transient gets the same treatment: up to three attempts
+        # at OpenRouter, then this one call runs on the local model. Free-tier
         # backends fail in several ways and every one of them has now cost an
         # item — a rate limit, a completion that is empty or prose where a
         # schema was required, and the service being unreachable. Deferring
         # instead would stall the queue behind someone else's load while a
         # working local model sits idle.
         #
+        # ROTATION: a role has an ordered list of models. Anything that is
+        # that ONE model's own problem — a rate limit, a gone slug, a provider
+        # 5xx, or a completion that is empty or prose where a schema was
+        # required — advances to the next model at once (no backoff, no spent
+        # attempt, bounded by the list's length), because a retry of the same
+        # slug fails the same way. This is what lets a model that ignores
+        # json_schema fall through to one that honours it, and on down to a
+        # local: tail entry. Only an unreachable service spends the shared
+        # OPENROUTER_ATTEMPTS budget — it is the connection, not the model, so
+        # the SAME model is retried — so total calls stay
+        # <= len(models) + OPENROUTER_ATTEMPTS, not their product. The local
+        # fallback below runs only once the list is exhausted.
+        #
         # A 4xx about OUR request is deliberately excluded: it fails
         # identically every time, and falling back would hide a real request
         # bug behind a weaker model. A 4xx that OpenRouter attributes to the
         # upstream PROVIDER is a different animal and is classified as
         # infrastructure at the call site below.
+        models = self.settings.openrouter_models(role)
         last: Exception | None = None
         reason = "unavailable"
-        spent = 0
-        for attempt in range(1, OPENROUTER_ATTEMPTS + 1):
-            spent = attempt
+        attempts = 0  # shared transient budget spent (unusable completion / unreachable)
+        position = 0
+        while position < len(models):
             try:
                 return await self._openrouter(
-                    self._model(role), system, user, schema, temperature, images,
+                    models[position], system, user, schema, temperature, images,
                     degraded_schema=degraded_schema,
                 )
-            except ConfigFault as exc:
-                # The slug is wrong; two more attempts fail identically.
-                # Straight to the local chain (or out, with fallback off).
-                last, reason = exc, "misconfigured"
-                break
-            except RateLimited as exc:
-                last, reason = exc, "rate-limited"
-            except BadCompletion as exc:
-                last, reason = exc, "returning an unusable completion"
-            except Retryforever as exc:
-                # Unreachable or 5xx. RateLimited subclasses this, so it must
-                # be caught after it.
-                last, reason = exc, "unreachable"
-
-            if attempt < OPENROUTER_ATTEMPTS:
-                delay = OPENROUTER_BACKOFF_S * attempt
-                log.warning(
-                    "openrouter %s on %s (attempt %d/%d), retrying in %ss",
-                    reason, role, attempt, OPENROUTER_ATTEMPTS, delay,
+            except (ConfigFault, RateLimited, ProviderDown) as exc:
+                # Gone slug, rate limit, or provider 5xx: all this ONE model's,
+                # so try the next one at once — no backoff, no attempt spent
+                # (bounded by the list length). ProviderDown must be caught
+                # before its Retryforever base below.
+                last = exc
+                reason = (
+                    "misconfigured" if isinstance(exc, ConfigFault)
+                    else "rate-limited" if isinstance(exc, RateLimited)
+                    else "provider-down"
                 )
-                await asyncio.sleep(delay)
+                position += 1
+                if position < len(models):
+                    log.warning(
+                        "openrouter %s on %s (%s); rotating to %s",
+                        reason, role, models[position - 1], models[position],
+                    )
+                continue
+            except BadCompletion as exc:
+                # Empty, or prose where a schema was required. It may be a
+                # one-off, so it spends a shared attempt; but retrying the SAME
+                # slug tends to repeat it, so the retry lands on the NEXT model.
+                # That is what lets a model which ignores json_schema fall
+                # through to one that honours it, and on to a local: tail entry.
+                last, reason, rotate = exc, "returning an unusable completion", True
+            except Retryforever as exc:
+                # Unreachable (connection/timeout): not this model's fault and
+                # not the next model's fix, so retry the SAME model. RateLimited
+                # subclasses this, so it must be caught after it (above).
+                last, reason, rotate = exc, "unreachable", False
+
+            # A transient failure (the two cases above). Both spend one attempt
+            # from the role's shared budget, so total calls stay
+            # <= len(models) + OPENROUTER_ATTEMPTS, not their product.
+            attempts += 1
+            if attempts >= OPENROUTER_ATTEMPTS:
+                break
+            if rotate:
+                position += 1
+                if position >= len(models):
+                    break
+                log.warning(
+                    "openrouter %s on %s (%s); rotating to %s",
+                    reason, role, models[position - 1], models[position],
+                )
+            delay = OPENROUTER_BACKOFF_S * attempts
+            log.warning(
+                "openrouter %s on %s (attempt %d/%d), retrying in %ss",
+                reason, role, attempts, OPENROUTER_ATTEMPTS, delay,
+            )
+            await asyncio.sleep(delay)
 
         if not self.settings.fallback_to_local:
             raise last
@@ -660,7 +705,7 @@ class LLMClient:
         chain = self._local_chain(role)
         log.warning(
             "openrouter %s on %s after %d attempt(s); falling back to local %s",
-            reason, role, spent, " then ".join(chain),
+            reason, role, attempts + position, " then ".join(chain),
         )
         # Walk the local chain. A second local model earns its place only by
         # answering when the first cannot — a model that is absent from Ollama
@@ -801,6 +846,17 @@ class LLMClient:
         array as data URLs instead of a base64 ``images`` list, and ``num_ctx``
         does not exist here.
         """
+        # A ``local:<model>`` slug routes to the self-hosted OpenAI-compatible
+        # endpoint (local_vision_url) with no auth, instead of OpenRouter — a
+        # small on-device model as the rotation's last resort. Everything else
+        # (payload shape, parsing, error classification) is identical.
+        url = OPENROUTER_URL
+        api_key = self.settings.openrouter_api_key
+        if model.startswith("local:"):
+            model = model[len("local:"):]
+            url = self.settings.local_vision_url
+            api_key = ""
+
         content: Any = user
         if images:
             content = [{"type": "text", "text": user}] + [
@@ -826,7 +882,7 @@ class LLMClient:
                 "json_schema": {"name": "response", "strict": True, "schema": schema},
             }
 
-        headers = {"Authorization": f"Bearer {self.settings.openrouter_api_key}"}
+        headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
 
         # What T81 diagnoses the answer against. Starts as the real wire
         # `schema`; the degrade branch below repoints it at whatever schema
@@ -839,7 +895,7 @@ class LLMClient:
             try:
                 response = await asyncio.wait_for(
                     self.http.post(
-                        OPENROUTER_URL, json=payload, headers=headers,
+                        url, json=payload, headers=headers,
                         timeout=CALL_DEADLINE_S,
                     ),
                     timeout=CALL_DEADLINE_S,
@@ -880,7 +936,10 @@ class LLMClient:
                 # fine, so it must not spend an attempt on someone else's load.
                 raise RateLimited(f"openrouter 429: {body[:200]}")
             if status >= 500:
-                raise Retryforever(f"openrouter {status}: {body[:200]}")
+                # One model's provider is down (503 'provider returned error',
+                # safety service offline). Rotatable: a different model/provider
+                # in the list usually serves.
+                raise ProviderDown(f"openrouter {status}: {body[:200]}")
             if status in _TERMINAL_STATUSES:
                 raise Terminal(f"openrouter {status}: {body[:200]}")
             if _is_model_gone(status, body):

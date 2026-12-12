@@ -521,6 +521,9 @@ A deck of nothing but headline-and-bullets is the failure mode, and so is a
 forced template. Aim for at least one non-bullet slide where the material has
 that shape.
 
+Length: most decks are 7-9 slides (closers included). Do not pad to a count or
+split one idea across two thin slides.
+
 EVERY SLIDE MUST HAVE BODY CONTENT. A headline on its own renders as a heading
 floating on an empty page and is discarded. The headline is a label, not the
 content:
@@ -542,8 +545,8 @@ brief. If the brief flags a contradiction between sources, reflect that
 uncertainty rather than picking a side.
 
 Also write:
-- "caption": <= 500 chars, may use emoji. Line 1 names the subject in
-  searchable words; end on a question, then "Save this for later."
+- "caption": aim 150-280 chars (500 hard max). May use emoji. Line 1 names the
+  subject in searchable words; end on a question, then "Save this for later."
 - "hashtags": 3-5 lowercase tags, no # symbol. Five is the hard maximum.
   The most specific ones; a broad one like #ai reaches nobody.
 

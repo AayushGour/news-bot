@@ -83,7 +83,11 @@ def or_fallback(openrouter_settings):
 async def test_openrouter_gone_model_is_a_config_fault_without_retries(
     openrouter_settings, fake_http, status, body,
 ):
-    s = replace(openrouter_settings, fallback_to_local=False)
+    # One-model list: rotation (test_llm.py) would otherwise try the next slug.
+    s = replace(
+        openrouter_settings, fallback_to_local=False,
+        openrouter_models_cheap=("only:free",),
+    )
     fake_http.respond(status, body)
     with pytest.raises(ConfigFault):
         await LLMClient(s, fake_http).cheap("s", "u")
@@ -91,6 +95,7 @@ async def test_openrouter_gone_model_is_a_config_fault_without_retries(
 
 
 async def test_openrouter_gone_model_falls_to_local_then_spare(or_fallback, fake_http):
+    or_fallback = replace(or_fallback, openrouter_models_good=("only:free",))
     fake_http.respond_sequence([
         (404, GONE),
         (404, MISSING),          # local primary also absent

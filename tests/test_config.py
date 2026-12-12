@@ -136,10 +136,73 @@ def test_default_cheap_model_is_pinned_and_verified_enforcing():
     were wrong for different reasons. nvidia/nemotron-3.5-super-vl:free
     is the slug that was live-tested to actually honour a json_schema with a
     contradictory enum rather than ignore it or auto-route elsewhere."""
-    from pipeline.config import _DEFAULT_OPENROUTER_MODEL_CHEAP
+    from pipeline.config import _DEFAULT_OPENROUTER_MODELS
     assert Settings.load({}).openrouter_model_cheap == (
-        _DEFAULT_OPENROUTER_MODEL_CHEAP
+        _DEFAULT_OPENROUTER_MODELS["cheap"][0]
     )
+
+
+def test_every_default_rotation_slug_is_free():
+    s = Settings.load({})
+    for role in ("cheap", "good", "vision"):
+        assert len(s.openrouter_models(role)) >= 1
+        assert all(is_free_model(slug) for slug in s.openrouter_models(role))
+
+
+def test_default_cheap_head_matches_the_verified_field_default():
+    """load({}) and a bare Settings() must agree on the cheap primary: the list
+    head is _DEFAULT_OPENROUTER_MODEL_CHEAP (super-vl), not the unverified
+    lightning that merely happened to sit first in the list."""
+    from pipeline.config import _DEFAULT_OPENROUTER_MODEL_CHEAP
+    assert Settings.load({}).openrouter_model_cheap == _DEFAULT_OPENROUTER_MODEL_CHEAP
+    assert Settings().openrouter_model_cheap == _DEFAULT_OPENROUTER_MODEL_CHEAP
+    assert "lightning" not in Settings.load({}).openrouter_model_cheap
+
+
+def test_local_vision_slug_without_an_endpoint_fails_at_startup():
+    """A local: rotation slug is exempt from the free/auto checks, so a missing
+    LOCAL_VISION_URL would otherwise surface only as every call to that slot
+    failing 'unreachable'. Catch it at startup instead."""
+    env = {**MINIMAL, "LLM_PROVIDER": "openrouter", "OPENROUTER_API_KEY": "sk-or-x",
+           "OPENROUTER_MODELS_VISION":
+               "nvidia/nemotron-3.5-super-vl:free,local:smolvlm"}
+    with pytest.raises(MissingConfig, match="LOCAL_VISION_URL"):
+        Settings.load(env=env).validate_for_run(env=env)
+
+
+def test_local_vision_slug_with_an_endpoint_validates():
+    env = {**MINIMAL, "LLM_PROVIDER": "openrouter", "OPENROUTER_API_KEY": "sk-or-x",
+           "OPENROUTER_MODELS_VISION":
+               "nvidia/nemotron-3.5-super-vl:free,local:smolvlm",
+           "LOCAL_VISION_URL": "http://127.0.0.1:8099/v1/chat/completions"}
+    Settings.load(env=env).validate_for_run(env=env)
+
+
+def test_models_list_env_is_parsed_stripped_and_head_is_primary():
+    s = Settings.load(env={**MINIMAL, "OPENROUTER_MODELS_GOOD": " a:free , ,b:free,"})
+    assert s.openrouter_models("good") == ["a:free", "b:free"]
+    assert s.openrouter_model_good == "a:free"
+
+
+def test_models_list_beats_single_and_single_beats_default():
+    both = Settings.load(env={**MINIMAL, "OPENROUTER_MODELS_GOOD": "l:free",
+                              "OPENROUTER_MODEL_GOOD": "single:free"})
+    assert both.openrouter_models("good") == ["l:free"]
+    single = Settings.load(env={**MINIMAL, "OPENROUTER_MODEL_GOOD": "single:free"})
+    assert single.openrouter_models("good") == ["single:free"]
+    blank = Settings.load(env={**MINIMAL, "OPENROUTER_MODELS_GOOD": " , "})
+    assert blank.openrouter_models("good") == list(
+        Settings.load({}).openrouter_models("good"))
+
+
+def test_directly_built_settings_rotate_over_just_the_single_model():
+    assert Settings().openrouter_models("cheap") == [Settings().openrouter_model_cheap]
+
+
+def test_paid_slug_hidden_behind_a_free_head_is_still_refused():
+    env = _openrouter_env(OPENROUTER_MODELS_CHEAP="a:free,google/gemini-2.5-flash-lite")
+    with pytest.raises(MissingConfig, match="gemini-2.5-flash-lite"):
+        Settings.load(env=env).validate_model_config()
 
 
 @pytest.mark.parametrize("slug", [
@@ -591,9 +654,9 @@ def test_env_example_slugs_agree_with_config_py_defaults():
     env_defaults = {k: v for k, v in raw.items() if v is not None}
     code_defaults = Settings.load(env={})
 
-    assert env_defaults["OPENROUTER_MODEL_CHEAP"] == code_defaults.openrouter_model_cheap
-    assert env_defaults["OPENROUTER_MODEL_GOOD"] == code_defaults.openrouter_model_good
-    assert env_defaults["OPENROUTER_MODEL_VISION"] == code_defaults.openrouter_model_vision
+    for role in ("cheap", "good", "vision"):
+        listed = env_defaults[f"OPENROUTER_MODELS_{role.upper()}"].split(",")
+        assert listed == code_defaults.openrouter_models(role)
 
 
 # --- T222/D197: the verifier's local-only config ----------------------------

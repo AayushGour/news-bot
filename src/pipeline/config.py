@@ -115,6 +115,38 @@ _DEFAULT_NUM_CTX_GOOD = 16384
 #: json_schema rather than advertise support and ignore it (T69, T231).
 _DEFAULT_OPENROUTER_MODEL_CHEAP = "nvidia/nemotron-3.5-super-vl:free"
 
+#: Per-role OpenRouter rotation lists. On a 429 or a gone slug ``llm.py``
+#: advances to the next entry, so one saturated free model no longer stalls a
+#: role. All free (``validate_model_config`` checks every entry). Order is
+#: preference: the head is what ``openrouter_model_<role>`` resolves to.
+_DEFAULT_OPENROUTER_MODELS = {
+    "cheap": (
+        # Head MUST be _DEFAULT_OPENROUTER_MODEL_CHEAP (super-vl): the one
+        # live-verified to enforce json_schema (T69/T231). lightning does not
+        # — it sits lower, reached only after super-vl rate-limits.
+        _DEFAULT_OPENROUTER_MODEL_CHEAP,
+        "nvidia/nemotron-3.5-lightning:free",
+        "scaledown/toolcall:free",
+        "liquid/lfm-3-1.7b:free",
+        "recursive/flint-v1.1:free",
+        "nvidia/nemotron-3-ultra-550b-a55b:free",
+    ),
+    "good": (
+        "nvidia/nemotron-3-ultra-550b-a55b:free",
+        "nvidia/nemotron-3.5-lightning:free",
+        "scaledown/toolcall:free",
+        "recursive/flint-latest:free",
+        "recursive/flint-v1.1:free",
+    ),
+    "vision": (
+        "nvidia/nemotron-3.5-super-vl:free",
+        "google/gemma-4-31b-it:free",
+        "google/gemma-4-26b-a4b-it:free",
+        "meta/muse-ember-1.1:free",
+        "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+    ),
+}
+
 #: OpenRouter marks zero-cost models with a ``:free`` suffix. This is an
 #: extension point for a slug that is verified free (priced at 0 for both
 #: prompt and completion against the models API) but does not happen to carry
@@ -247,6 +279,23 @@ def _bool(value: str | None, default: bool) -> bool:
     return value.strip().lower() in {"1", "true", "yes", "on"}
 
 
+def _csv(value: str | None) -> tuple[str, ...]:
+    """Comma-separated env value -> stripped, non-empty items."""
+    return tuple(item.strip() for item in (value or "").split(",") if item.strip())
+
+
+def _openrouter_models(e: Mapping[str, str], role: str) -> tuple[str, ...]:
+    """The rotation list for ``role``: ``OPENROUTER_MODELS_<ROLE>``, else the
+    single legacy ``OPENROUTER_MODEL_<ROLE>`` (so an existing .env keeps
+    working), else the built-in free defaults."""
+    key = role.upper()
+    return (
+        _csv(e.get(f"OPENROUTER_MODELS_{key}"))
+        or _csv(e.get(f"OPENROUTER_MODEL_{key}"))
+        or _DEFAULT_OPENROUTER_MODELS[role]
+    )
+
+
 def _int(value: str | None, default: int) -> int:
     try:
         return int(value) if value not in (None, "") else default
@@ -344,9 +393,19 @@ class Settings:
     #: ``response_format: json_schema`` rather than merely advertising support
     #: for it in the models API and then ignoring it at runtime. The previous
     #: default, ``nvidia/nemotron-3.5-lightning:free``, does neither.
-    openrouter_model_cheap: str = _DEFAULT_OPENROUTER_MODEL_CHEAP
-    openrouter_model_good: str = "nvidia/nemotron-3-ultra-550b-a55b:free"
-    openrouter_model_vision: str = "google/gemma-4-31b-it:free"
+    #: Each is its rotation list's head (below), so a bare ``Settings()`` and
+    #: ``Settings.load({})`` resolve the SAME primary for every role — the two
+    #: construction paths can never drift apart.
+    openrouter_model_cheap: str = _DEFAULT_OPENROUTER_MODELS["cheap"][0]
+    openrouter_model_good: str = _DEFAULT_OPENROUTER_MODELS["good"][0]
+    openrouter_model_vision: str = _DEFAULT_OPENROUTER_MODELS["vision"][0]
+    #: Rotation lists (``OPENROUTER_MODELS_<ROLE>``), filled by ``load()``; the
+    #: single ``openrouter_model_<role>`` above is each list's head. Empty (a
+    #: bare ``Settings()``) means "just the single model" — see
+    #: ``openrouter_models``.
+    openrouter_models_cheap: tuple[str, ...] = ()
+    openrouter_models_good: tuple[str, ...] = ()
+    openrouter_models_vision: tuple[str, ...] = ()
 
     # --- research ---
     searxng_url: str = "http://localhost:8080"
@@ -446,6 +505,18 @@ class Settings:
     #: On a sustained OpenRouter rate limit, use the local Ollama model for
     #: that call rather than stalling the item behind shared free-tier load.
     fallback_to_local: bool = True
+    #: Vision is best-effort, not blocking. When true, a vision outage (every
+    #: backend exhausted) degrades the image to a skipped marker and the post
+    #: ships text-first, instead of deferring the item until vision recovers
+    #: (the default, T260). Set on free-tier deployments where vision cannot be
+    #: kept always-available and shipping beats waiting.
+    vision_optional: bool = False
+    #: An OpenAI-compatible chat endpoint for a locally-hosted model, reached
+    #: by a ``local:<model>`` entry in a rotation list (see ``_openrouter``).
+    #: Lets a small on-device model (e.g. a llama.cpp vision server) sit at the
+    #: tail of the vision rotation as a last resort before degrading — no auth,
+    #: inherently free, so exempt from the free/auto-router checks.
+    local_vision_url: str = ""
     #: Which requests get a worked example deck: "off", "list" (enumerations
     #: only) or "all".
     #:
@@ -500,6 +571,11 @@ class Settings:
         # moment someone sets MODEL_GOOD without also touching this.
         model_good = e.get("MODEL_GOOD", _DEFAULT_MODEL_GOOD)
         num_ctx_good = _int(e.get("NUM_CTX_GOOD"), _DEFAULT_NUM_CTX_GOOD)
+        # Each rotation list is parsed once; the single openrouter_model_<role>
+        # is just its head, so the two can never disagree.
+        or_cheap = _openrouter_models(e, "cheap")
+        or_good = _openrouter_models(e, "good")
+        or_vision = _openrouter_models(e, "vision")
         return cls(
             telegram_api_id=_int(e.get("TELEGRAM_API_ID"), 0),
             telegram_api_hash=e.get("TELEGRAM_API_HASH", ""),
@@ -532,12 +608,12 @@ class Settings:
             model_good_fallback=e.get("MODEL_GOOD_FALLBACK", ""),
             model_vision_fallback=e.get("MODEL_VISION_FALLBACK", ""),
             openrouter_api_key=e.get("OPENROUTER_API_KEY", ""),
-            openrouter_model_cheap=e.get(
-                "OPENROUTER_MODEL_CHEAP", _DEFAULT_OPENROUTER_MODEL_CHEAP),
-            openrouter_model_good=e.get(
-                "OPENROUTER_MODEL_GOOD", "nvidia/nemotron-3-ultra-550b-a55b:free"),
-            openrouter_model_vision=e.get(
-                "OPENROUTER_MODEL_VISION", "google/gemma-4-31b-it:free"),
+            openrouter_model_cheap=or_cheap[0],
+            openrouter_model_good=or_good[0],
+            openrouter_model_vision=or_vision[0],
+            openrouter_models_cheap=or_cheap,
+            openrouter_models_good=or_good,
+            openrouter_models_vision=or_vision,
             searxng_url=e.get("SEARXNG_URL", "http://localhost:8080"),
             searxng_categories=e.get("SEARXNG_CATEGORIES", "general,it,news"),
             openserp_url=e.get("OPENSERP_URL", ""),
@@ -564,6 +640,8 @@ class Settings:
             few_shot_examples=_few_shot_mode(
                 e.get("FEW_SHOT_EXAMPLES"), default="list"),
             fallback_to_local=_bool(e.get("FALLBACK_TO_LOCAL"), True),
+            vision_optional=_bool(e.get("VISION_OPTIONAL"), False),
+            local_vision_url=e.get("LOCAL_VISION_URL", ""),
             dashboard_host=e.get("DASHBOARD_HOST", "127.0.0.1"),
             dry_run=_bool(e.get("DRY_RUN"), True),
             retention_enabled=_bool(e.get("RETENTION_ENABLED"), True),
@@ -585,6 +663,13 @@ class Settings:
             backup_dir=Path(e["BACKUP_DIR"]) if e.get("BACKUP_DIR") else DEFAULT_BACKUP_DIR,
             backup_interval_s=max(0, _int(e.get("BACKUP_INTERVAL_S"), BACKUP_INTERVAL_S)),
         )
+
+    def openrouter_models(self, role: str) -> list[str]:
+        """Ordered OpenRouter models for ``role``; ``llm.py`` rotates through
+        them. Falls back to the single ``openrouter_model_<role>`` when no
+        list was configured (a directly-built ``Settings``)."""
+        listed = getattr(self, f"openrouter_models_{role}")
+        return list(listed) or [getattr(self, f"openrouter_model_{role}")]
 
     def provider_for(self, role: str) -> str:
         """The effective inference backend for ``role`` (T216).
@@ -679,12 +764,18 @@ class Settings:
                 "LLM_PROVIDER=openrouter but OPENROUTER_API_KEY is not set."
             )
         if openrouter_roles:
-            slug_for_role = {
-                "cheap": ("OPENROUTER_MODEL_CHEAP", self.openrouter_model_cheap),
-                "good": ("OPENROUTER_MODEL_GOOD", self.openrouter_model_good),
-                "vision": ("OPENROUTER_MODEL_VISION", self.openrouter_model_vision),
-            }
-            configured = tuple(slug_for_role[role] for role in openrouter_roles)
+            # Every slug in a role's rotation list is checked, not just the
+            # head; reported under the OPENROUTER_MODEL_<ROLE> name (the
+            # setting an operator most likely edited).
+            # A ``local:<model>`` entry routes to a self-hosted endpoint
+            # (local_vision_url) — no auth, inherently free, not an upstream
+            # OpenRouter slug — so it is exempt from the free/auto checks.
+            configured = tuple(
+                (f"OPENROUTER_MODEL_{role.upper()}", slug)
+                for role in openrouter_roles
+                for slug in self.openrouter_models(role)
+                if not slug.startswith("local:")
+            )
             # An auto-router serves a different upstream model on every call —
             # unknown context window, unknown instruction-following, and a
             # model that silently ignores response_format looks identical to
@@ -692,9 +783,9 @@ class Settings:
             # That makes every run irreproducible, which is a different defect
             # from cost, so it is checked and reported separately: a paid slug
             # and an auto-routed one must not be confused for the same mistake.
-            routed = {name: slug for name, slug in configured if is_auto_router(slug)}
+            routed = [(n, slug) for n, slug in configured if is_auto_router(slug)]
             if routed:
-                listed = ", ".join(f"{n}={s!r}" for n, s in sorted(routed.items()))
+                listed = ", ".join(f"{n}={s!r}" for n, s in sorted(routed))
                 raise MissingConfig(
                     "OpenRouter auto-router slugs are not allowed: "
                     f"{listed}. An auto-router serves a different model on "
@@ -707,15 +798,30 @@ class Settings:
             # by omission, not by decision — an unset variable used to fall
             # through to a priced default and nothing said so until the
             # invoice.
-            paid = {
-                name: slug for name, slug in configured if not is_free_model(slug)
-            }
+            paid = [(n, slug) for n, slug in configured if not is_free_model(slug)]
             if paid:
-                listed = ", ".join(f"{n}={s!r}" for n, s in sorted(paid.items()))
+                listed = ", ".join(f"{n}={s!r}" for n, s in sorted(paid))
                 raise MissingConfig(
                     "Only free OpenRouter models are allowed, but these are not "
                     f"free: {listed}. Use a slug ending in ':free' (browse them "
                     "at https://openrouter.ai/models?max_price=0)."
+                )
+            # A ``local:<model>`` slug routes to local_vision_url; with it unset
+            # the call POSTs to an empty URL and every rotation through that
+            # slot fails "unreachable". The slug is exempt from the free/auto
+            # checks above, so catch this misconfiguration here rather than one
+            # dropped item at a time.
+            local_slugs = [
+                (f"OPENROUTER_MODEL_{role.upper()}", slug)
+                for role in openrouter_roles
+                for slug in self.openrouter_models(role)
+                if slug.startswith("local:")
+            ]
+            if local_slugs and not self.local_vision_url:
+                listed = ", ".join(f"{n}={s!r}" for n, s in sorted(local_slugs))
+                raise MissingConfig(
+                    f"local: rotation slug(s) {listed} route to a self-hosted "
+                    "endpoint, but LOCAL_VISION_URL is not set."
                 )
 
     def validate_for_run(self, env: dict[str, str] | None = None) -> None:

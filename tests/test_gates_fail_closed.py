@@ -9,6 +9,8 @@ item's attempts are unchanged, the operator was asked nothing, and nothing
 degraded was persisted.
 """
 
+import types
+
 import pytest
 
 from pipeline.conversation import NeedsInput
@@ -130,6 +132,20 @@ async def test_vision_own_fault_still_degrades_with_a_marker(fake_http):
                 raw_media_paths=["/tmp/a.png"])
     out = await extract(item, _VisionLLM(RuntimeError("bad image")), fake_http)
     assert "RuntimeError" in out["extracted"]["image_descriptions"][0]["error"]
+
+
+async def test_vision_optional_degrades_outage_instead_of_deferring(fake_http):
+    """With vision_optional=True a vision OUTAGE (every backend exhausted) skips
+    the image and ships the post text-first, rather than deferring the item —
+    the free-tier override of the default defer (T260)."""
+    class _OptionalVisionLLM(_VisionLLM):
+        settings = types.SimpleNamespace(vision_optional=True)
+
+    item = Item(id=1, source="dm", status=Status.INGESTED, raw_text="look",
+                raw_media_paths=["/tmp/a.png"])
+    out = await extract(item, _OptionalVisionLLM(Retryforever("down")), fake_http)
+    marker = out["extracted"]["image_descriptions"][0]["error"]
+    assert "vision unavailable" in marker and "Retryforever" in marker
 
 
 # ----------------------------------------------------------------- enumerate

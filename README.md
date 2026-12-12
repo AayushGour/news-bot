@@ -32,11 +32,16 @@ MinIO behind a Cloudflare tunnel or Cloudflare R2, and search is a self-hosted
 SearXNG — nothing leaves the box except the search queries, the page and image
 fetches, any hosted model calls, and the finished post.
 
+It can also run **24/7 on a rooted Android phone** (Termux + supervisord
+instead of Docker, fully on OpenRouter's free tier) so your laptop can be off —
+see [Deploy on a phone](docs/deploy-phone.md).
+
 ## Documentation
 
 | Doc | Read it when |
 |---|---|
-| **[Setup](docs/setup.md)** | first install — every credential, service, check, and the full configuration reference |
+| **[Setup](docs/setup.md)** | first install (Docker) — every credential, service, check, and the full configuration reference |
+| **[Deploy on a phone](docs/deploy-phone.md)** | running the whole stack on a rooted Android phone (Termux + supervisord), free-tier only |
 | **[Usage](docs/usage.md)** | running it day to day, and fixing what breaks |
 | **[Architecture](docs/architecture.md)** | understanding *why* it is shaped this way; the state machine |
 | **[Development](docs/development.md)** | changing the code, adding a stage or slide type, the team process |

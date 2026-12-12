@@ -77,6 +77,17 @@ class RateLimited(Retryforever):
     """
 
 
+class ProviderDown(Retryforever):
+    """An upstream provider returned a 5xx for one model (e.g. OpenRouter 503
+    'provider returned error', a model's safety service offline).
+
+    One model's problem, not ours, so the LLM client rotates straight to the
+    next model in the role's list — a different model served by a different
+    provider usually works. A subclass of Retryforever so, once the list is
+    exhausted, anything that handles Retryforever still defers/falls back.
+    """
+
+
 class BadCompletion(Retryable):
     """The provider answered, but the answer is unusable.
 
