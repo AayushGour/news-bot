@@ -1483,6 +1483,42 @@ def normalise_slides(slides: list[dict], images: list[dict] | None = None) -> li
 #: Instagram rejects captions carrying more than this many hashtags.
 MAX_HASHTAGS = 5
 
+#: The prompt asks for a 150-280 char caption, but a larger `good` model takes
+#: editorial licence and overruns it (parity eval 2026-12-11: mean 388 chars,
+#: one at 638, 0/6 in band). The ceiling is enforced in code the same way the
+#: hashtag cap is -- the prompt is the request, this is the guarantee. Only the
+#: editorial prose is bounded; the credit line and hashtags are appended AFTER
+#: the trim and are structural, not counted against it.
+MAX_CAPTION_CHARS = 280
+
+#: A sentence-ending mark followed by whitespace or the string end. Used to
+#: find whole-sentence cut points so a trimmed caption never ends mid-sentence.
+_SENTENCE_END = re.compile(r"[.!?](?=\s|$)")
+
+
+def trim_caption_prose(caption: str, limit: int = MAX_CAPTION_CHARS) -> str:
+    """Trim over-long caption prose to whole sentences within ``limit``.
+
+    Keeps the longest run of leading sentences that fits, so the hook (line 1)
+    and the opening always survive and the original line breaks are preserved.
+    If even the first sentence overruns the limit, hard-cuts at the last word
+    boundary and marks it with an ellipsis rather than emit prose that busts
+    the band.
+    """
+    caption = caption.strip()
+    if len(caption) <= limit:
+        return caption
+    end = 0
+    for match in _SENTENCE_END.finditer(caption):
+        if match.end() <= limit:
+            end = match.end()
+        else:
+            break
+    if end:
+        return caption[:end].rstrip()
+    cut = caption[: limit - 1].rsplit(None, 1)[0].rstrip()
+    return f"{cut}…"
+
 #: Links the index slide can show before the template runs out of room.
 #: Derived from MAX_BODY_ITEMS — do not re-type this number (house rule 1;
 #: it duplicated the registry once already and drifted).
@@ -1792,6 +1828,11 @@ def build_caption(
     # Removing tags mid-sentence leaves doubled spaces and space-before-period.
     caption = re.sub(r"[ \t]{2,}", " ", caption)
     caption = re.sub(r"\s+([.,!?])", r"\1", caption).strip()
+
+    # Cap the editorial prose before the structural parts (credit, tags) are
+    # appended, so a model that ignores the prompt's length guidance still
+    # yields a caption inside the band it was asked for.
+    caption = trim_caption_prose(caption)
 
     if credit and credit.lower() not in caption.lower():
         caption = f"{caption}\n\nSource: {credit}"

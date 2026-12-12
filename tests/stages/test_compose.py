@@ -25,7 +25,9 @@ from pipeline.stages.compose import (
     _NOTE_FACT_FIELDS,
     _cap_for,
     _notes_block,
+    MAX_CAPTION_CHARS,
     build_caption,
+    trim_caption_prose,
     ensure_closing_slide,
     ensure_links_slide,
     compose,
@@ -1123,6 +1125,62 @@ def test_build_caption_dedupes_hashtags():
     out = build_caption("x", ["ai", "AI", "#ai", "openai", "openai", "cursor"])
     assert out.count("#") == 3
     assert "#ai" in out and "#openai" in out and "#cursor" in out
+
+
+def test_trim_caption_prose_keeps_short_caption_untouched():
+    """A caption already inside the band is returned verbatim, line breaks and
+    all -- the trim only fires on an overrun."""
+    short = "The headline.\n\nWhy it matters. Save this for later."
+    assert trim_caption_prose(short) == short
+
+
+def test_trim_caption_prose_drops_whole_trailing_sentences():
+    """An over-long caption is cut back to whole leading sentences within the
+    limit; it never ends mid-sentence, and the opening always survives."""
+    caption = ("First sentence names the subject. " + ("Padding sentence. " * 40)).strip()
+    out = trim_caption_prose(caption)
+    assert len(out) <= MAX_CAPTION_CHARS
+    assert out.startswith("First sentence names the subject.")
+    assert out.endswith(".")  # cut landed on a sentence boundary, not mid-word
+
+
+def test_trim_caption_prose_preserves_the_hook_line_break():
+    caption = "Hook line.\n\n" + ("A grounded detail sentence. " * 20).strip()
+    out = trim_caption_prose(caption)
+    assert out.startswith("Hook line.\n\n")
+    assert len(out) <= MAX_CAPTION_CHARS
+
+
+def test_trim_caption_prose_hard_cuts_a_single_runaway_sentence():
+    """No sentence boundary within the limit: hard-cut at a word boundary and
+    mark it, rather than emit prose that busts the band."""
+    tokens = [f"token{i:03d}" for i in range(100)]  # distinct, no punctuation
+    out = trim_caption_prose(" ".join(tokens))
+    assert len(out) <= MAX_CAPTION_CHARS
+    assert out.endswith("…")
+    # Every piece before the ellipsis is a whole token -- the cut landed on a
+    # space, never inside a word.
+    assert all(piece in tokens for piece in out[:-1].split())
+
+
+def test_trim_caption_prose_bounds_an_unbroken_string():
+    """A single run longer than the limit with no space to cut at is still
+    bounded -- the ellipsis must not push the result one char past the
+    ceiling."""
+    out = trim_caption_prose("x" * (MAX_CAPTION_CHARS + 50))
+    assert len(out) <= MAX_CAPTION_CHARS
+    assert out.endswith("…")
+
+
+def test_build_caption_trims_prose_but_keeps_credit_and_tags():
+    """The ceiling bounds the editorial prose; the appended credit and
+    hashtags are structural and survive the trim."""
+    bloated = "Lead sentence here. " + ("Filler sentence. " * 40)
+    out = build_caption(bloated, ["ai", "tech"], credit="@aipost")
+    prose = out.split("\n\nSource:")[0]
+    assert len(prose) <= MAX_CAPTION_CHARS
+    assert "Source: @aipost" in out
+    assert "#ai #tech" in out
 
 
 def test_prompt_asks_for_at_most_five_hashtags():
