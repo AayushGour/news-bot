@@ -110,3 +110,4 @@ decks: 181 (id>250, intent=news); by source: {'channel': 180, 'dm': 1}
   Left running: nothing (pgrep h.py empty). No production code, .env, worker, Ollama touched. DB copy only (not otherwise used).
 - 2026-11-07 [T293] planner spike: local 4B flat plan fails bar as sketched (A 82.6/74.4, B 85.5/79.1) but GO conditional with design C/D + grounding validator (98.7 valid, 93.3 target, edit_slide 27/30 no collateral); report .claude/research/2026-11-07-t293-planner-spike.md -> architect
 - 2026-11-28 [spike] OpenSERP 0.8.22 spiked vs SearXNG: bing/ddg clean+150MB, google 429; recommend fallback-only adapter (S-M), report research/2026-11-28-openserp-spike.md
+- 2026-12-12 [pipeline-perf] measured phone DB (events.at), wrote reports/Pipeline performance.md; phone steady-state e2e p50 829s, research ~89%; reddit n=0 on phone; no code changes
