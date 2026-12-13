@@ -8,9 +8,9 @@ all ops/deploy artifacts; phone behaviour is config-gated inside
 
 ## Guides
 
-- **[docs/deploy/phone.md](../docs/deploy/phone.md)** — the deploy runbook: install
+- **Self-host guide** (`docs/self-host-guide.md` in the separate `news-bot-phone` repo (local: `../news-bot-phone`)) — the deploy runbook: install
   the stack, the models, storage, the battery cap, the dashboard.
-- **[docs/deploy/phone-host-setup.md](../docs/deploy/phone-host-setup.md)** — preparing
+- **Host setup** (`docs/host-setup.md` in the separate `news-bot-phone` repo (local: `../news-bot-phone`)) — preparing
   the phone itself: unlock, root (Magisk), boot persistence, debloat, perf limits
   (and the SELinux ceiling on governor/swappiness).
 
@@ -37,4 +37,4 @@ alone does not update them — a sync step copies them into place:
 
 The wireless-update flow (a dashboard "Pull & apply" button) automates the
 user-owned sync and surfaces root-owned drift for a manual root sync — see
-[docs/deploy/phone.md](../docs/deploy/phone.md).
+`docs/self-host-guide.md` in the separate `news-bot-phone` repo (local: `../news-bot-phone`).

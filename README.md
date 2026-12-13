@@ -34,15 +34,15 @@ fetches, any hosted model calls, and the finished post.
 
 It can also run **24/7 on a rooted Android phone** (Termux + supervisord
 instead of Docker, fully on OpenRouter's free tier) so your laptop can be off —
-see [Deploy on a phone](docs/deploy/phone.md).
+see `docs/self-host-guide.md` in the separate `news-bot-phone` repo (local: `../news-bot-phone`).
 
 ## Documentation
 
 | Doc | Read it when |
 |---|---|
 | **[Setup](docs/setup.md)** | first install (Docker) — every credential, service, check, and the full configuration reference |
-| **[Deploy on a phone](docs/deploy/phone.md)** | running the whole stack on a rooted Android phone (Termux + supervisord), free-tier only |
-| [Phone host setup](docs/deploy/phone-host-setup.md) | preparing the phone itself: unlock, root (Magisk), boot persistence, debloat, perf limits |
+| **Deploy on a phone** (`news-bot-phone` repo: `docs/self-host-guide.md`) | running the whole stack on a rooted Android phone (Termux + supervisord), free-tier only |
+| Phone host setup (`news-bot-phone` repo: `docs/host-setup.md`) | preparing the phone itself: unlock, root (Magisk), boot persistence, debloat, perf limits |
 | **[Usage](docs/usage.md)** | running it day to day, and fixing what breaks |
 | **[Architecture](docs/architecture.md)** | understanding *why* it is shaped this way; the state machine |
 | **[Development](docs/development.md)** | changing the code, adding a stage or slide type, the team process |

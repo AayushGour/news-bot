@@ -14,9 +14,9 @@ Start at the root [README](../README.md) for what this is and the quick start.
 
 ## Deploy modes
 
-- **[deploy/phone.md](deploy/phone.md)** — the whole stack on a rooted Android phone
+- **Phone self-host guide** — `docs/self-host-guide.md` in the separate `news-bot-phone` repo (local: `../news-bot-phone`) — the whole stack on a rooted Android phone
   (Termux + supervisord, free tier). See also [`/phone`](../phone).
-- **[deploy/phone-host-setup.md](deploy/phone-host-setup.md)** — preparing the phone
+- **Phone host setup** — `docs/host-setup.md` in the separate `news-bot-phone` repo (local: `../news-bot-phone`) — preparing the phone
   itself: unlock, root (Magisk), boot persistence, debloat, perf limits.
 - The "regular" Docker + launchd deploy lives in [`/deployment`](../deployment); its
   setup steps are in [setup.md](setup.md).
