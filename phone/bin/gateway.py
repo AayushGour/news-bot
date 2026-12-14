@@ -317,7 +317,7 @@ def procs():
                 "name": "supervisor",
                 "group": "",
                 "statename": "UNREACHABLE",
-                "description": str(e),
+                "description": type(e).__name__,  # never str(e): a 401 text carries user:password@host
                 "pid": 0,
                 "start": 0,
                 "now": 0,
@@ -1064,12 +1064,10 @@ class H(http.server.BaseHTTPRequestHandler):
         AUTH.logout(sid)
         redirect(self, web_auth.LOGIN_PATH, AUTH.clear_cookie(H.secure_cookie(self)))
 
-    def send_page(self, code, body, no_store=False):
+    def send_page(self, code, body):
         out = body.encode()
         self.send_response(code)
         self.send_header("Content-Type", "text/html; charset=utf-8")
-        if no_store:
-            self.send_header("Cache-Control", "no-store")
         self.send_header("Content-Length", str(len(out)))
         self.end_headers()
         self.wfile.write(out)
@@ -1101,7 +1099,7 @@ class H(http.server.BaseHTTPRequestHandler):
         if u.path == "/settings":
             return self.send_page(200, render_settings())
         if u.path == "/config":
-            return self.send_page(200, render_config(), no_store=True)
+            return self.send_page(200, render_config())
         if u.path == "/logs":
             if not q.get("svc"):
                 return redirect(self, "/")

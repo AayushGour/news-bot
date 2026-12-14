@@ -14,6 +14,8 @@ It asks twice (min 10 characters, via getpass) and prints
 (plain, no quotes needed), then restart the two portals
 (`supervisorctl restart stack:dashboard stack:gateway`).
 
+Note: the Mac/Docker dashboard also fails closed, so it returns 503 until `DASHBOARD_PASSWORD_HASH` is set there too.
+
 ## Behaviour
 
 | | |
@@ -33,7 +35,7 @@ It asks twice (min 10 characters, via getpass) and prints
 supervisord itself (a stack restart is not enough: `pkill supervisord; ~/bin/start-stack.sh`).
 `start-stack.sh` loads `.env` and exports both (empty when unset = no auth, as before).
 Clients (gateway RPC, `apply-update.sh`) read the same two env vars; unset = no auth.
-From a shell: `supervisorctl -u "$SUPERVISOR_USER" -p "$SUPERVISOR_PASSWORD" status`.
+Use an alphanumeric `SUPERVISOR_PASSWORD`: `.env` is sourced by bash, which expands `$`. From a shell: `supervisorctl -u "$SUPERVISOR_USER" -p "$SUPERVISOR_PASSWORD" status`.
 
 ## Rollout order (never locks the owner out)
 

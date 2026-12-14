@@ -138,9 +138,8 @@ class CsrfStore:
         now = self.clock()
         for k in [k for k, exp in self.tokens.items() if exp < now]:
             del self.tokens[k]
-        while (
-            len(self.tokens) >= self.max_tokens
-        ):  # dicts keep insertion order: drop oldest
+        # dicts keep insertion order: drop the oldest
+        while len(self.tokens) >= self.max_tokens:
             del self.tokens[next(iter(self.tokens))]
         token = secrets.token_urlsafe(24)
         self.tokens[token] = now + self.ttl
@@ -151,6 +150,9 @@ class CsrfStore:
 
 
 # --------------------------------------------------------------------------- sessions
+
+
+_COOKIE_ATTRS = "Path=/; HttpOnly; SameSite=Strict"
 
 
 class Auth:
@@ -240,7 +242,10 @@ class Auth:
         return hmac.new(self._csrf_key, sid.encode(), hashlib.sha256).hexdigest()
 
     def session_csrf_ok(self, sid: str | None, token: str) -> bool:
-        return bool(sid) and hmac.compare_digest(self.session_csrf(sid), token or "")
+        # bytes: compare_digest raises TypeError on non-ASCII str
+        return bool(sid) and hmac.compare_digest(
+            self.session_csrf(sid).encode(), (token or "").encode()
+        )
 
     # -- cookie
     def set_cookie(self, sid: str, secure: bool) -> str:
@@ -252,9 +257,6 @@ class Auth:
         return f"{self.cookie_name}=; {_COOKIE_ATTRS}; Max-Age=0" + (
             "; Secure" if secure else ""
         )
-
-
-_COOKIE_ATTRS = "Path=/; HttpOnly; SameSite=Strict"
 
 
 def is_https(headers: Mapping[str, str], peer_ip: str) -> bool:

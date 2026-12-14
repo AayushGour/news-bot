@@ -276,3 +276,8 @@ def test_cli_rejects_mismatch_short_and_bad_usage(monkeypatch, capsys):
     assert wa._cli(["hash"]) == 1
     assert wa._cli([]) == 2 and wa._cli(["hash", "x"]) == 2
     assert wa.HASH_ENV + "=" not in capsys.readouterr().out
+
+
+def test_session_csrf_non_ascii_token_is_false_not_typeerror(auth):
+    _, sid = auth.login(PW)
+    assert auth.session_csrf_ok(sid, "\u00e9") is False

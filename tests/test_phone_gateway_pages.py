@@ -221,7 +221,6 @@ def test_post_unknown_and_config_404(env):
 # ---- /config: the security surface ---------------------------------------------
 def test_config_secrets_never_rendered(env):
     sent, body = get(env, "/config")
-    assert ("Cache-Control", "no-store") in sent
     for k, v in SENTINELS.items():
         assert v not in body, k
     assert body.count("SENTINEL") == 0

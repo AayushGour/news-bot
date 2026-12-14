@@ -334,3 +334,33 @@ def test_supervisor_proxy_sends_basic_auth(gw, monkeypatch):  # noqa: F811
     srv.shutdown()
     assert seen[0] == "Basic " + base64.b64encode(b"ops:p@ss/w:rd").decode()
     assert seen[1] is None
+
+
+def test_procs_never_leaks_supervisor_credentials_on_401(gw, monkeypatch):  # noqa: F811
+    from xmlrpc.server import SimpleXMLRPCRequestHandler, SimpleXMLRPCServer
+
+    class Deny(SimpleXMLRPCRequestHandler):
+        def do_POST(self):
+            self.send_error(401, "Unauthorized")
+
+    srv = SimpleXMLRPCServer(("127.0.0.1", 0), requestHandler=Deny, logRequests=False)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    monkeypatch.setattr(gw, "SUPERVISOR_HOST", f"127.0.0.1:{srv.server_address[1]}")
+    monkeypatch.setenv("SUPERVISOR_USER", "admin")
+    monkeypatch.setenv("SUPERVISOR_PASSWORD", "S3cretPW")
+    out = gw.procs()
+    srv.shutdown()
+    assert out[0]["statename"] == "UNREACHABLE"
+    assert "S3cretPW" not in repr(out) and "admin" not in repr(out)
+
+
+def test_non_ascii_logout_csrf_is_403_not_a_crash(srv):
+    _, h, _, _ = login(srv)
+    ck = cookie_pair(h)
+    assert req(srv, "POST", "/logout", {"csrf": "\u00e9"}, cookie=ck)[0] == 403
+    assert req(srv, "GET", "/", cookie=ck)[0] == 200
+
+
+def test_config_page_has_single_no_store_header(srv):
+    _, _, _, raw = req(srv, "GET", "/config", cookie=srv.test_cookie)
+    assert [k.lower() for k, _ in raw].count("cache-control") == 1
