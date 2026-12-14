@@ -7,6 +7,10 @@ export TMPDIR=$PREFIX/tmp
 export LANG=en_US.UTF-8
 mkdir -p $PREFIX/tmp $HOME/supervisor/log
 termux-wake-lock 2>/dev/null
+# supervisord.conf reads SUPERVISOR_USER/PASSWORD by env interpolation, which errors when
+# unset: load .env (as svc does), then default both to empty (= no auth).
+set -a; [ -f "$HOME/news-bot/.env" ] && . "$HOME/news-bot/.env"; set +a
+export SUPERVISOR_USER="${SUPERVISOR_USER:-}" SUPERVISOR_PASSWORD="${SUPERVISOR_PASSWORD:-}"
 # start the whole stack via supervisord (idempotent)
 if ! pgrep -x supervisord >/dev/null 2>&1; then
   supervisord -c $HOME/supervisor/supervisord.conf

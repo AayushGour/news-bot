@@ -331,8 +331,9 @@ The operator dashboard is a separate process, bound to loopback:
 ./.venv/bin/python scripts/dashboard.py     # http://127.0.0.1:8770
 ```
 
-It has no login — approving there publishes — so keep `DASHBOARD_HOST` at
-`127.0.0.1` on a bare host.
+Approving there publishes, so it sits behind a password login and `DASHBOARD_HOST`
+stays at `127.0.0.1` on a bare host. Set it up first: `docs/deploy/portal-login.md`
+(without `DASHBOARD_PASSWORD_HASH` every page is a 503 "login disabled" notice).
 
 ## 5. Run it as a service
 
@@ -498,6 +499,7 @@ Booleans accept `1/true/yes/on`; anything else is false.
 |---|---|---|
 | `DRY_RUN` | `true` | previews only; approved items get a `DRYRUN-<id>` record. `false` makes the publish variables mandatory |
 | `DB_PATH` | `data/app.db` | SQLite file; `ig_token.json` is kept next to it |
+| `DASHBOARD_PASSWORD_HASH` | — | scrypt hash of the dashboard/gateway password (`python -m pipeline.web_auth hash`); unset = login disabled, nothing served |
 | `DASHBOARD_HOST` | `127.0.0.1` | dashboard bind address. Only a container's internal bind may change it; never `0.0.0.0` on a bare host |
 | `RETENTION_ENABLED` | `true` | the worker's periodic file cleanup. `false`: the job does nothing (`scripts/cleanup.py` still works by hand) |
 | `RETENTION_DRY_RUN` | `false` | `true`: log and report what would be deleted, change nothing |

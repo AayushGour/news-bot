@@ -221,6 +221,11 @@ label{font-size:var(--fs-sm);font-weight:600;color:var(--dim)}
 .toast.err{border-left:4px solid var(--bad)}
 .toast span{flex:1}
 .errpage{max-width:560px;margin:var(--s6) auto;text-align:center}
+.login{max-width:360px;margin:var(--s6) auto;padding:0 var(--s4)}
+.login label{display:block;margin:var(--s3) 0 var(--s1);font-weight:550}
+.login input{width:100%}
+.login .btn{width:100%;margin-top:var(--s4)}
+.login-err{color:var(--bad);font-weight:550;margin:var(--s2) 0}
 .errpage .btns{display:flex;gap:var(--s2);justify-content:center;margin-top:var(--s4);flex-wrap:wrap}
 
 /* ---- legacy list rows (until the items table lands) ---- */

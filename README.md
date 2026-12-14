@@ -111,8 +111,9 @@ back. Coverage is checked by mutation, not by percentage; see
 - `.env` and `.env.*` are gitignored. `secrets/telegram.session` is
   **account-equivalent** — treat it like a password.
 - Every Telegram handler checks `OPERATOR_USER_ID`.
-- The dashboard binds `127.0.0.1` only and has no login. Approving publishes to
-  a real account.
+- The dashboard binds `127.0.0.1` only and sits behind a password login
+  (`docs/deploy/portal-login.md`; fails closed with no password set). Approving
+  publishes to a real account.
 - Every URL from a search result is fetched through one SSRF guard: public
   addresses only, checked again on every redirect and at connect time.
 - Every log handler carries a redaction filter, because `httpx` logs full URLs

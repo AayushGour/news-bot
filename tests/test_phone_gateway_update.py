@@ -5,7 +5,11 @@ import pathlib
 
 import pytest
 
+from pipeline import web_auth
+
 ROOT = pathlib.Path(__file__).resolve().parents[1]
+TEST_PASSWORD = "correct horse battery"
+TEST_HASH = web_auth.hash_password(TEST_PASSWORD)  # one scrypt for the module
 
 
 @pytest.fixture
@@ -21,13 +25,16 @@ def gw(tmp_path, monkeypatch):
     monkeypatch.setattr(m.time, "sleep", lambda s: None)
     monkeypatch.setattr(m, "incoming_commits", lambda: ("abc1234", ["d34db33 fix thing"]))
     monkeypatch.setenv("UPDATE_TOKEN", "s3cret")
+    # a logged-in owner: tests of the pages/POST routes carry this cookie (see Fake, Get)
+    m.AUTH = web_auth.Auth(TEST_HASH, cookie_name="gw_sid")
+    m.test_cookie = f"gw_sid={m.AUTH.create_session()}"
     return m
 
 
 class Fake:
     def __init__(self, gw, body):
         raw = body.encode()
-        self.headers = {"Content-Length": str(len(raw))}
+        self.headers = {"Content-Length": str(len(raw)), "Cookie": gw.test_cookie}
         self.rfile = io.BytesIO(raw)
         self.wfile = io.BytesIO()
         self.sent = []

@@ -10,10 +10,12 @@ Actions go through the same ``pipeline`` functions as the bot and the CLI, so
 there is one implementation of each rather than a second that drifts.
 
 SECURITY — read before changing the bind address. Anything that can reach this
-server can approve a post, and approval is the gate to publishing. There is no
-login. It binds to 127.0.0.1 only by default (``settings.dashboard_host``,
-``DASHBOARD_HOST`` env var), which is why it is safe on a shared network and
-would stop being safe the moment it listened on 0.0.0.0 with no other guard.
+server can approve a post, and approval is the gate to publishing. It binds to
+127.0.0.1 only by default (``settings.dashboard_host``, ``DASHBOARD_HOST`` env
+var) AND sits behind a password login (``pipeline.web_auth``; hash in
+``DASHBOARD_PASSWORD_HASH``). With no/malformed hash it fails closed: every page
+is a 503 "login disabled" notice. The session cookie is SameSite=Strict, so a
+cross-site POST never carries it (that is the CSRF defence for the action forms).
 
 The only legitimate override is a container's own internal bind: Docker
 cannot route a published port to a process bound to the container's own
@@ -31,6 +33,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import contextvars
 import html
 import json
 import logging
@@ -50,6 +53,7 @@ from dotenv import load_dotenv  # noqa: E402
 
 load_dotenv(ROOT / ".env")
 
+from pipeline import web_auth  # noqa: E402
 from pipeline.config import IG_MIN_PUBLISH_GAP_S, Settings  # noqa: E402
 from pipeline.db import Database  # noqa: E402
 from pipeline.lease import run_host_script  # noqa: E402
@@ -375,7 +379,7 @@ def page(title: str, body: str, counts: dict, active: str = "",
         f"<label class=sr for=q>Search items</label>"
         f"<input id=q name=q value='{esc(query)}' placeholder='Search or #id'"
         f" autocomplete=off></form>"
-        f"<div class=top-actions>{live}{actions}</div></header>"
+        f"<div class=top-actions>{live}{actions}{logout_form()}</div></header>"
         f"<main id=main tabindex=-1>{notice_html(notice)}{body}</main></div></div>"
         f"<script>{JS}</script></body></html>"
     ))
@@ -2121,6 +2125,110 @@ async def error_body(request: web.Request, status: int, text: str) -> tuple[str,
     return heading, card(heading, "".join(parts) + f"<div class=bar-acts>{''.join(links)}</div>")
 
 
+# --------------------------------------------------------------- login
+
+#: Distinct from the gateway's cookie name: cookies are per host, not per port, so a shared
+#: name would make the two portals overwrite each other's session.
+AUTH_COOKIE = "dash_sid"
+#: Single-use tokens for the login form (there is no session yet to bind one to).
+LOGIN_CSRF = web_auth.CsrfStore()
+#: The logged-in session's logout token, set by ``login_gate`` for the request being served so
+#: ``page()`` can render the logout form without every handler passing it down.
+_SESSION_CSRF: contextvars.ContextVar[str] = contextvars.ContextVar("session_csrf", default="")
+
+
+def logout_form() -> str:
+    token = _SESSION_CSRF.get()
+    if not token:
+        return ""
+    return (f"<form method=post action='{web_auth.LOGOUT_PATH}'>"
+            f"<input type=hidden name=csrf value='{token}'>"
+            f"<button class=quiet type=submit>Log out</button></form>")
+
+
+def bare_page(title: str, body: str, status: int = 200) -> web.Response:
+    """A shell-less page for before login: nothing to navigate to, no db needed."""
+    return web.Response(status=status, content_type="text/html", text=(
+        f"<!doctype html><html lang=en><head><meta charset=utf-8>"
+        f"<meta name=viewport content='width=device-width,initial-scale=1'>"
+        f"<title>{esc(title)} - {BRAND}</title><script>{PRE_PAINT_JS}</script>"
+        f"<style>{CSS}</style></head><body><main id=main class=login>{body}</main></body></html>"
+    ))
+
+
+def login_page(msg: str = "", status: int = 200) -> web.Response:
+    err = f"<p class=login-err role=alert>{esc(msg)}</p>" if msg else ""
+    return bare_page("Log in", (
+        f"<form class=card method=post action='{web_auth.LOGIN_PATH}'><h2>Log in</h2>{err}"
+        f"<input type=hidden name=csrf value='{LOGIN_CSRF.issue()}'>"
+        f"<label for=pw>Password</label>"
+        f"<input id=pw type=password name=password autocomplete=current-password autofocus required>"
+        f"<button class='btn go' type=submit>Log in</button></form>"), status)
+
+
+async def do_login(request: web.Request, auth: web_auth.Auth) -> web.Response:
+    if request.method != "POST":
+        if auth.session_id(request.headers.get("Cookie")):
+            raise web.HTTPSeeOther("/")
+        return login_page()
+    form = await request.post()
+    if not LOGIN_CSRF.consume(str(form.get("csrf", ""))):
+        await asyncio.sleep(web_auth.FAIL_DELAY_S)
+        raise web.HTTPForbidden(text="forbidden")
+    state, sid = auth.login(str(form.get("password", "")))
+    if state == web_auth.LOGIN_OK:
+        response = web.HTTPSeeOther("/")
+        response.headers["Set-Cookie"] = auth.set_cookie(
+            sid, web_auth.is_https(request.headers, request.remote or ""))
+        raise response
+    await asyncio.sleep(web_auth.FAIL_DELAY_S)
+    if state == web_auth.LOGIN_LOCKED:
+        return login_page(web_auth.MSG_LOCKED, 429)
+    return login_page(web_auth.MSG_BAD_PASSWORD, 401)
+
+
+async def do_logout(request: web.Request, auth: web_auth.Auth, sid: str) -> web.Response:
+    form = await request.post()
+    if not auth.session_csrf_ok(sid, str(form.get("csrf", ""))):
+        raise web.HTTPForbidden(text="forbidden")
+    auth.logout(sid)
+    response = web.HTTPSeeOther(web_auth.LOGIN_PATH)
+    response.headers["Set-Cookie"] = auth.clear_cookie(
+        web_auth.is_https(request.headers, request.remote or ""))
+    raise response
+
+
+@web.middleware
+async def login_gate(request: web.Request, handler):
+    """Every route needs a session except /login. FAIL CLOSED: with no usable password hash
+    nothing but a 503 notice is served."""
+    auth: web_auth.Auth = request.app["auth"]
+    if not auth.enabled:
+        return bare_page("Login disabled", f"<p class=login-err>{esc(web_auth.MSG_DISABLED)}</p>", 503)
+    if request.path == web_auth.LOGIN_PATH:
+        return await do_login(request, auth)
+    sid = auth.session_id(request.headers.get("Cookie"))
+    if sid is None:
+        raise web.HTTPSeeOther(web_auth.LOGIN_PATH)
+    token = _SESSION_CSRF.set(auth.session_csrf(sid))
+    try:
+        if request.path == web_auth.LOGOUT_PATH and request.method == "POST":
+            return await do_logout(request, auth, sid)
+        return await handler(request)
+    finally:
+        _SESSION_CSRF.reset(token)
+
+
+async def add_security_headers(request: web.Request, response: web.StreamResponse) -> None:
+    """``on_response_prepare``: runs for EVERY response (404s, redirects, files). A handler's
+    own Cache-Control (e.g. none today for media) is left alone."""
+    for name, value in web_auth.SECURITY_HEADERS.items():
+        if name == "Cache-Control":
+            response.headers.setdefault(name, value)
+        else:
+            response.headers[name] = value
+
+
 @web.middleware
 async def error_pages(request: web.Request, handler):
     """Browsers (Accept: text/html) get a styled page inside the shell with the SAME status code;
@@ -2155,9 +2263,13 @@ async def error_pages(request: web.Request, handler):
     return response
 
 
-async def build(settings: Settings) -> web.Application:
-    app = web.Application(middlewares=[error_pages])
+async def build(settings: Settings, *, require_login: bool = True) -> web.Application:
+    """``require_login=False`` exists for tests of the pages themselves; ``main`` never sets it."""
+    app = web.Application(middlewares=([login_gate] if require_login else []) + [error_pages])
     app["settings"] = settings
+    app["auth"] = web_auth.Auth(
+        getattr(settings, "dashboard_password_hash", ""), cookie_name=AUTH_COOKIE)
+    app.on_response_prepare.append(add_security_headers)
     app["db"] = await Database(settings.db_path).connect()
     app.add_routes([
         web.get("/", home),

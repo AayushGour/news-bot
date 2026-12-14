@@ -3,7 +3,7 @@ import json
 import pathlib
 import subprocess
 import threading
-from xmlrpc.server import SimpleXMLRPCServer
+from xmlrpc.server import SimpleXMLRPCRequestHandler, SimpleXMLRPCServer
 
 import pytest
 
@@ -20,7 +20,18 @@ class FakeSupervisor:
 
     def __init__(self):
         self.states = ["RUNNING", "RUNNING"]
-        srv = SimpleXMLRPCServer(("127.0.0.1", 0), logRequests=False, allow_none=True)
+        self.auth_seen = []  # Authorization header of every RPC call
+
+        outer = self
+
+        class Handler(SimpleXMLRPCRequestHandler):
+            def do_POST(self):
+                outer.auth_seen.append(self.headers.get("Authorization"))
+                super().do_POST()
+
+        srv = SimpleXMLRPCServer(
+            ("127.0.0.1", 0), requestHandler=Handler, logRequests=False, allow_none=True
+        )
         srv.register_function(self._info, "supervisor.getAllProcessInfo")
         self.srv = srv
         self.url = f"http://127.0.0.1:{srv.server_address[1]}"
@@ -85,6 +96,35 @@ def test_happy_path(env):
     assert (env.tmp / "bin/tool.sh").stat().st_mode & 0o111  # exec bit kept
     assert (env.tmp / "sup/supervisord.conf").read_text() == "conf1\n"
     assert "restart stack:" in (env.tmp / "ctl.log").read_text()
+
+
+def test_supervisor_credentials_reach_ctl_and_health_check(env):
+    """SUPERVISOR_USER/PASSWORD -> supervisorctl -u/-p and basic auth on the health RPC."""
+    import base64
+
+    push_v2(env)
+    r, st = run(env, SUPERVISOR_USER="ops", SUPERVISOR_PASSWORD="p@ss/w:rd")
+    assert st["state"] == "success", r.stderr
+    assert "-u ops -p p@ss/w:rd restart stack:" in (env.tmp / "ctl.log").read_text()
+    want = "Basic " + base64.b64encode(b"ops:p@ss/w:rd").decode()
+    assert env.sup.auth_seen and set(env.sup.auth_seen) == {want}
+
+
+@pytest.mark.parametrize("extra", [{}, {"SUPERVISOR_USER": "ops"}, {"SUPERVISOR_PASSWORD": "x"}])
+def test_no_or_half_credentials_behave_as_before(env, extra):
+    push_v2(env)
+    r, st = run(env, **extra)
+    assert st["state"] == "success", r.stderr
+    log = (env.tmp / "ctl.log").read_text()
+    assert "-u " not in log and "-p " not in log and "restart stack:" in log
+    assert set(env.sup.auth_seen) == {None}
+
+
+def test_dry_run_never_echoes_the_password(env):
+    push_v2(env)
+    r, _ = run(env, DRYRUN="1", SUPERVISOR_USER="ops", SUPERVISOR_PASSWORD="hunter2-secret")
+    assert "restart stack:" in r.stdout
+    assert "hunter2-secret" not in r.stdout + r.stderr
 
 
 def test_root_drift_reported_without_su(env):

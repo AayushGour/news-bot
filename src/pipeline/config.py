@@ -539,6 +539,9 @@ class Settings:
     #: loopback-restricted regardless (see docker-compose.yml's `dashboard`
     #: service). Never set this to 0.0.0.0 for a bare host run.
     dashboard_host: str = "127.0.0.1"
+    #: scrypt hash of the portal password (``python -m pipeline.web_auth hash``). Empty or
+    #: malformed = the dashboard serves only a "login disabled" notice (fail closed).
+    dashboard_password_hash: str = ""
 
     #: Variables without which the process cannot meaningfully run.
     REQUIRED: ClassVar[tuple[str, ...]] = (
@@ -643,6 +646,7 @@ class Settings:
             vision_optional=_bool(e.get("VISION_OPTIONAL"), False),
             local_vision_url=e.get("LOCAL_VISION_URL", ""),
             dashboard_host=e.get("DASHBOARD_HOST", "127.0.0.1"),
+            dashboard_password_hash=e.get("DASHBOARD_PASSWORD_HASH", ""),
             dry_run=_bool(e.get("DRY_RUN"), True),
             retention_enabled=_bool(e.get("RETENTION_ENABLED"), True),
             retention_dry_run=_bool(e.get("RETENTION_DRY_RUN"), False),

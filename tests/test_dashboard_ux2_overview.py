@@ -435,7 +435,7 @@ async def test_list_params_delegate_to_index_unchanged(dash, db, query):
 
 
 async def test_routes_registered(dash, tmp_path):
-    app = await dash.build(SimpleNamespace(db_path=tmp_path / "r.db"))
+    app = await dash.build(SimpleNamespace(db_path=tmp_path / "r.db"), require_login=False)
     routes = {(r.method, r.resource.canonical): r.handler for r in app.router.routes()}
     assert routes[("GET", "/")] is dash.home and routes[("GET", "/overview")] is dash.overview
     assert routes[("GET", "/items")] is dash.index

@@ -461,7 +461,7 @@ async def test_item_not_found_still_404s(dash, db):
 
 def test_items_is_the_list_handler_and_root_is_the_overview(dash):
     async def go():
-        app = await dash.build(SimpleNamespace(db_path=":memory:"))
+        app = await dash.build(SimpleNamespace(db_path=":memory:"), require_login=False)
         try:
             return {r.resource.canonical: r.handler for r in app.router.routes() if r.method == "GET"}
         finally:

@@ -21,7 +21,7 @@ def dash():
 
 @pytest.fixture
 async def client(dash, settings, db):
-    app = await dash.build(settings)
+    app = await dash.build(settings, require_login=False)
 
     async def boom(request):
         raise RuntimeError("SECRET-CANARY /Users/x/key sk-or-LEAK")

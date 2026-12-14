@@ -52,7 +52,7 @@ def env(gw, tmp_path, monkeypatch):  # noqa: F811
 class Get:
     def __init__(self, mod, path):
         self.path = path
-        self.headers = {"Host": "phone.ts.net:8900"}
+        self.headers = {"Host": "phone.ts.net:8900", "Cookie": mod.test_cookie}
         self.wfile = io.BytesIO()
         self.sent = []
         for n in ("send_page", "reply"):
@@ -275,6 +275,7 @@ def test_config_missing_env_is_200_error_panel(env, tmp_path):
 
 def test_config_has_no_form_or_input(env):
     body = get(env, "/config")[1]
+    body = re.sub(r'<form class="foot" method="post" action="/logout">.*?</form>', "", body)  # the logout button is the only one
     assert "<form" not in body and "<input" not in body
 
 
