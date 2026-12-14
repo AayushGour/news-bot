@@ -9,7 +9,9 @@ fence; this is the second layer. Code: `src/pipeline/web_auth.py`.
 cd ~/news-bot && python -m pipeline.web_auth hash
 ```
 
-It asks twice (min 10 characters, via getpass) and prints
+It needs a real terminal (getpass reads the TTY): run it in Termux or an
+interactive SSH session, not piped or from a script. It asks twice (min 10
+characters) and prints
 `DASHBOARD_PASSWORD_HASH=<salt>:<hash>`. Paste that line into `~/news-bot/.env`
 (plain, no quotes needed), then restart the two portals
 (`supervisorctl restart stack:dashboard stack:gateway`).
@@ -47,3 +49,21 @@ Use an alphanumeric `SUPERVISOR_PASSWORD`: `.env` is sourced by bash, which expa
 
 Rollback: remove `DASHBOARD_PASSWORD_HASH` and the portals show the 503 notice (still closed);
 to get back in, set a new hash. Remove `SUPERVISOR_*` and restart supervisord to drop its auth.
+
+## Signed media URLs (`MEDIA_URL_SECRET`)
+
+The public media proxy (Instagram's only way in) serves signed, expiring paths
+once `MEDIA_URL_SECRET` is set, and unsigned legacy paths only while it is unset.
+App and proxy must agree, so the order matters:
+
+1. Install the new `~/bin/mediaproxy.py` **and** `~/bin/media_sign.py` (a real file
+   on the phone; in the repo it is a symlink into `src/`), then restart the proxy and
+   the app. With no secret both stay in legacy mode, so publishing is unaffected.
+2. Add `MEDIA_URL_SECRET=$(openssl rand -hex 32)` to `~/news-bot/.env` (hex, so bash
+   sourcing is safe).
+3. Restart the **proxy first, then the app**, back to back
+   (`supervisorctl restart stack:mediaproxy stack:app`). Setting the secret on the app
+   while the proxy is old or has no secret makes every signed URL 404 until the proxy
+   restarts. Items already queued are re-signed at publish time.
+
+Rollback: remove `MEDIA_URL_SECRET` and restart both; the legacy path works again.
