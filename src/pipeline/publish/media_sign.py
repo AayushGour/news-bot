@@ -1,7 +1,7 @@
 """Signed, expiring media paths. Stdlib only, no package imports.
 
 One file, two users: media_host signs the URLs Instagram fetches, and
-phone/bin/mediaproxy.py (symlinked to this file, deployed beside it) verifies
+news-bot-phone stack/bin/mediaproxy.py (imports this file from the repo) verifies
 them. The proxy sits on the public internet, so it never forwards the caller's
 path: it rebuilds the bucket key from the groups captured here.
 

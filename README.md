@@ -61,7 +61,6 @@ templates/      slide HTML (Jinja); config/themes/ the 11 theme files
 scripts/        operator + eval tooling
 tests/          mirrors src/
 deployment/     the "regular" deploy: Docker + macOS launchd
-phone/          the rooted-Android self-host: supervisord, dashboard, charge-cap, ops scripts
 docs/           this documentation; docs/deploy/ per-mode guides
 ```
 
@@ -112,7 +111,7 @@ back. Coverage is checked by mutation, not by percentage; see
   **account-equivalent** — treat it like a password.
 - Every Telegram handler checks `OPERATOR_USER_ID`.
 - The dashboard binds `127.0.0.1` only and sits behind a password login
-  (`docs/deploy/portal-login.md`; fails closed with no password set). Approving
+  (`docs/deploy/portal-login.md` in the `news-bot-phone` repo; fails closed with no password set). Approving
   publishes to a real account.
 - Every URL from a search result is fetched through one SSRF guard: public
   addresses only, checked again on every redirect and at connect time.

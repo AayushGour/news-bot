@@ -1,6 +1,6 @@
 """One shared password login for the two web portals (phone gateway + admin dashboard).
 
-Stdlib only and framework-free: both portals import this, and ``phone/bin/gateway.py``
+Stdlib only and framework-free: both portals import this, and news-bot-phone ``stack/bin/gateway.py``
 must stay stdlib-only. Pure functions plus two small classes; the portals own all HTTP.
 
 Design (research/security/dashboard-auth.md, option 1): the tailnet is the network fence,

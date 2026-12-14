@@ -1,1 +1,0 @@
-../../src/pipeline/publish/media_sign.py

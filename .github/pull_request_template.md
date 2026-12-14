@@ -7,7 +7,7 @@
 ## Checklist
 
 - [ ] Tests added/updated and `pytest` is green (paste output or link CI)
-- [ ] `ruff check src tests scripts phone deployment` is clean
+- [ ] `ruff check src tests scripts deployment` is clean
 - [ ] Docs updated if behaviour or config changed (`docs/`, `README`, `.env.example`)
-- [ ] Deploy impact noted (does this change the Docker image or a phone artifact?)
+- [ ] Deploy impact noted (does this change the Docker image?)
 - [ ] No secrets or live tokens in the diff

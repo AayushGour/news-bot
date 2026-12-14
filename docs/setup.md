@@ -332,7 +332,7 @@ The operator dashboard is a separate process, bound to loopback:
 ```
 
 Approving there publishes, so it sits behind a password login and `DASHBOARD_HOST`
-stays at `127.0.0.1` on a bare host. Set it up first: `docs/deploy/portal-login.md`
+stays at `127.0.0.1` on a bare host. Set it up first: `docs/deploy/portal-login.md` in the `news-bot-phone` repo
 (without `DASHBOARD_PASSWORD_HASH` every page is a 503 "login disabled" notice).
 
 ## 5. Run it as a service

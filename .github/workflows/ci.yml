@@ -32,7 +32,7 @@ jobs:
         run: .venv/bin/python -m playwright install --with-deps chromium
 
       - name: Lint (ruff)
-        run: .venv/bin/ruff check src tests scripts phone deployment
+        run: .venv/bin/ruff check src tests scripts deployment
 
       # Pixel-golden render tests (test_t384 "renders identically to the
       # golden") compare PNGs byte-for-byte against baselines rendered on the
