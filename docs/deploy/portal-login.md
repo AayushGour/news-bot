@@ -67,3 +67,31 @@ App and proxy must agree, so the order matters:
    restarts. Items already queued are re-signed at publish time.
 
 Rollback: remove `MEDIA_URL_SECRET` and restart both; the legacy path works again.
+
+## Editing .env from the portal (gateway `/config`)
+
+The Config page lists every key in `~/news-bot/.env` (known keys grouped, the rest under
+Other). Only `.env` is editable here; `supervisord.conf` and everything else stay SSH-only.
+
+- **Secrets** (names ending in KEY / TOKEN / SECRET / PASSWORD / PASS / HASH, and URLs with
+  credentials or a query string) are masked and never in the page HTML. **Reveal** (a
+  POST, session + CSRF, no password) shows that one value on a no-store page.
+- **Edit / Add / Delete** need the portal password again. A wrong password counts toward
+  the same 5-failures lockout as login. Every POST also needs the session-bound CSRF token.
+- `DASHBOARD_PASSWORD_HASH` cannot be edited, deleted or revealed here
+  (`python -m pipeline.web_auth hash`, then edit on the phone).
+- **Values** must be printable, at most 4096 chars, with no `'`, no `\\`, no `${`, no
+  newline. They are written single-quoted (bash sources the file), so `$`, backticks,
+  spaces and `#` are literal. Names must match `[A-Z][A-Z0-9_]{0,63}`.
+- The file is preserved line for line: comments, blank lines, order and unknown lines stay;
+  an edit replaces the key's line in place, a new key goes at the end. With a duplicated key
+  the last line wins in bash, so that is the one edited; Delete removes every line of it.
+- **Safety net**: each save writes `.env.bak-<UTC>` (0600) first and keeps the newest 5; the
+  write is atomic (temp file + rename, 0600). The form carries a hash of the file it was
+  rendered from; if `.env` changed meanwhile (e.g. edited over SSH) the save is refused with
+  a "reload and retry" message.
+- **Apply**: after a save the page offers **Restart to apply**. It restarts `app`,
+  `dashboard`, `mediaproxy`, then the gateway itself (SIGTERM; supervisord's autorestart
+  brings it back, the page may need a reload after ~15 s). Nothing else (tailscaled, sshd,
+  weed, supervisord) is touched. Without that press nothing changes until the next restart.
+- Restore a backup over SSH: `cp ~/news-bot/.env.bak-<stamp> ~/news-bot/.env`.

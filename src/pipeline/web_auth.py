@@ -181,18 +181,24 @@ class Auth:
     def locked(self) -> bool:
         return self.clock() < self._locked_until
 
-    def login(self, password: str) -> tuple[str, str | None]:
-        """``(LOGIN_OK, session_id)`` or ``(LOGIN_BAD | LOGIN_LOCKED, None)``."""
+    def check_password(self, password: str) -> str:
+        """``LOGIN_OK`` / ``LOGIN_BAD`` / ``LOGIN_LOCKED``. Failures count toward the one
+        global lockout; used by login and by re-auth on sensitive actions."""
         now = self.clock()
         if not self.enabled or now < self._locked_until:
-            return LOGIN_LOCKED if self.enabled else LOGIN_BAD, None
+            return LOGIN_LOCKED if self.enabled else LOGIN_BAD
         if not verify_password(password, self.stored):
             self._fails = [t for t in self._fails if now - t < LOCK_WINDOW_S] + [now]
             if len(self._fails) >= LOCK_AFTER:
                 self._locked_until, self._fails = now + LOCK_S, []
-            return LOGIN_BAD, None
+            return LOGIN_BAD
         self._fails = []
-        return LOGIN_OK, self.create_session()
+        return LOGIN_OK
+
+    def login(self, password: str) -> tuple[str, str | None]:
+        """``(LOGIN_OK, session_id)`` or ``(LOGIN_BAD | LOGIN_LOCKED, None)``."""
+        state = self.check_password(password)
+        return state, (self.create_session() if state == LOGIN_OK else None)
 
     def create_session(self) -> str:
         now = self.clock()

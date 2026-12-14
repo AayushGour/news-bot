@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Central gateway: a mobile-first, four-page server console. Stdlib only.
 
-Pages: / (dashboard), /updates, /settings, /config (read-only .env view; secrets
-masked, allow-listed keys only), plus /logs?svc= as a child of the dashboard.
+Pages: / (dashboard), /updates, /settings, /config (.env editor: every key, secrets
+masked until revealed, writes need the portal password again), plus /logs?svc= as a
+child of the dashboard.
 The dashboard shows, for the phone running the telegram-automation stack:
   - per-core CPU usage bars (sampled from /proc/stat deltas between requests),
   - memory and swap meters,
@@ -16,6 +17,7 @@ WiFi, the Tailscale host over Tailscale. No external assets, no frameworks.
 """
 
 import http.server
+import re
 import socketserver
 import xmlrpc.client
 import html
@@ -27,6 +29,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import threading
 import time
 from urllib.parse import quote, urlparse, parse_qs
 
@@ -43,7 +46,7 @@ for _src in (
     if os.path.isfile(os.path.join(_src, "pipeline", "web_auth.py")):
         sys.path.insert(0, _src)
         break
-from pipeline import web_auth  # noqa: E402
+from pipeline import env_file, web_auth  # noqa: E402
 
 SUPERVISOR_PORT = 9001
 SUPERVISOR_HOST = f"127.0.0.1:{SUPERVISOR_PORT}"
@@ -73,6 +76,9 @@ FETCH_EVERY = 30  # seconds between read-only `git fetch`es (page polls every 5s
 BUSY_STATES = ("starting", "fetching", "syncing", "restarting", "health-checking")
 BUSY_MAX_AGE = 600  # a stale busy status (crashed apply) stops blocking after this
 MAX_POST = 4096
+#: /config/* bodies carry a value of up to env_file.VALUE_MAX chars (x12 percent-encoded);
+#: anything bigger is refused (413) rather than truncated into a wrong value.
+ENV_POST_MAX = 65536
 #: manual/dashboard kill switch. Also settable by hand: `touch ~/.update-kill`.
 KILL_FILE = os.path.join(os.path.expanduser("~"), ".update-kill")
 #: Single-use form tokens (login + every mutating form). Shared implementation.
@@ -121,8 +127,8 @@ def csrf_consume(t):
     return CSRF.consume(t)
 
 
-def read_post(h):
-    """Parse a POST body, clamping Content-Length to [0, MAX_POST]. A negative or
+def read_post(h, limit=MAX_POST):
+    """Parse a POST body, clamping Content-Length to [0, limit]. A negative or
     non-integer length must never reach rfile.read() — a negative reads unbounded
     on this single-threaded server (a no-auth memory/DoS lever). Module-level so
     the handler stand-in in the tests exercises this same path."""
@@ -130,7 +136,7 @@ def read_post(h):
         n = int(h.headers.get("Content-Length") or 0)
     except ValueError:
         n = 0
-    n = max(0, min(n, MAX_POST))
+    n = max(0, min(n, limit))
     return parse_qs(h.rfile.read(n).decode(errors="replace"))
 
 
@@ -426,10 +432,19 @@ h1{font-size:19px;margin:0;letter-spacing:-.02em;font-weight:700}
 .kv dt{color:var(--muted);font-size:12px}.kv dd{margin:0;font:12.5px ui-monospace,Menlo,monospace;word-break:break-all}
 .kv ol{margin:0;padding-left:var(--s3)}
 .masked{color:var(--muted);letter-spacing:.1em}
+.envrow{padding:var(--s2) 0;border-top:1px solid var(--border);min-width:0}
+.envrow:first-of-type{border-top:0}
+.ek{font:600 12.5px ui-monospace,Menlo,monospace;overflow-wrap:anywhere}
+.ev{margin:2px 0 var(--s1);font:12.5px ui-monospace,Menlo,monospace;overflow-wrap:anywhere}
+.ev ol{margin:0;padding-left:var(--s3)}
+.ea{display:flex;flex-wrap:wrap;gap:var(--s1);align-items:flex-start}.ea form{margin:0}
+details.ed:not([open]){flex:0 0 auto}details.ed[open]{flex:1 1 100%}
+details.ed summary{list-style:none}details.ed summary::-webkit-details-marker{display:none}
+details.ed form{margin-top:var(--s1)}
 .steps{margin:0 0 var(--s2);padding-left:var(--s3);font-size:13px;color:var(--muted)}
 .steps [aria-current=step]{color:var(--fg);font-weight:700}
 input{width:100%;min-height:var(--tap);padding:0 var(--s2);margin:var(--s1) 0;border-radius:10px;
- border:1px solid var(--border);background:var(--surface2);color:var(--fg);font:inherit}
+ border:1px solid var(--border);background:var(--surface2);color:var(--fg);font:inherit;font-size:16px}
 pre{background:var(--surface);border:1px solid var(--border);border-radius:var(--r);padding:var(--s2);overflow:auto;
  font:12px/1.45 ui-monospace,SFMono-Regular,Menlo,monospace;white-space:pre-wrap;word-break:break-word;max-height:68vh}
 .meters{display:flex;flex-direction:column;gap:var(--s3)}
@@ -479,11 +494,11 @@ NEXT_ALLOWED = ("/updates", "/settings")
 #: apply-update.sh in-progress states, in order, for the Updates stepper
 STEPS = ("fetching", "syncing", "restarting", "health-checking")
 FAIL_STATES = ("rolled-back", "failed", "aborted")
-ENV_MAX = 65536  # bytes of .env the config page will read
 
-# /config: the ONLY keys it can ever show (allow-list, never a deny-list).
-# kind: text = shown verbatim, url = scheme+host only, list = ordered csv,
-#       secret = "set"/"not set" only (the value is never rendered).
+# /config: known keys, grouped for display. EVERY key in .env is listed; those not
+# named here go under "Other". kind: text/url = shown verbatim, list = ordered csv,
+# secret = masked until revealed (the value is never in the HTML before that). Any key
+# named like a credential, or a value with URL credentials, is masked too (is_secret).
 CONFIG_KEYS = (
     (
         "LLM",
@@ -539,7 +554,7 @@ CONFIG_KEYS = (
         ),
     ),
     (
-        "Secrets (set / not set only)",
+        "Secrets (masked)",
         (
             ("OPENROUTER_API_KEY", "secret"),
             ("TELEGRAM_BOT_TOKEN", "secret"),
@@ -552,8 +567,28 @@ CONFIG_KEYS = (
         ),
     ),
 )
-CONFIG_ALLOWED = frozenset(k for _, keys in CONFIG_KEYS for k, _ in keys)
+CONFIG_KIND = {k: kind for _, keys in CONFIG_KEYS for k, kind in keys}
 CONFIG_TEXT_MAX = 200
+SECRET_NAME = re.compile(
+    r"(KEY|TOKEN|SECRET|PASSWORD|PASSWD|PASS|HASH|CREDENTIAL|PRIVATE|AUTH|DSN|WEBHOOK|COOKIE|SESSION)(_|$)",
+    re.I,
+)
+#: URL userinfo or query string: may carry credentials, so the value is masked
+URL_SECRET = re.compile(r"://[^/\s?]*@|://\S*\?")
+#: never editable, deletable or revealable here (it guards this very login)
+PROTECTED_KEYS = frozenset(
+    {web_auth.HASH_ENV, "SUPERVISOR_USER", "SUPERVISOR_PASSWORD"}
+)
+STACK_GROUP = "stack"
+#: programs that read app config from .env; gateway is restarted last, by itself
+RESTART_PROGRAMS = ("app", "dashboard", "mediaproxy")
+CONFIG_PATH = "/config"
+CFG_SAVE, CFG_DELETE, CFG_REVEAL, CFG_RESTART = (
+    f"{CONFIG_PATH}/{a}" for a in ("save", "delete", "reveal", "restart")
+)
+BACKUP_NAME_RE = re.compile(r"\.env\.bak-[0-9TZ-]+")
+MSG_NOT_FOUND = "Config file not found at {}"
+MSG_RESTARTING = "Restarting app, dashboard and mediaproxy, then this gateway. Reload in about 15 seconds and log in again."
 
 
 def nav(active):
@@ -850,56 +885,31 @@ def env_path():
 
 
 def parse_env(path, wanted):
-    """Minimal KEY=VALUE reader. Keeps ONLY keys in `wanted` (so a non-listed
-    key's value is never even held in memory). None if the file is unreadable.
-    Deliberately not pipeline.config: stdlib only, and no defaults duplicated."""
+    """{key: value} for `wanted` keys only, None if unreadable. Deliberately not
+    pipeline.config: stdlib only, and no defaults duplicated."""
     try:
-        with open(path, encoding="utf-8", errors="replace") as f:
-            data = f.read(ENV_MAX)
-    except OSError:
+        return env_file.parse(env_file.read(path), wanted)
+    except (OSError, env_file.EnvError):
         return None
-    out = {}
-    for line in data.splitlines():
-        line = line.strip()
-        if not line or line.startswith("#"):
-            continue
-        if line.startswith("export "):
-            line = line[7:].lstrip()
-        k, sep, v = line.partition("=")
-        k = k.strip()
-        if not sep or k not in wanted:
-            continue
-        v = v.strip()
-        if len(v) >= 2 and v[0] in "\"'" and v[-1] == v[0]:
-            v = v[1:-1]
-        else:
-            v = v.split(" #")[0].rstrip()
-        out[k] = v
-    return out
 
 
 def read_env(wanted):
     return parse_env(env_path(), wanted)
 
 
-def mask_url(raw):
-    """scheme://host[:port] only (userinfo, path, query dropped); None if not a URL."""
-    try:
-        u = urlparse(raw)
-        host, port = u.hostname, u.port
-    except ValueError:
-        return None
-    if not u.scheme or not host:
-        return None
-    return f"{u.scheme}://{host}" + (f":{port}" if port else "")
+def is_secret(key, value=""):
+    return (
+        CONFIG_KIND.get(key) == "secret"
+        or bool(SECRET_NAME.search(key))
+        or bool(URL_SECRET.search(value or ""))
+    )
 
 
-def config_value(kind, raw):
-    """HTML for one config value. For secrets only truthiness of `raw` is used."""
-    if kind == "secret":
-        if raw:
-            return '<span class="masked">&bull;&bull;&bull;&bull; set</span>'
-        return '<span class="label">not set</span>'
+def session_csrf():
+    return AUTH.session_csrf(_SID[0]) if _SID[0] else ""
+
+
+def value_html(kind, raw):
     if not raw:
         return (
             '<span class="label">(default rotation)</span>'
@@ -913,32 +923,152 @@ def config_value(kind, raw):
             + "".join(f"<li>{html.escape(s[:CONFIG_TEXT_MAX])}</li>" for s in items)
             + "</ol>"
         )
-    if kind == "url":
-        return html.escape(mask_url(raw) or "(invalid url)")
     return html.escape(raw[:CONFIG_TEXT_MAX])
 
 
-def render_config():
-    env = read_env(CONFIG_ALLOWED)
-    if env is None:
-        body = f'<div class="panel bad">Config file not found at {html.escape(env_path())}</div>'
+def _hidden(**kv):
+    return "".join(
+        f'<input type="hidden" name="{n}" value="{html.escape(v)}">'
+        for n, v in kv.items()
+    )
+
+
+def _pw_field(i):
+    return (
+        f'<input type="password" name="password" id="pw{i}" placeholder="Portal password" '
+        'aria-label="Portal password" autocomplete="current-password" required>'
+    )
+
+
+def env_row(i, key, kind, text, present, h, reveal):
+    """One key: name, value (masked if secret), Reveal + inline Edit forms."""
+    value = text.get(key, "")
+    secret = is_secret(key, value)
+    protected = key in PROTECTED_KEYS
+    shown = key == reveal and secret and not protected
+    if not value:  # unset or empty
+        val = '<span class="label">not set</span>' if secret else value_html(kind, "")
+    elif protected:
+        val = '<span class="masked">&bull;&bull;&bull;&bull; set</span> <span class="label">change over SSH (the password hash: python -m pipeline.web_auth hash)</span>'
+    elif secret and not shown:
+        val = '<span class="masked">&bull;&bull;&bull;&bull; set</span>'
+    elif secret:
+        val = html.escape(value)
     else:
-        groups = []
+        val = value_html(kind, value)
+    out = f'<div class="envrow"><div class="ek">{html.escape(key)}</div><div class="ev">{val}</div>'
+    if protected:
+        return out + "</div>"
+    csrf = session_csrf()
+    acts = ""
+    if secret and value and not shown:
+        acts += (
+            f'<form method="post" action="{CFG_REVEAL}">{_hidden(csrf=csrf, key=key)}'
+            '<button class="btn" type="submit">Reveal</button></form>'
+        )
+    prefill = "" if secret else value
+    delete = (
+        f'<button class="btn danger" type="submit" formaction="{CFG_DELETE}">Delete</button>'
+        if present
+        else ""
+    )
+    acts += (
+        '<details class="ed"><summary class="btn">Edit</summary>'
+        f'<form method="post" action="{CFG_SAVE}">{_hidden(csrf=csrf, key=key, h=h)}'
+        f'<input name="value" value="{html.escape(prefill)}" aria-label="New value for {html.escape(key)}" '
+        f'placeholder="new value" maxlength="{env_file.VALUE_MAX}" autocomplete="off" autocapitalize="none" spellcheck="false">'
+        f'{_pw_field(i)}<div class="ea"><button class="btn primary" type="submit">Save</button>{delete}</div>'
+        "</form></details>"
+    )
+    return out + f'<div class="ea">{acts}</div></div>'
+
+
+def add_form(h):
+    return (
+        '<div class="panel"><p class="ptitle">Add setting</p>'
+        f'<form method="post" action="{CFG_SAVE}">{_hidden(csrf=session_csrf(), h=h)}'
+        '<input name="key" placeholder="NAME" aria-label="Setting name" required maxlength="64" '
+        'pattern="[A-Z][A-Z0-9_]*" autocapitalize="characters" autocomplete="off" spellcheck="false">'
+        '<input name="value" placeholder="value" aria-label="Value" '
+        f'maxlength="{env_file.VALUE_MAX}" autocomplete="off" autocapitalize="none" spellcheck="false">'
+        f'{_pw_field("add")}<button class="btn primary" type="submit">Add</button></form></div>'
+    )
+
+
+def render_config(*, reveal=None, flash=None, error=None):
+    """The .env editor. `flash` = backup file name after a write; `error` = safe text."""
+    try:
+        raw = env_file.read(env_path())
+    except OSError:
+        raw = None
+        err_panel = MSG_NOT_FOUND.format(env_path())
+    except env_file.EnvError as e:
+        raw = None
+        err_panel = str(e)
+    if raw is None:
+        body = f'<div class="panel bad">{html.escape(err_panel)}</div>'
+    else:
+        text = env_file.parse(raw)
+        h = env_file.digest(raw)
+        banner = ""
+        if error:
+            banner = f'<div class="panel bad" role="alert">{html.escape(error)}</div>'
+        elif flash:
+            banner = (
+                '<div class="panel" role="status"><p class="ok">Saved. Backup: '
+                f"<code>{html.escape(flash)}</code>. Restart to apply.</p>"
+                f'<form method="post" action="{CFG_RESTART}">{_hidden(csrf=session_csrf())}'
+                '<button class="btn primary" type="submit">Restart to apply</button></form></div>'
+            )
+        groups, i = [banner], 0
         for title, keys in CONFIG_KEYS:
-            rows = "".join(
-                f"<dt>{html.escape(k)}</dt><dd>{config_value(kind, env.get(k))}</dd>"
-                for k, kind in keys
-            )
+            rows = ""
+            for k, kind in keys:
+                i += 1
+                rows += env_row(i, k, kind, text, k in text, h, reveal)
             groups.append(
-                f'<div class="panel"><p class="ptitle">{html.escape(title)}</p><dl class="kv">{rows}</dl></div>'
+                f'<div class="panel"><p class="ptitle">{html.escape(title)}</p>{rows}</div>'
             )
+        extra = [k for k in text if k not in CONFIG_KIND]
+        if extra:
+            rows = ""
+            for k in extra:
+                i += 1
+                rows += env_row(i, k, "text", text, True, h, reveal)
+            groups.append(f'<div class="panel"><p class="ptitle">Other</p>{rows}</div>')
+        groups.append(add_form(h))
         body = "".join(groups)
     return page(
         "Config",
-        "/config",
+        CONFIG_PATH,
         body,
-        sub="Read-only. Edit <code>.env</code> on the phone, then restart.",
+        sub="Edits <code>.env</code> (password required to save). Restart to apply.",
     )
+
+
+def restart_services():
+    """Restart the app-config consumers via supervisor, then (only if supervisor
+    answered) this gateway: SIGTERM, and supervisord's autorestart brings it back.
+    Never tailscaled/sshd/weed/supervisord."""
+    ok = False
+    for name in RESTART_PROGRAMS:
+        full = f"{STACK_GROUP}:{name}"
+        for call, args in (
+            ("stopProcess", (full, True)),
+            ("startProcess", (full, False)),
+        ):
+            try:
+                getattr(rpc().supervisor, call)(*args)
+                ok = True
+            except Exception:  # e.g. NOT_RUNNING on stop: carry on to start
+                pass
+    if ok:
+        time.sleep(1)
+        os.kill(os.getpid(), signal.SIGTERM)
+
+
+def start_restart():
+    threading.Thread(target=restart_services, daemon=True).start()
 
 
 def read_log(full, which, nbytes=16000):
@@ -1098,8 +1228,12 @@ class H(http.server.BaseHTTPRequestHandler):
             )
         if u.path == "/settings":
             return self.send_page(200, render_settings())
-        if u.path == "/config":
-            return self.send_page(200, render_config())
+        if u.path == CONFIG_PATH:
+            bak = (q.get("bak") or [""])[0]
+            return self.send_page(
+                200,
+                render_config(flash=bak if BACKUP_NAME_RE.fullmatch(bak) else None),
+            )
         if u.path == "/logs":
             if not q.get("svc"):
                 return redirect(self, "/")
@@ -1174,6 +1308,58 @@ class H(http.server.BaseHTTPRequestHandler):
         toggle_charge_flag()
         redirect(self, safe_next((f.get("next") or [""])[0], "/settings"))
 
+    def do_config(self, path):
+        """POST /config/{save,delete,reveal,restart}. Every one: live session + the
+        session-bound CSRF token. save/delete also re-ask the portal password (failures
+        count toward the login lockout). reveal needs no password: the session already
+        proves the owner and it shows one value, once, on a no-store page."""
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            n = 0
+        if n > ENV_POST_MAX:
+            return self.reply(413, "too large")
+        f = read_post(self, ENV_POST_MAX)
+
+        def field(k):
+            return (f.get(k) or [""])[0]
+
+        if not AUTH.session_csrf_ok(_SID[0], field("csrf")):
+            return self.reply(403, "forbidden")
+        if path == CFG_RESTART:
+            start_restart()
+            return self.send_page(
+                200, page("Restarting", CONFIG_PATH, f"<p>{MSG_RESTARTING}</p>")
+            )
+        key = field("key")
+        if key in PROTECTED_KEYS:
+            return self.send_page(403, render_config(error=env_file.MSG_PROTECTED))
+        if path == CFG_REVEAL:
+            return self.send_page(200, render_config(reveal=key))
+        state = AUTH.check_password(field("password"))
+        if state != web_auth.LOGIN_OK:
+            time.sleep(web_auth.FAIL_DELAY_S)
+            locked = state == web_auth.LOGIN_LOCKED
+            return self.send_page(
+                429 if locked else 401,
+                render_config(
+                    error=web_auth.MSG_LOCKED if locked else web_auth.MSG_BAD_PASSWORD
+                ),
+            )
+        if path == CFG_DELETE:
+            edit = lambda t: env_file.delete_key(t, key)  # noqa: E731
+        else:
+            edit = lambda t: env_file.set_key(t, key, field("value"))  # noqa: E731
+        try:
+            bak = env_file.apply(env_path(), field("h"), edit)
+        except env_file.EnvChanged as e:
+            return self.send_page(409, render_config(error=str(e)))
+        except env_file.EnvError as e:
+            return self.send_page(400, render_config(error=str(e)))
+        except OSError:
+            return self.send_page(500, render_config(error="Could not write .env."))
+        redirect(self, f"{CONFIG_PATH}?bak={quote(bak)}")
+
     def do_POST(self):
         path = urlparse(self.path).path
         if path == web_auth.LOGIN_PATH:
@@ -1190,6 +1376,8 @@ class H(http.server.BaseHTTPRequestHandler):
             return H.do_update_kill(self)
         if path == "/charge":
             return H.do_charge(self)
+        if path in (CFG_SAVE, CFG_DELETE, CFG_REVEAL, CFG_RESTART):
+            return H.do_config(self, path)
         self.reply(404, "not found")
 
     def log_message(self, *a):
