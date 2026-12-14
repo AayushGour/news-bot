@@ -148,6 +148,49 @@ def test_prctl_resolved_only_on_linux(monkeypatch):
     monkeypatch.setattr(sys, "platform", "linux")
     monkeypatch.setattr(ctypes, "CDLL", lambda _n: libc)
     assert tunnel._load_prctl() == "handle"
+    # Termux/Android Python reports "android", and the phone is where this matters.
+    monkeypatch.setattr(sys, "platform", "android")
+    assert tunnel._load_prctl() == "handle"
+
+
+class _HungProcess:
+    """A cloudflared that never exits on its own and never prints a hostname."""
+    pid = 4321
+    returncode = None
+
+    def __init__(self):
+        import asyncio
+        self.stdout = asyncio.StreamReader()
+        self.terminated = False
+
+    async def wait(self):
+        import asyncio
+        await asyncio.Event().wait()
+
+    def terminate(self):
+        self.terminated = True
+
+
+async def test_cancelled_run_terminates_cloudflared_and_keeps_the_pidfile(tmp_path, monkeypatch):
+    """App shutdown cancels _run_once before it can stop cloudflared. Dropping the
+    pidfile there left the sweep nothing to kill, so tunnels piled up (T411b, seen
+    live on the phone)."""
+    import asyncio
+    proc = _HungProcess()
+
+    async def fake_exec(*a, **k):
+        return proc
+
+    monkeypatch.setattr(tunnel.asyncio, "create_subprocess_exec", fake_exec)
+    monkeypatch.setattr(tunnel, "PIDFILE", tmp_path / "cloudflared.pid")
+    monkeypatch.setattr(tunnel, "ORIGIN_FILE", tmp_path / "tunnel-origin.txt")
+    task = asyncio.create_task(tunnel._run_once(asyncio.Event(), "http://localhost:9100"))
+    await asyncio.sleep(0.05)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert proc.terminated
+    assert (tmp_path / "cloudflared.pid").read_text() == "4321"
 
 
 def _fake_proc(tmp_path, pid, cmdline):

@@ -110,8 +110,9 @@ _PR_SET_PDEATHSIG = 1  # linux/prctl.h
 
 
 def _load_prctl():
-    """libc's prctl on Linux, else None. Resolved at import, never in the fork."""
-    if not sys.platform.startswith("linux"):
+    """libc's prctl on Linux (Android's Python reports "android"), else None.
+    Resolved at import, never in the fork."""
+    if not sys.platform.startswith(("linux", "android")):
         return None
     import ctypes
     return ctypes.CDLL(None).prctl
@@ -270,7 +271,15 @@ async def _run_once(stop: asyncio.Event, target: str) -> None:
     finally:
         for task in (reader, waiter, stopper, health):
             task.cancel()
-        PIDFILE.unlink(missing_ok=True)
+        if process.returncode is None:
+            # Cancelled mid-run (app shutdown): ask it to go, and keep the pidfile
+            # so the next start's sweep kills it if it outlives us.
+            try:
+                process.terminate()
+            except ProcessLookupError:
+                pass
+        else:
+            PIDFILE.unlink(missing_ok=True)
         clear_origin()
     if not seen:
         log.error("cloudflared exited without ever printing a hostname; last "
