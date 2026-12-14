@@ -39,7 +39,7 @@ def env(gw, tmp_path, monkeypatch):  # noqa: F811
     lines = [f"{k}={v}" for k, v in SENTINELS.items()]
     lines += [
         "LLM_PROVIDER=openrouter",
-        "NOT_LISTED_KEY=LEAKME-ZZZ",
+        "EXTRA_SETTING=LEAKME-ZZZ",
         "OLLAMA_HOST=http://user:URLPASS-123@gpu.lan:11434/api?key=URLQUERY-9",
         "OPENROUTER_MODELS_GOOD=b/two:free, a/one:free",
         'THEME="midnight"',
@@ -130,7 +130,7 @@ def test_dashboard_supervisor_unreachable_panel(env, monkeypatch):
 def test_page_size_and_no_external_requests(env):
     for path, _ in PAGES:
         _, body = get(env, path)
-        assert len(body.encode()) < 20_000, path
+        assert len(body.encode()) < (120_000 if path == "/config" else 20_000), path
         assert not re.search(r'(src|href)="https?://', body.replace("http://phone", ""))
 
 
@@ -224,7 +224,8 @@ def test_config_secrets_never_rendered(env):
     for k, v in SENTINELS.items():
         assert v not in body, k
     assert body.count("SENTINEL") == 0
-    assert body.count("&bull;&bull;&bull;&bull; set") == len(SENTINELS)
+    # the 8 named secrets + OLLAMA_HOST (URL with userinfo/query is masked too)
+    assert body.count("&bull;&bull;&bull;&bull; set") == len(SENTINELS) + 1
     assert "OPENROUTER_API_KEY" in body  # key name shown, value never
 
 
@@ -235,21 +236,24 @@ def test_config_unset_secret_says_not_set_and_leaks_no_length(env, tmp_path):
     assert body.count("&bull;&bull;&bull;&bull; set") == 1
 
 
-def test_config_only_allowlisted_keys(env):
+def test_config_lists_every_key_unknown_ones_under_other(env):
     body = get(env, "/config")[1]
-    assert "NOT_LISTED_KEY" not in body and "LEAKME" not in body
-    assert (
-        "TRIAGE_THRESHOLD" in body and "(default)" in body
-    )  # commented-out => default
-    shown = set(re.findall(r"<dt>([A-Z0-9_]+)</dt>", body))
-    assert shown == set(env.CONFIG_ALLOWED)
+    assert "EXTRA_SETTING" in body and "LEAKME-ZZZ" in body
+    assert body.index("Other") < body.index("EXTRA_SETTING")
+    assert "TRIAGE_THRESHOLD" in body and "(default)" in body  # commented out => default
+    shown = set(re.findall(r'<div class="ek">([A-Z0-9_]+)</div>', body))
+    assert shown >= set(env.CONFIG_KIND) | {"EXTRA_SETTING"}
 
 
-def test_config_url_scheme_host_only(env):
+def test_config_url_with_credentials_is_masked(env):
     body = get(env, "/config")[1]
-    assert "http://gpu.lan:11434" in body
-    for leak in ("URLPASS", "URLQUERY", "user:", "/api"):
+    for leak in ("URLPASS", "URLQUERY", "gpu.lan"):
         assert leak not in body
+
+
+def test_config_plain_url_shown_in_full(env, tmp_path):
+    (tmp_path / ".env").write_text("OLLAMA_HOST=http://gpu.lan:11434\n")
+    assert "http://gpu.lan:11434" in get(env, "/config")[1]
 
 
 def test_config_rotation_order_and_quotes(env):
@@ -272,10 +276,16 @@ def test_config_missing_env_is_200_error_panel(env, tmp_path):
     )
 
 
-def test_config_has_no_form_or_input(env):
+def test_config_forms_post_to_config_routes_with_csrf(env):
     body = get(env, "/config")[1]
-    body = re.sub(r'<form class="foot" method="post" action="/logout">.*?</form>', "", body)  # the logout button is the only one
-    assert "<form" not in body and "<input" not in body
+    body = re.sub(r'<form class="foot" method="post" action="/logout">.*?</form>', "", body)
+    forms = re.findall(r'<form method="post" action="([^"]+)">(.*?)</form>', body, re.S)
+    assert forms and len(forms) == body.count("<form")
+    for action, inner in forms:
+        assert action in (env.CFG_SAVE, env.CFG_REVEAL), action
+        assert 'name="csrf"' in inner
+        if action == env.CFG_SAVE:
+            assert 'type="password" name="password"' in inner and 'name="h"' in inner
 
 
 def test_parse_env_only_keeps_wanted_keys(env, tmp_path):
