@@ -303,3 +303,14 @@ def test_every_secret_looking_config_key_is_masked(gw):  # noqa: F811
         for name, kind in keys:
             if looks_secret.search(name):
                 assert kind == "secret", name
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["MEDIA_URL_SECRET", "GH_TOKEN", "SOME_API_KEY", "DB_PASSWORD", "ADMIN_PASS", "X_HASH"],
+)
+def test_unlisted_credential_named_keys_are_masked(env, tmp_path, name):
+    (tmp_path / ".env").write_text(f"{name}=LEAKME-QQQ\nPLAIN_SETTING=visible-ok\n")
+    body = get(env, "/config")[1]
+    assert "LEAKME-QQQ" not in body and name in body
+    assert "visible-ok" in body  # a normal unknown key is shown

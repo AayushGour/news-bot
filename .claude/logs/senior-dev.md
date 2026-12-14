@@ -254,3 +254,4 @@ Security (trigger fires -- untrusted fetched web text + user/operator input, D29
 - 2026-12-14 [T411b] reviewer fixes: prctl resolved at import (no dlopen in preexec), ASCII-only digits, proxy secret strip, TRACE/CONNECT 404, anchoring tests; 7 mutations red; -> tester
 - 2026-12-14 [T411a] shared stdlib web_auth (scrypt, sessions, lockout, CSRF, headers) + login on gateway (bind 127.0.0.1) and dashboard (fail-closed) + supervisord XML-RPC auth; 40/40 mutations killed, full suite 5498 passed, → reviewer (security pass required)
 - 2026-12-14 [T411a] review fixes: procs() no longer leaks creds, non-ASCII csrf 403 not crash, dup no-store dropped, docs notes; 3 new mutations killed, suite 5503 passed
+- 2026-12-14 [T413] /config now edits .env (new pipeline/env_file.py, web_auth.check_password re-auth, reveal/restart), 57+51 new tests, 26 mutations all red after adding 1 test; branch t413-env-editor, -> reviewer (SEC pass needed)
