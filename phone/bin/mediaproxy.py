@@ -25,7 +25,7 @@ import media_sign  # noqa: E402
 UPSTREAM = os.environ.get("MEDIAPROXY_UPSTREAM", "http://127.0.0.1:9000")
 BUCKET = os.environ.get("R2_BUCKET", "slides")
 PORT = int(os.environ.get("MEDIAPROXY_PORT", "9100"))
-SECRET = os.environ.get("MEDIA_URL_SECRET", "")
+SECRET = os.environ.get("MEDIA_URL_SECRET", "").strip()
 UPSTREAM_TIMEOUT_S = 25
 
 
@@ -72,7 +72,7 @@ class H(http.server.BaseHTTPRequestHandler):
         self._proxy(False)
 
     # Every other verb gets the same bare 404 as a bad path.
-    do_POST = do_PUT = do_DELETE = do_PATCH = do_OPTIONS = _deny
+    do_POST = do_PUT = do_DELETE = do_PATCH = do_OPTIONS = do_TRACE = do_CONNECT = _deny
 
     def log_message(self, *a):
         pass

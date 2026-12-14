@@ -109,12 +109,25 @@ _CMDLINE_MARK = b"cloudflared\x00tunnel"
 _PR_SET_PDEATHSIG = 1  # linux/prctl.h
 
 
-def _die_with_parent() -> None:
-    """preexec_fn: have the kernel SIGTERM cloudflared when the app exits, however it exits."""
+def _load_prctl():
+    """libc's prctl on Linux, else None. Resolved at import, never in the fork."""
     if not sys.platform.startswith("linux"):
-        return
+        return None
     import ctypes
-    ctypes.CDLL(None).prctl(_PR_SET_PDEATHSIG, signal.SIGTERM)
+    return ctypes.CDLL(None).prctl
+
+
+_PRCTL = _load_prctl()
+
+
+def _die_with_parent() -> None:
+    """preexec_fn: have the kernel SIGTERM cloudflared when the app exits, however it exits.
+
+    Runs in the forked child of a multithreaded process, so it must not import or
+    dlopen anything (can deadlock on a lock another thread held at fork).
+    """
+    if _PRCTL is not None:
+        _PRCTL(_PR_SET_PDEATHSIG, signal.SIGTERM)
 
 
 def sweep_stale_cloudflared(pidfile: Path | None = None, proc: Path = Path("/proc")) -> bool:

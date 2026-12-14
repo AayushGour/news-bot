@@ -125,19 +125,29 @@ async def test_publish_purges_on_success_not_on_failure(settings, monkeypatch):
 
 # ---- cloudflared hygiene -------------------------------------------------
 
-def test_pdeathsig_set_on_linux(monkeypatch):
+def test_preexec_uses_the_import_time_handle_and_does_no_import(monkeypatch):
     seen = []
-    libc = SimpleNamespace(prctl=lambda *a: seen.append(a) or 0)
-    monkeypatch.setattr(sys, "platform", "linux")
-    monkeypatch.setattr(ctypes, "CDLL", lambda _n: libc)
+    monkeypatch.setattr(tunnel, "_PRCTL", lambda *a: seen.append(a) or 0)
+    monkeypatch.setattr(ctypes, "CDLL", lambda _n: pytest.fail("dlopen in preexec_fn"))
+    monkeypatch.setattr("builtins.__import__", lambda *a, **k: pytest.fail("import in preexec_fn"))
     tunnel._die_with_parent()
+    monkeypatch.undo()
     assert seen == [(1, signal.SIGTERM)]
 
 
-def test_pdeathsig_noop_elsewhere(monkeypatch):
+def test_preexec_noop_without_a_handle(monkeypatch):
+    monkeypatch.setattr(tunnel, "_PRCTL", None)
+    tunnel._die_with_parent()
+
+
+def test_prctl_resolved_only_on_linux(monkeypatch):
     monkeypatch.setattr(sys, "platform", "darwin")
     monkeypatch.setattr(ctypes, "CDLL", lambda _n: pytest.fail("must not load libc"))
-    tunnel._die_with_parent()
+    assert tunnel._load_prctl() is None
+    libc = SimpleNamespace(prctl="handle")
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(ctypes, "CDLL", lambda _n: libc)
+    assert tunnel._load_prctl() == "handle"
 
 
 def _fake_proc(tmp_path, pid, cmdline):

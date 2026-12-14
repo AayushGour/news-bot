@@ -80,7 +80,7 @@ def test_head_is_allowed(serve):
     assert _req(port, "HEAD", media_sign.sign_path(SECRET, KEY))[0] == 200
 
 
-@pytest.mark.parametrize("method", ["POST", "PUT", "DELETE", "PATCH"])
+@pytest.mark.parametrize("method", ["POST", "PUT", "DELETE", "PATCH", "TRACE", "OPTIONS"])
 def test_other_verbs_are_refused_without_reaching_the_store(serve, method):
     port = _front(serve, SECRET)
     assert _req(port, method, media_sign.sign_path(SECRET, KEY))[0] == 404
@@ -122,3 +122,11 @@ def test_upstream_failure_leaks_nothing(serve):
     mod.UPSTREAM = "http://127.0.0.1:1"
     port = serve(mod.H)
     assert _req(port, "GET", media_sign.sign_path(SECRET, KEY)) == (404, b"")
+
+
+def test_secret_from_env_is_stripped(monkeypatch):
+    monkeypatch.setenv("MEDIA_URL_SECRET", "abc\r\n")
+    spec = importlib.util.spec_from_file_location("mp2", ROOT / "phone/bin/mediaproxy.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    assert mod.SECRET == "abc"

@@ -24,9 +24,9 @@ SIG_LEN = 32
 MEDIA_TTL_S = 6 * 3600
 SIGNED_PREFIX = "/m"
 
-_KEY = r"items/(?P<id>\d{1,9})/item(?P=id)_slide_\d{2}\.(?:png|jpg)"
+_KEY = r"items/(?P<id>[0-9]{1,9})/item(?P=id)_slide_[0-9]{2}\.(?:png|jpg)"
 _SIGNED_RE = re.compile(
-    rf"{SIGNED_PREFIX}/(?P<exp>\d{{10}})/(?P<sig>[0-9a-f]{{{SIG_LEN}}})/(?P<key>{_KEY})")
+    rf"{SIGNED_PREFIX}/(?P<exp>[0-9]{{10}})/(?P<sig>[0-9a-f]{{{SIG_LEN}}})/(?P<key>{_KEY})")
 #: The pre-signing shape: optional bucket name, then the same key.
 _LEGACY_RE = re.compile(rf"(?:/[A-Za-z0-9_-]+)?/(?P<key>{_KEY})")
 _KEY_RE = re.compile(_KEY)
