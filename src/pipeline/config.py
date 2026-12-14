@@ -446,6 +446,9 @@ class Settings:
     r2_secret_key: str = ""
     r2_bucket: str = ""
     r2_public_base: str = ""
+    #: HMAC key for signed media URLs (T411b). Empty keeps the legacy unsigned
+    #: URL shape so a half-deployed phone still publishes.
+    media_url_secret: str = ""
     #: Run a Cloudflare quick tunnel in-process so media URLs always point at
     #: a host that is actually up. Off for a stable base (a named tunnel, a
     #: real bucket), where R2_PUBLIC_BASE is already correct and permanent.
@@ -629,6 +632,7 @@ class Settings:
             r2_secret_key=e.get("R2_SECRET_KEY", ""),
             r2_bucket=e.get("R2_BUCKET", ""),
             r2_public_base=e.get("R2_PUBLIC_BASE", "").rstrip("/"),
+            media_url_secret=e.get("MEDIA_URL_SECRET", "").strip(),
             manage_tunnel=e.get("MANAGE_TUNNEL", "").strip().lower()
             in ("1", "true", "yes", "on"),
             s3_endpoint=e.get("S3_ENDPOINT", ""),

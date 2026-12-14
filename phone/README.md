@@ -38,3 +38,14 @@ alone does not update them — a sync step copies them into place:
 The wireless-update flow (a dashboard "Pull & apply" button) automates the
 user-owned sync and surfaces root-owned drift for a manual root sync — see
 `docs/self-host-guide.md` in the separate `news-bot-phone` repo (local: `../news-bot-phone`).
+
+## Public media URLs (T411b)
+
+`bin/mediaproxy.py` is the only publicly reachable endpoint (via the cloudflared
+quick tunnel). With `MEDIA_URL_SECRET` set in `~/news-bot/.env` it serves only
+`GET`/`HEAD` of `/m/<exp>/<sig>/items/<id>/item<id>_slide_NN.(png|jpg)`, a
+6 h HMAC-signed path; everything else is a bare 404. With it unset it still
+serves the legacy unsigned path (rollout fallback). `bin/media_sign.py` is a
+symlink to `src/pipeline/publish/media_sign.py` (the shared sign/verify code),
+copied next to the proxy by `apply-update.sh`. The proxy reads the secret from
+the same `.env` through `bin/svc`. Generate one with `openssl rand -hex 32`.

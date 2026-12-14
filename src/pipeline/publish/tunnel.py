@@ -19,7 +19,10 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import re
+import signal
+import sys
 from pathlib import Path
 
 from ..config import DEFAULT_TUNNEL_TARGET
@@ -99,6 +102,45 @@ HEALTHCHECK_TIMEOUT_S = 20
 TAIL_LINES = 12
 
 
+#: Pid of the cloudflared this process spawned; swept at the next startup if the
+#: app died without stopping it (a crash leaves it running, parent pid 1).
+PIDFILE = ORIGIN_FILE.with_name("cloudflared.pid")
+_CMDLINE_MARK = b"cloudflared\x00tunnel"
+_PR_SET_PDEATHSIG = 1  # linux/prctl.h
+
+
+def _die_with_parent() -> None:
+    """preexec_fn: have the kernel SIGTERM cloudflared when the app exits, however it exits."""
+    if not sys.platform.startswith("linux"):
+        return
+    import ctypes
+    ctypes.CDLL(None).prctl(_PR_SET_PDEATHSIG, signal.SIGTERM)
+
+
+def sweep_stale_cloudflared(pidfile: Path | None = None, proc: Path = Path("/proc")) -> bool:
+    """Kill a cloudflared left by a previous run. Returns True if one was killed.
+
+    The pid is only trusted if /proc/<pid>/cmdline still says cloudflared tunnel;
+    pids are reused, and the pidfile must never be a way to kill something else.
+    """
+    target = pidfile or PIDFILE
+    try:
+        pid = int(target.read_text().strip())
+        cmdline = (proc / str(pid) / "cmdline").read_bytes()
+    except (OSError, ValueError):
+        target.unlink(missing_ok=True)
+        return False
+    target.unlink(missing_ok=True)
+    if _CMDLINE_MARK not in cmdline:
+        return False
+    try:
+        os.kill(pid, signal.SIGTERM)
+    except OSError:
+        return False
+    log.warning("killed stale cloudflared (pid %s) from a previous run", pid)
+    return True
+
+
 def _write_origin(origin: str) -> None:
     ORIGIN_FILE.parent.mkdir(parents=True, exist_ok=True)
     # Write-then-rename. An upload reading this file mid-write would otherwise
@@ -175,7 +217,10 @@ async def _run_once(stop: asyncio.Event, target: str) -> None:
     process = await asyncio.create_subprocess_exec(
         "cloudflared", "tunnel", "--url", target, "--no-autoupdate",
         stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
+        preexec_fn=_die_with_parent,
     )
+    PIDFILE.parent.mkdir(parents=True, exist_ok=True)
+    PIDFILE.write_text(str(process.pid))
     log.info("cloudflared started (pid %s) fronting %s", process.pid, target)
     seen = False
 
@@ -212,6 +257,7 @@ async def _run_once(stop: asyncio.Event, target: str) -> None:
     finally:
         for task in (reader, waiter, stopper, health):
             task.cancel()
+        PIDFILE.unlink(missing_ok=True)
         clear_origin()
     if not seen:
         log.error("cloudflared exited without ever printing a hostname; last "
@@ -230,6 +276,7 @@ async def supervise(stop: asyncio.Event, target: str = DEFAULT_TUNNEL_TARGET) ->
     ``target`` is what cloudflared fronts (``Settings.tunnel_target``): MinIO's
     S3 port, which serves the bucket over HTTP.
     """
+    sweep_stale_cloudflared()
     while not stop.is_set():
         try:
             await _run_once(stop, target)

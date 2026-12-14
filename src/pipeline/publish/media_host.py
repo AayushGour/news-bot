@@ -15,6 +15,7 @@ from pathlib import Path, PurePosixPath
 from urllib.parse import urlparse
 
 from ..errors import Retryable, Terminal
+from .media_sign import sign_path
 from .tunnel import public_base
 
 log = logging.getLogger(__name__)
@@ -75,6 +76,24 @@ def _client(settings, *, connect_timeout: int | None = None,
     )
 
 
+def media_url(base: str, key: str, settings) -> str:
+    """The URL Instagram fetches for bucket ``key``.
+
+    With MEDIA_URL_SECRET set it is a signed expiring path off the bare origin
+    (the proxy serves ``/m/...``, not ``/<bucket>/...``). Without it, the legacy
+    ``<base>/<key>`` shape, so a phone whose proxy is not yet updated still works.
+    """
+    secret = getattr(settings, "media_url_secret", "")
+    if not secret:
+        return f"{base}/{key}"
+    bucket = (settings.r2_bucket or "").strip("/")
+    origin = base.removesuffix(f"/{bucket}") if bucket else base
+    try:
+        return f"{origin}{sign_path(secret, key)}"
+    except ValueError as exc:
+        raise Terminal(f"cannot sign media URL: {exc}") from exc
+
+
 def current_urls(item_id: int, urls: list[str], settings) -> list[str]:
     """The same objects, addressed at wherever the media host is reachable now.
 
@@ -95,8 +114,10 @@ def current_urls(item_id: int, urls: list[str], settings) -> list[str]:
     base = public_base(settings)
     if not base:
         return list(urls)
-    rebuilt = [f"{base}/items/{item_id}/{PurePosixPath(urlparse(u).path).name}"
-               for u in urls]
+    # Always rebuilt (never compared-then-kept): a signed URL carries an expiry,
+    # so a retry hours later needs a fresh one even when the host is unchanged.
+    rebuilt = [media_url(base, f"{item_prefix(item_id)}{PurePosixPath(urlparse(u).path).name}",
+                         settings) for u in urls]
     if rebuilt != list(urls):
         log.info("re-addressed %d media URL(s) for item %s to %s",
                  len(rebuilt), item_id, base)
@@ -146,7 +167,7 @@ async def upload(paths: list[str], item_id: int, settings) -> list[str]:
             raise Terminal(f"rendered slide missing: {path}") from exc
         except Exception as exc:
             raise Retryable(f"R2 upload failed for {key}: {exc}") from exc
-        urls.append(f"{base}/{key}")
+        urls.append(media_url(base, key, settings))
 
     log.info("uploaded %d slides for item %s", len(urls), item_id)
     return urls
