@@ -174,10 +174,28 @@ async def publish_carousel(
             raise
         ig_alerts.reset(_THROTTLE_ALERT_KEY)
         _last_publish_mono = time.monotonic()
-        return post_id
+    await _purge_published_media(item.id, settings)
+    return post_id
 
 
 # ----------------------------------------------------------------- internals
+
+
+async def _purge_published_media(item_id: int, settings: Any) -> None:
+    """Remove the item's slides from the public bucket once the post is live.
+
+    Instagram serves from its own CDN after media_publish, so the source object
+    only widens the exposure window. Best effort: the post already exists, so a
+    storage hiccup is logged and left for retention, never raised.
+    """
+    from ..retention import build_store  # lazy: retention imports media_host
+    try:
+        store = build_store(settings)
+        if store is not None:
+            await asyncio.to_thread(store.purge_item, item_id, True)
+    except Exception:  # noqa: BLE001 - must never fail a successful publish
+        log.warning("item %s: post-publish media delete failed; retention will "
+                    "clean up", item_id, exc_info=True)
 
 
 #: Meta's wording when it could not fetch the URL at all. It names a media
