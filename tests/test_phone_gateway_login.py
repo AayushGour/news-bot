@@ -102,15 +102,15 @@ def test_each_portal_has_its_own_cookie_name():
     import pathlib
 
     root = pathlib.Path(__file__).resolve().parents[1]
-    for rel, attr, name in [
-        ("phone/bin/gateway.py", None, "gateway_cookie"),
-        ("scripts/dashboard.py", "AUTH_COOKIE", "dashboard_cookie"),
-    ]:
+
+    def load(rel, name):
         spec = importlib.util.spec_from_file_location(name, root / rel)
         mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(mod)
-        globals()[name] = mod.AUTH.cookie_name if attr is None else getattr(mod, attr)
-    assert gateway_cookie == "gw_sid" and dashboard_cookie == "dash_sid"
+        return mod
+
+    assert load("phone/bin/gateway.py", "gw_cookie").AUTH.cookie_name == "gw_sid"
+    assert load("scripts/dashboard.py", "dash_cookie").AUTH_COOKIE == "dash_sid"
 
 
 def test_other_portals_cookie_name_is_not_accepted(srv):
