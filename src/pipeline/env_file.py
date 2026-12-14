@@ -45,6 +45,7 @@ MSG_BAD_VALUE = (
 )
 MSG_TOO_BIG = "The .env file is too large or not valid UTF-8 to edit here."
 MSG_CHANGED = "The .env file changed since this page was loaded. Reload and retry."
+MSG_MULTILINE = "That setting has a multi-line value; edit it over SSH."
 MSG_PROTECTED = "That setting cannot be changed from this page."
 
 
@@ -67,6 +68,7 @@ def valid_value(value: str) -> bool:
         and "'" not in value
         and "\\\\" not in value
         and "${" not in value
+        and not value.endswith("\\")
     )
 
 
@@ -120,12 +122,22 @@ def _key_lines(lines: list[str], key: str) -> list[int]:
     return out
 
 
+def _refuse_multiline(lines: list[str], idx: list[int]) -> None:
+    """An unterminated quote means the value spans lines; replacing one line would leave
+    the rest behind as bash commands."""
+    for i in idx:
+        v = _LINE_RE.fullmatch(lines[i]).group(3).strip()
+        if v[:1] in ("'", '"') and (len(v) < 2 or v[-1] != v[0]):
+            raise EnvError(MSG_MULTILINE)
+
+
 def set_key(text: str, key: str, value: str) -> str:
     """Replace the (last) line of ``key`` in place, or append a new one."""
     if not valid_key(key):
         raise EnvError(MSG_BAD_KEY)
     lines = text.split("\n")
     hits = _key_lines(lines, key)
+    _refuse_multiline(lines, hits[-1:])
     export = "export " if hits and _LINE_RE.fullmatch(lines[hits[-1]]).group(1) else ""
     new = f"{export}{key}={format_value(value)}"
     if hits:
@@ -142,7 +154,9 @@ def delete_key(text: str, key: str) -> str:
     if not valid_key(key):
         raise EnvError(MSG_BAD_KEY)
     lines = text.split("\n")
-    drop = set(_key_lines(lines, key))
+    hits = _key_lines(lines, key)
+    _refuse_multiline(lines, hits)
+    drop = set(hits)
     return "\n".join(line for i, line in enumerate(lines) if i not in drop)
 
 
@@ -157,13 +171,10 @@ def _write_new(path: str, data: bytes) -> None:
 def _backup(path: str, old: str) -> str:
     """Write ``.env.bak-<UTC>`` (0600) next to ``path``; prune to the newest KEEP_BACKUPS."""
     d = os.path.dirname(path)
-    now = (
-        time.time()
-    )  # microseconds: the name sorts by age and is never reused after a prune
-    stamp = (
-        time.strftime("%Y%m%dT%H%M%S", time.gmtime(now))
-        + f"{int(now * 1e6) % 10**6:06d}Z"
-    )
+    # microseconds: the name sorts by age and is never reused after a prune
+    now = time.time()
+    stamp = time.strftime("%Y%m%dT%H%M%S", time.gmtime(now))
+    stamp += f"{int(now * 1e6) % 10**6:06d}Z"
     name = BACKUP_PREFIX + stamp
     _write_new(os.path.join(d, name), old.encode())
     baks = sorted(f for f in os.listdir(d) if f.startswith(BACKUP_PREFIX))

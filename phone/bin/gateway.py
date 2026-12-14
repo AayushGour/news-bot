@@ -569,11 +569,16 @@ CONFIG_KEYS = (
 )
 CONFIG_KIND = {k: kind for _, keys in CONFIG_KEYS for k, kind in keys}
 CONFIG_TEXT_MAX = 200
-SECRET_NAME = re.compile(r"(KEY|TOKEN|SECRET|PASSWORD|PASSWD|PASS|HASH)(_|$)")
+SECRET_NAME = re.compile(
+    r"(KEY|TOKEN|SECRET|PASSWORD|PASSWD|PASS|HASH|CREDENTIAL|PRIVATE|AUTH|DSN|WEBHOOK|COOKIE|SESSION)(_|$)",
+    re.I,
+)
 #: URL userinfo or query string: may carry credentials, so the value is masked
 URL_SECRET = re.compile(r"://[^/\s?]*@|://\S*\?")
 #: never editable, deletable or revealable here (it guards this very login)
-PROTECTED_KEYS = frozenset({web_auth.HASH_ENV})
+PROTECTED_KEYS = frozenset(
+    {web_auth.HASH_ENV, "SUPERVISOR_USER", "SUPERVISOR_PASSWORD"}
+)
 STACK_GROUP = "stack"
 #: programs that read app config from .env; gateway is restarted last, by itself
 RESTART_PROGRAMS = ("app", "dashboard", "mediaproxy")
@@ -583,7 +588,7 @@ CFG_SAVE, CFG_DELETE, CFG_REVEAL, CFG_RESTART = (
 )
 BACKUP_NAME_RE = re.compile(r"\.env\.bak-[0-9TZ-]+")
 MSG_NOT_FOUND = "Config file not found at {}"
-MSG_RESTARTING = "Restarting app, dashboard and mediaproxy, then this gateway. Reload in about 15 seconds."
+MSG_RESTARTING = "Restarting app, dashboard and mediaproxy, then this gateway. Reload in about 15 seconds and log in again."
 
 
 def nav(active):
@@ -942,13 +947,9 @@ def env_row(i, key, kind, text, present, h, reveal):
     protected = key in PROTECTED_KEYS
     shown = key == reveal and secret and not protected
     if not value:  # unset or empty
-        val = (
-            '<span class="label">not set</span>'
-            if secret
-            else value_html(kind, "")
-        )
+        val = '<span class="label">not set</span>' if secret else value_html(kind, "")
     elif protected:
-        val = '<span class="masked">&bull;&bull;&bull;&bull; set</span> <span class="label">change with the hash CLI (python -m pipeline.web_auth hash)</span>'
+        val = '<span class="masked">&bull;&bull;&bull;&bull; set</span> <span class="label">change over SSH (the password hash: python -m pipeline.web_auth hash)</span>'
     elif secret and not shown:
         val = '<span class="masked">&bull;&bull;&bull;&bull; set</span>'
     elif secret:
@@ -1052,7 +1053,10 @@ def restart_services():
     ok = False
     for name in RESTART_PROGRAMS:
         full = f"{STACK_GROUP}:{name}"
-        for call, args in (("stopProcess", (full, True)), ("startProcess", (full, False))):
+        for call, args in (
+            ("stopProcess", (full, True)),
+            ("startProcess", (full, False)),
+        ):
             try:
                 getattr(rpc().supervisor, call)(*args)
                 ok = True
@@ -1324,7 +1328,9 @@ class H(http.server.BaseHTTPRequestHandler):
             return self.reply(403, "forbidden")
         if path == CFG_RESTART:
             start_restart()
-            return self.send_page(200, page("Restarting", CONFIG_PATH, f"<p>{MSG_RESTARTING}</p>"))
+            return self.send_page(
+                200, page("Restarting", CONFIG_PATH, f"<p>{MSG_RESTARTING}</p>")
+            )
         key = field("key")
         if key in PROTECTED_KEYS:
             return self.send_page(403, render_config(error=env_file.MSG_PROTECTED))
@@ -1336,7 +1342,9 @@ class H(http.server.BaseHTTPRequestHandler):
             locked = state == web_auth.LOGIN_LOCKED
             return self.send_page(
                 429 if locked else 401,
-                render_config(error=web_auth.MSG_LOCKED if locked else web_auth.MSG_BAD_PASSWORD),
+                render_config(
+                    error=web_auth.MSG_LOCKED if locked else web_auth.MSG_BAD_PASSWORD
+                ),
             )
         if path == CFG_DELETE:
             edit = lambda t: env_file.delete_key(t, key)  # noqa: E731

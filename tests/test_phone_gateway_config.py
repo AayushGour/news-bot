@@ -227,7 +227,7 @@ def test_password_hash_cannot_be_changed_or_revealed(cfg, path):
 def test_page_never_contains_secret_until_reveal(cfg):
     page = req(cfg, "GET", "/config", cookie=cfg.cookie)[2]
     assert SECRET not in page and "DASHBOARD_PASSWORD_HASH" in page
-    assert "hash CLI" in page
+    assert "change over SSH" in page
     assert not re.search(
         r'name="key" value="DASHBOARD_PASSWORD_HASH"', page
     )  # no controls for it
@@ -293,3 +293,26 @@ def test_flash_banner_only_for_real_backup_names(cfg):
         2
     ]
     assert "Restart to apply</button>" not in page and "<script>alert" not in page
+
+
+@pytest.mark.parametrize("key", ["SUPERVISOR_USER", "SUPERVISOR_PASSWORD"])
+@pytest.mark.parametrize("path", ["/config/save", "/config/delete", "/config/reveal"])
+def test_supervisor_creds_are_protected(cfg, path, key):
+    cfg.envp.write_text(START + f"{key}=sv-secret\n")
+    before = cfg.envp.read_text()
+    status, _, body, _ = post(cfg, path, {"key": key, "value": "x"})
+    assert status == 403 and cfg.envp.read_text() == before
+    assert "sv-secret" not in body
+
+
+def test_multiline_value_edit_is_a_clean_400(cfg):
+    cfg.envp.write_text('A=1\nGCP_JSON="{\n  x\n}"\n')
+    before = cfg.envp.read_text()
+    status, _, body, _ = post(cfg, "/config/save", {"key": "GCP_JSON", "value": "v"})
+    assert status == 400 and "multi-line" in body
+    assert cfg.envp.read_text() == before and baks(cfg) == []
+
+
+def test_name_secret_detection_is_case_insensitive_and_wider(cfg):
+    for n in ("my_api_token", "GCP_CREDENTIAL", "SLACK_WEBHOOK", "SENTRY_DSN"):
+        assert cfg.is_secret(n), n

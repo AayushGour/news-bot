@@ -70,6 +70,7 @@ def test_round_trip_through_parse_dotenv_and_bash(tmp_path, value):
         "a\\\\b",
         "x" * 4097,
         "${PATH}",
+        "trailing\\",
     ],
 )
 def test_hostile_values_refused(value):
@@ -227,3 +228,19 @@ def test_parse_matches_legacy_reader_behaviour():
     t = "A=1\nexport B='two'\nC=3 # c\nbad line\n# D=4\n"
     assert ef.parse(t) == {"A": "1", "B": "two", "C": "3"}
     assert ef.parse(t, {"A"}) == {"A": "1"}
+
+
+@pytest.mark.parametrize("body", ['"{\n  rm -rf ~/x\n}"', "'a\nb'", '"only open'])
+def test_multiline_existing_value_refused_for_edit_and_delete(body):
+    t = f"A=1\nGCP_JSON={body}\nB=2\n"
+    with pytest.raises(ef.EnvError) as e:
+        ef.set_key(t, "GCP_JSON", "x")
+    assert str(e.value) == ef.MSG_MULTILINE
+    with pytest.raises(ef.EnvError):
+        ef.delete_key(t, "GCP_JSON")
+    assert ef.set_key(t, "B", "3").endswith("B=3\n")  # other keys still editable
+
+
+def test_single_line_quoted_values_still_editable():
+    assert ef.set_key("A=\"x y\"\nB='z'\n", "A", "1") == "A=1\nB='z'\n"
+    assert ef.delete_key("B='z'\n", "B") == ""
