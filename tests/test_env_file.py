@@ -243,6 +243,12 @@ def test_parse_matches_legacy_reader_behaviour():
         "'a'b",
         "'a'b'",
         "a b",
+        # shell syntax that bash reads across lines (reviewer fuzz, T413 #3)
+        "`\necho hi\n`",
+        "$(\necho hi\n)",
+        '"$(printf "\nx")"',
+        "a|\necho hi",
+        "'a'\x0c#'\nline2'",
     ],
 )
 def test_multiline_existing_value_refused_for_edit_and_delete(body):

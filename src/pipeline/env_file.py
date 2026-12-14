@@ -124,15 +124,20 @@ def _key_lines(lines: list[str], key: str) -> list[int]:
 
 #: The only line shapes we will replace or delete (allow-list, not escape counting): a
 #: single-quoted, double-quoted (no backslash) or plain word, then an optional comment.
-#: Anything else (escapes, continuations, odd quoting) may span lines.
-_SAFE_VALUE = re.compile(r"""(?:'[^']*'|"[^"\\]*"|[^'"\\\s#]*)(?:\s+#.*)?""", re.S)
+#: Anything else (escapes, continuations, odd quoting, shell syntax) may span lines.
+#: Only space/tab before `#`: bash treats other blanks (\f, \v, NBSP) as part of the word.
+_SAFE_VALUE = re.compile(
+    r"""(?:'[^']*'|"[^"\\`$]*"|[^'"\\\s#`$(){}<>|&;!]*)(?:[ \t]+#.*)?""", re.S
+)
 
 
 def _refuse_multiline(lines: list[str], idx: list[int]) -> None:
     """Replacing one line of a multi-line value would leave the rest behind as bash
     commands, so refuse any line not matching ``_SAFE_VALUE``."""
     for i in idx:
-        if not _SAFE_VALUE.fullmatch(_LINE_RE.fullmatch(lines[i]).group(3).strip()):
+        if not _SAFE_VALUE.fullmatch(
+            _LINE_RE.fullmatch(lines[i]).group(3).strip(" \t")
+        ):
             raise EnvError(MSG_MULTILINE)
 
 
