@@ -256,3 +256,4 @@ Security (trigger fires -- untrusted fetched web text + user/operator input, D29
 - 2026-12-14 [T411a] review fixes: procs() no longer leaks creds, non-ASCII csrf 403 not crash, dup no-store dropped, docs notes; 3 new mutations killed, suite 5503 passed
 - 2026-12-14 [T413] /config now edits .env (new pipeline/env_file.py, web_auth.check_password re-auth, reveal/restart), 57+51 new tests, 26 mutations all red after adding 1 test; branch t413-env-editor, -> reviewer (SEC pass needed)
 - 2026-12-14 [T413] reviewer REJECT#1 fixed: trailing-backslash + multi-line value refusal, SUPERVISOR_* protected, wider case-insens secret names; mutants red; suite green
+- 2026-12-14 [T413] REJECT#2 fixed: multi-line guard now an allow-list of line shapes (_SAFE_VALUE); bypass PoCs refused; regex-loosening mutants red; suite green

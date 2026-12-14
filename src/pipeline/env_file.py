@@ -122,12 +122,17 @@ def _key_lines(lines: list[str], key: str) -> list[int]:
     return out
 
 
+#: The only line shapes we will replace or delete (allow-list, not escape counting): a
+#: single-quoted, double-quoted (no backslash) or plain word, then an optional comment.
+#: Anything else (escapes, continuations, odd quoting) may span lines.
+_SAFE_VALUE = re.compile(r"""(?:'[^']*'|"[^"\\]*"|[^'"\\\s#]*)(?:\s+#.*)?""", re.S)
+
+
 def _refuse_multiline(lines: list[str], idx: list[int]) -> None:
-    """An unterminated quote means the value spans lines; replacing one line would leave
-    the rest behind as bash commands."""
+    """Replacing one line of a multi-line value would leave the rest behind as bash
+    commands, so refuse any line not matching ``_SAFE_VALUE``."""
     for i in idx:
-        v = _LINE_RE.fullmatch(lines[i]).group(3).strip()
-        if v[:1] in ("'", '"') and (len(v) < 2 or v[-1] != v[0]):
+        if not _SAFE_VALUE.fullmatch(_LINE_RE.fullmatch(lines[i]).group(3).strip()):
             raise EnvError(MSG_MULTILINE)
 
 

@@ -230,7 +230,21 @@ def test_parse_matches_legacy_reader_behaviour():
     assert ef.parse(t, {"A"}) == {"A": "1"}
 
 
-@pytest.mark.parametrize("body", ['"{\n  rm -rf ~/x\n}"', "'a\nb'", '"only open'])
+@pytest.mark.parametrize(
+    "body",
+    [
+        '"{\n  rm -rf ~/x\n}"',
+        "'a\nb'",
+        '"only open',
+        '"say \\"hi\\"\necho PWNED\n"',
+        '"abc\\"\necho PWNED\n"',
+        "abc\\\necho PWNED",
+        '"a"b',
+        "'a'b",
+        "'a'b'",
+        "a b",
+    ],
+)
 def test_multiline_existing_value_refused_for_edit_and_delete(body):
     t = f"A=1\nGCP_JSON={body}\nB=2\n"
     with pytest.raises(ef.EnvError) as e:
@@ -244,3 +258,15 @@ def test_multiline_existing_value_refused_for_edit_and_delete(body):
 def test_single_line_quoted_values_still_editable():
     assert ef.set_key("A=\"x y\"\nB='z'\n", "A", "1") == "A=1\nB='z'\n"
     assert ef.delete_key("B='z'\n", "B") == ""
+
+
+@pytest.mark.parametrize("value", NASTY)
+def test_every_value_the_page_writes_stays_editable_and_deletable(value):
+    t = ef.set_key("A=1\n", "K", value)
+    assert ef.parse(ef.set_key(t, "K", "next"))["K"] == "next"
+    assert ef.delete_key(t, "K") == "A=1\n"
+
+
+def test_trailing_comment_after_a_safe_value_is_allowed():
+    assert ef.delete_key("K='a b' # it's \"x\n", "K") == ""
+    assert ef.set_key("K=abc # note\n", "K", "1") == "K=1\n"
