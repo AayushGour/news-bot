@@ -80,7 +80,16 @@ abort() { # reason
 # SIGTERM/SIGINT (e.g. gateway kill switch): same clean abort
 on_signal() { abort "signalled; tree restored to ${PREV:0:8}"; exit 143; }
 
-restart_stack() { act "$SUPERVISORCTL" -s "$SUPERVISOR_URL" restart stack: ; }
+# supervisord login (SUPERVISOR_USER/PASSWORD, inherited from the gateway's env); unset =
+# no auth, as before. Not routed through act(): DRYRUN must never echo the password.
+restart_stack() {
+  if [ "$DRYRUN" = 1 ]; then echo "DRYRUN: $SUPERVISORCTL -s $SUPERVISOR_URL restart stack:"; return 0; fi
+  if [ -n "${SUPERVISOR_USER:-}" ] && [ -n "${SUPERVISOR_PASSWORD:-}" ]; then
+    "$SUPERVISORCTL" -s "$SUPERVISOR_URL" -u "$SUPERVISOR_USER" -p "$SUPERVISOR_PASSWORD" restart stack:
+  else
+    "$SUPERVISORCTL" -s "$SUPERVISOR_URL" restart stack:
+  fi
+}
 
 # 0 = every stack:* program RUNNING continuously for HEALTH_GRACE; 1 = bad state or timeout
 health_check() {
@@ -89,6 +98,11 @@ health_check() {
 import sys, time, xmlrpc.client
 url, grace, timeout, poll = sys.argv[1], float(sys.argv[2]), float(sys.argv[3]), float(sys.argv[4])
 BAD = {"BACKOFF", "FATAL", "EXITED", "UNKNOWN"}
+import os, urllib.parse
+u, p = os.environ.get("SUPERVISOR_USER", ""), os.environ.get("SUPERVISOR_PASSWORD", "")
+if u and p:  # basic-auth credentials in the URL; unset = no auth, as before
+    q = lambda x: urllib.parse.quote(x, safe="")
+    url = url.replace("://", f"://{q(u)}:{q(p)}@", 1)
 srv = xmlrpc.client.ServerProxy(url)
 t0 = time.time(); ok_since = None
 while time.time() - t0 < timeout:

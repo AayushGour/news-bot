@@ -23,16 +23,35 @@ import socket
 import os
 import hmac
 import json
-import secrets
 import shutil
 import signal
 import subprocess
+import sys
 import time
-from urllib.parse import urlparse, parse_qs
+from urllib.parse import quote, urlparse, parse_qs
 
-SUPERVISOR_RPC = "http://127.0.0.1:9001/RPC2"
-PORT = 8900
+REPO = os.environ.get("NEWS_BOT_REPO") or os.path.join(
+    os.path.expanduser("~"), "news-bot"
+)
+# The shared login module lives in the repo (pipeline/web_auth.py, stdlib only, and
+# pipeline/__init__ is empty). This file is installed to ~/bin, so look in the repo
+# first, then next to a checkout (tests, running from the tree).
+for _src in (
+    os.path.join(REPO, "src"),
+    os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "src"),
+):
+    if os.path.isfile(os.path.join(_src, "pipeline", "web_auth.py")):
+        sys.path.insert(0, _src)
+        break
+from pipeline import web_auth  # noqa: E402
+
 SUPERVISOR_PORT = 9001
+SUPERVISOR_HOST = f"127.0.0.1:{SUPERVISOR_PORT}"
+PORT = 8900
+#: Loopback by default. In tailscaled userspace mode tailnet connections to
+#: <phone-100.x>:8900 are forwarded to 127.0.0.1:8900, so the tailnet still reaches
+#: it while the home Wi-Fi no longer does. Override with GATEWAY_HOST.
+BIND_HOST = os.environ.get("GATEWAY_HOST") or "127.0.0.1"
 HZ = os.sysconf("SC_CLK_TCK") or 100
 PAGESZ = os.sysconf("SC_PAGE_SIZE") or 4096
 LINKS = {
@@ -42,9 +61,6 @@ LINKS = {
     "app": (None, "telegram worker"),
     "gateway": (PORT, "this page"),
 }
-REPO = os.environ.get("NEWS_BOT_REPO") or os.path.join(
-    os.path.expanduser("~"), "news-bot"
-)
 CACHE = os.path.join(os.path.expanduser("~"), ".cache")
 STATUS_FILE = os.path.join(CACHE, "update-status.json")
 APPLY_COPY = os.path.join(CACHE, "apply-update.run.sh")
@@ -59,7 +75,11 @@ BUSY_MAX_AGE = 600  # a stale busy status (crashed apply) stops blocking after t
 MAX_POST = 4096
 #: manual/dashboard kill switch. Also settable by hand: `touch ~/.update-kill`.
 KILL_FILE = os.path.join(os.path.expanduser("~"), ".update-kill")
-_CSRF: dict[str, float] = {}
+#: Single-use form tokens (login + every mutating form). Shared implementation.
+CSRF = web_auth.CsrfStore(ttl=CSRF_TTL)
+_CSRF = CSRF.tokens
+#: Password login. Fail closed: no/malformed DASHBOARD_PASSWORD_HASH = notice only.
+AUTH = web_auth.Auth(os.environ.get(web_auth.HASH_ENV, ""), cookie_name="gw_sid")
 _FETCH_AT = [0.0]
 #: previous /proc/stat per-cpu jiffie snapshot, for between-request CPU deltas
 _CPU_PREV: dict[str, tuple[int, int]] = {}
@@ -93,18 +113,12 @@ def token_ok(supplied):
 
 
 def csrf_issue():
-    now = time.time()
-    for k in [k for k, exp in _CSRF.items() if exp < now]:
-        del _CSRF[k]
-    t = secrets.token_urlsafe(24)
-    _CSRF[t] = now + CSRF_TTL
-    return t
+    return CSRF.issue()
 
 
 def csrf_consume(t):
     """Single-use: valid once, before expiry."""
-    exp = _CSRF.pop(t, 0)
-    return exp >= time.time()
+    return CSRF.consume(t)
 
 
 def read_post(h):
@@ -216,8 +230,17 @@ def spawn_apply():
     )
 
 
+def supervisor_rpc_url():
+    """supervisord's XML-RPC URL; carries basic-auth credentials when SUPERVISOR_USER
+    and SUPERVISOR_PASSWORD are both set (unset = no auth, as before)."""
+    user = os.environ.get("SUPERVISOR_USER") or ""
+    pw = os.environ.get("SUPERVISOR_PASSWORD") or ""
+    auth = f"{quote(user, safe='')}:{quote(pw, safe='')}@" if user and pw else ""
+    return f"http://{auth}{SUPERVISOR_HOST}/RPC2"
+
+
 def rpc():
-    return xmlrpc.client.ServerProxy(SUPERVISOR_RPC)
+    return xmlrpc.client.ServerProxy(supervisor_rpc_url())
 
 
 def lan_ip():
@@ -294,7 +317,7 @@ def procs():
                 "name": "supervisor",
                 "group": "",
                 "statename": "UNREACHABLE",
-                "description": str(e),
+                "description": type(e).__name__,  # never str(e): a 401 text carries user:password@host
                 "pid": 0,
                 "start": 0,
                 "now": 0,
@@ -542,6 +565,22 @@ def nav(active):
     return f'<nav class="nav" aria-label="Main">{items}</nav>'
 
 
+#: Session id of the request being served (set by H.authed). The server is
+#: single-threaded, so one slot is safe; None = no logout form (e.g. tests).
+_SID = [None]
+
+
+def logout_form():
+    sid = _SID[0]
+    if not sid:
+        return ""
+    return (
+        f'<form class="foot" method="post" action="{web_auth.LOGOUT_PATH}">'
+        f'<input type="hidden" name="csrf" value="{AUTH.session_csrf(sid)}">'
+        '<button class="btn" type="submit">Log out</button></form>'
+    )
+
+
 def page(title, active, body, *, heading=None, sub="", refresh=False):
     """The ONLY place a full document is emitted. `body` and `sub` are trusted,
     pre-escaped HTML; `title`/`heading` are escaped here."""
@@ -554,7 +593,7 @@ def page(title, active, body, *, heading=None, sub="", refresh=False):
         f"<title>{html.escape(title)} &middot; Phone Gateway</title><style>{CSS}</style></head><body>"
         '<a class="skip" href="#main">Skip to content</a>'
         f'{nav(active)}<main id="main" class="wrap">'
-        f'<div class="top"><h1>{h}</h1>{live}</div><p class="sub">{sub}</p>{body}</main>'
+        f'<div class="top"><h1>{h}</h1>{live}</div><p class="sub">{sub}</p>{body}{logout_form()}</main>'
         + (REFRESH_JS if refresh else "")
         + "</body></html>"
     )
@@ -940,9 +979,40 @@ def render_logs(full, which):
     )
 
 
-def redirect(h, loc):
+def bare_page(title, body):
+    """A page with no nav (nothing to link to before login)."""
+    return (
+        '<!doctype html><html lang="en"><head><meta charset="utf-8">'
+        '<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">'
+        '<meta name="color-scheme" content="dark light"><link rel="icon" href="data:,">'
+        f"<title>{html.escape(title)} &middot; Phone Gateway</title><style>{CSS}</style></head>"
+        f'<body><main id="main" class="wrap"><div class="top"><h1>{html.escape(title)}</h1></div>'
+        f"{body}</main></body></html>"
+    )
+
+
+def render_login(msg=""):
+    err = f'<p class="warn" role="alert">{html.escape(msg)}</p>' if msg else ""
+    return bare_page(
+        "Log in",
+        f'<form method="post" action="{web_auth.LOGIN_PATH}">{err}'
+        f'<input type="hidden" name="csrf" value="{csrf_issue()}">'
+        '<label for="pw">Password</label>'
+        '<input id="pw" type="password" name="password" autocomplete="current-password" '
+        'autofocus required>'
+        '<button class="btn primary" type="submit">Log in</button></form>',
+    )
+
+
+def render_disabled():
+    return bare_page("Login disabled", f'<p class="warn">{html.escape(web_auth.MSG_DISABLED)}</p>')
+
+
+def redirect(h, loc, cookie=None):
     h.send_response(303)
     h.send_header("Location", loc)
+    if cookie:
+        h.send_header("Set-Cookie", cookie)
     h.send_header("Content-Length", "0")
     h.end_headers()
 
@@ -952,12 +1022,52 @@ def safe_next(supplied, default):
 
 
 class H(http.server.BaseHTTPRequestHandler):
-    def send_page(self, code, body, no_store=False):
+    def end_headers(self):
+        for k, v in web_auth.SECURITY_HEADERS.items():
+            self.send_header(k, v)
+        super().end_headers()
+
+    def secure_cookie(self):
+        peer = (getattr(self, "client_address", None) or ("",))[0]
+        return web_auth.is_https(self.headers, peer)
+
+    def authed(self):
+        """True for a live session. Otherwise answers (503 notice while login is
+        unconfigured, else 303 to /login) and returns False: never serve unauthenticated."""
+        if not AUTH.enabled:
+            self.send_page(503, render_disabled())
+            return False
+        sid = AUTH.session_id(self.headers.get("Cookie"))
+        if sid is None:
+            redirect(self, web_auth.LOGIN_PATH)
+            return False
+        _SID[0] = sid
+        return True
+
+    def do_login(self):
+        f = read_post(self)
+        if not csrf_consume((f.get("csrf") or [""])[0]):
+            time.sleep(web_auth.FAIL_DELAY_S)
+            return self.reply(403, "forbidden")
+        state, sid = AUTH.login((f.get("password") or [""])[0])
+        if state == web_auth.LOGIN_OK:
+            return redirect(self, "/", AUTH.set_cookie(sid, H.secure_cookie(self)))
+        time.sleep(web_auth.FAIL_DELAY_S)
+        if state == web_auth.LOGIN_LOCKED:
+            return self.send_page(429, render_login(web_auth.MSG_LOCKED))
+        self.send_page(401, render_login(web_auth.MSG_BAD_PASSWORD))
+
+    def do_logout(self, sid):
+        f = read_post(self)
+        if not AUTH.session_csrf_ok(sid, (f.get("csrf") or [""])[0]):
+            return self.reply(403, "forbidden")
+        AUTH.logout(sid)
+        redirect(self, web_auth.LOGIN_PATH, AUTH.clear_cookie(H.secure_cookie(self)))
+
+    def send_page(self, code, body):
         out = body.encode()
         self.send_response(code)
         self.send_header("Content-Type", "text/html; charset=utf-8")
-        if no_store:
-            self.send_header("Cache-Control", "no-store")
         self.send_header("Content-Length", str(len(out)))
         self.end_headers()
         self.wfile.write(out)
@@ -968,6 +1078,14 @@ class H(http.server.BaseHTTPRequestHandler):
         ) or lan_ip()
         u = urlparse(self.path)
         q = parse_qs(u.query)
+        if u.path == web_auth.LOGIN_PATH:
+            if not AUTH.enabled:
+                return self.send_page(503, render_disabled())
+            if AUTH.session_id(self.headers.get("Cookie")):
+                return redirect(self, "/")
+            return self.send_page(200, render_login())
+        if not H.authed(self):
+            return
         if u.path == "/" and q.get("tab") == ["updates"]:  # pre-multipage bookmark
             return redirect(
                 self, "/updates" + ("?confirm=1" if q.get("confirm") == ["1"] else "")
@@ -981,7 +1099,7 @@ class H(http.server.BaseHTTPRequestHandler):
         if u.path == "/settings":
             return self.send_page(200, render_settings())
         if u.path == "/config":
-            return self.send_page(200, render_config(), no_store=True)
+            return self.send_page(200, render_config())
         if u.path == "/logs":
             if not q.get("svc"):
                 return redirect(self, "/")
@@ -1058,6 +1176,14 @@ class H(http.server.BaseHTTPRequestHandler):
 
     def do_POST(self):
         path = urlparse(self.path).path
+        if path == web_auth.LOGIN_PATH:
+            if not AUTH.enabled:
+                return self.send_page(503, render_disabled())
+            return H.do_login(self)
+        if not H.authed(self):
+            return
+        if path == web_auth.LOGOUT_PATH:
+            return H.do_logout(self, _SID[0])
         if path == "/update":
             return H.do_update(self)
         if path == "/update-kill":
@@ -1070,8 +1196,12 @@ class H(http.server.BaseHTTPRequestHandler):
         pass
 
 
-if __name__ == "__main__":
+def make_server(host=None, port=PORT):
     socketserver.TCPServer.allow_reuse_address = True
-    with socketserver.TCPServer(("0.0.0.0", PORT), H) as srv:
-        print(f"gateway on :{PORT}", flush=True)
+    return socketserver.TCPServer((host or BIND_HOST, port), H)
+
+
+if __name__ == "__main__":
+    with make_server() as srv:
+        print(f"gateway on {BIND_HOST}:{PORT}", flush=True)
         srv.serve_forever()

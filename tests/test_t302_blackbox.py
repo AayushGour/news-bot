@@ -871,7 +871,7 @@ class dash_client:
         spec.loader.exec_module(self.mod)
         self.mod.LOG_PATH = Path(self.env.media) / "no.log"  # never the real log
         cfg = dataclasses.replace(self.env.cfg, revise_enabled=self.revise)
-        app = await self.mod.build(cfg)  # opens ITS OWN connection to the temp db file
+        app = await self.mod.build(cfg, require_login=False)  # opens ITS OWN connection to the temp db file
         self.client = TestClient(TestServer(app))
         await self.client.start_server()
         return self.client, self.mod

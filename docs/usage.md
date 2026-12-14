@@ -142,7 +142,7 @@ http://127.0.0.1:8770 — the `dashboard` container. On a bare host:
 `./.venv/bin/python scripts/dashboard.py` (`--port 8779` for another port).
 
 Loopback only, and deliberately so — approving publishes to a real account.
-There is no login. All times on every page are UTC; the sidebar footer says so.
+Behind a password login (`docs/deploy/portal-login.md`). All times on every page are UTC; the sidebar footer says so.
 
 The CSS and JS live in `scripts/dashboard_static/` (`dashboard.css`,
 `dashboard.js`). The dashboard reads both once at start-up and inlines them in
