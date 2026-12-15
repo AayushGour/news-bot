@@ -264,3 +264,4 @@ Security (trigger fires -- untrusted fetched web text + user/operator input, D29
 - 2026-12-15 [T418-C] platform_config + appctl validate/render + appsvc + git-askpass + apps/newsbot.toml, 578 tests green, 15 mutants killed, branch t418-c -> reviewer
 - 2026-12-15 [T418-C] bounce1 fixed: ' ;'/' #' rejected in _str+ini, appsvc env-arg check + LD_PRELOAD, linked segments, mem_mb dropped; 598 green, 6 mutants killed -> reviewer
 - 2026-12-15 [T418-D] deploy engine platform/bin/deploy.py (deploy/rollback/restart/status/gc) + tests/test_deploy.py (36 integration tests, real supervisord), branch t418-d rebased on t418-c 92a2ba0, 633+ tests green, 9 mutations all red (gc-protect gap found+fixed), -> reviewer
+- 2026-12-15 [T418-D] review round 1 fixes (680b047): secret scrub+header auth, REVISION trust, LD_PRELOAD/ANDROID env, free test ports, binary url download, nits; 646 tests green, 12 new-check mutations red, -> reviewer
