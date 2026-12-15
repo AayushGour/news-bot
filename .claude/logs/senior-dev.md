@@ -257,3 +257,5 @@ Security (trigger fires -- untrusted fetched web text + user/operator input, D29
 - 2026-12-14 [T413] /config now edits .env (new pipeline/env_file.py, web_auth.check_password re-auth, reveal/restart), 57+51 new tests, 26 mutations all red after adding 1 test; branch t413-env-editor, -> reviewer (SEC pass needed)
 - 2026-12-14 [T413] reviewer REJECT#1 fixed: trailing-backslash + multi-line value refusal, SUPERVISOR_* protected, wider case-insens secret names; mutants red; suite green
 - 2026-12-14 [T413] REJECT#2 fixed: multi-line guard now an allow-list of line shapes (_SAFE_VALUE); bypass PoCs refused; regex-loosening mutants red; suite green
+- 2026-12-15 [T416] gateway /config: Change-portal-password form, editable supervisor creds, delete refused x3, full supervisord restart helper (restart-supervisord.sh) when creds differ; 362 tests green, 19/19 mutants killed; news-bot-phone, not pushed
+- 2026-12-15 [T416] reviewer reject #1 fixed: STOP_POLLS 180 + start-if-gone recheck, svc keeps inherited supervisor creds, half-creds restart guard, {SHA} refused, unreadable .env = light; 8/8 mutants killed
