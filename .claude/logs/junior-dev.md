@@ -13,3 +13,4 @@
 - 2026-12-15 [T417-C] install.sh copies bin/web/* to BIN_DIR/web (DRYRUN-honoring, fail=1); 3 install tests added, mutants red/restored; portal-login.md + stack/README.md moved to SPA+/api model; not committed → senior
 - 2026-12-15 [T417-C] docs follow-up: wireless-updates.md moved to /api model (session X-CSRF-Token, POST /api/update {token,confirm}, /api/update-kill, /api/charge {full}); portal-login.md Headers row split dashboard CSP vs gateway GATEWAY_CSP (no unsafe-inline); docs only, not committed -> senior-dev
 - 2026-12-15 [T418-B] news-bot-phone t418-b 0173726: stack->platform, web_auth+media_sign vendored (sha e42f4d1), NEWS_BOT_REPO import coupling removed, media_sign pinned vector; 482 passed, ruff clean → review
+- 2026-12-16 [T418-E2] apps SPA on t418-e2 @3e5ffe0 (list/detail/deploy/rollback/restart/logs, config refactor, Updates removed); smoke 56/56, unit 11/11, 18/18 mutants killed → review
