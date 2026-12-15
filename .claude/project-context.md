@@ -2504,3 +2504,8 @@ Design (architect, 2026-12-15): phone-server-setup docs/design/T418-deploy-host.
 - D-T418-5 one global deploy lock (RAM). D-T418-6 vendor web_auth + media_sign into platform with fixed signing vector. D-T418-7 ~/platform/.env separate; apps start with env -i + own env only.
 - D-T418-8 exposure by ACL port ranges (8901-8949 tailnet, 8950-8999 local), all bind 127.0.0.1 + bind check. D-T418-9 deploy exactly the SHA shown in UI.
 - D-T418-10 cutover = one scripted full supervisord restart with symlinks back for rollback. D-T418-11 all apps same Termux user (accepted risk). D-T418-12 rename Mac folder + phone dir to phone-server-setup after merge.
+User answers (2026-12-15) to T418 Q1-Q4 — override the design where different:
+- Q1 repo auth: ONE fine-grained read-only GitHub token on the phone (not per-repo deploy keys). Stored as GITHUB_TOKEN in ~/platform/.env (secret, set by the user via the gateway Config page; never passes through Claude). Used over HTTPS via a git credential helper / GIT_ASKPASS reading the env — never embedded in remote URLs, never logged. Manifest `auth` = none|token. Drop `appctl keygen`.
+- Q2 cutover: any time, but only on the user's own go in chat.
+- Q3 gateway and newsbot dashboard logins independent (both start from today's hash).
+- Q4 Deploy/Rollback confirmed with UPDATE_TOKEN, as today.
