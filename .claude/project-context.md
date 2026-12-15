@@ -2487,3 +2487,14 @@ Clarified 2026-12-12 from the setup session. `/data/adb/charge-watch.sh` on the 
 - D-T417-6 Static assets from an allow-list map, never a path join. D-T417-7 server stays single-threaded; polling 5 s, paused when hidden, active view only. D-T417-8 charge API takes explicit state.
 - Test hazard: gateway REPO = NEWS_BOT_REPO = the dev repo in tests; gw fixture now points REPO at tmp. Any phone-repo test that can reach apply-update.sh must never see a real checkout.
 - Assumption: Reveal keeps today's behavior (session + CSRF, no password re-ask) — open question to user (Q1).
+
+## Phone as deployment host (2026-12-15, T418 — requirements from user, plan mode)
+User goal (verbatim gist): "phone setup repo to be like a deployment server setup for my phone, like i would create a setup repo for deploying things on the cloud with specific configs. i will be having more servers here, so i would like a repo wise pull to update a particular server... just create the server normally and i should be able to deploy it on the phone, like docker/kubernetes... it should be like a central server for my project".
+Decisions (user, via questions):
+- Per-app deploy config lives in the CENTRAL setup repo (apps/<name> manifest: git URL, branch, runtime, start cmd, port, health check, env keys). App repos stay normal/untouched (GitOps style).
+- Trigger: dashboard button per app (gateway :8900 Apps page: status, Deploy/Rollback/Restart/Logs). No Mac CLI, no auto-deploy-on-push (for now).
+- Runtimes: Python, Node.js, static sites, Go/prebuilt arm64 binaries.
+- Exposure: tailnet-only or localhost-only. No public per-app URLs (newsbot's media tunnel is an existing exception, keep it).
+- newsbot migrates as first app; current Update button replaced by generic per-app Deploy. Shared services (searxng, weed/S3, vision, mediaproxy, tailscale, sshd, gateway) become platform services owned by the setup repo.
+- Setup repo: private GitHub AayushGour/phone-server-setup (created 2026-12-15 from local news-bot-phone, main pushed). Repo auth method on phone not yet chosen (default assumption: read-only deploy key per repo).
+- Constraint: no Docker/k8s (Android 9 kernel + RAM). Isolation = per-app dir, per-app venv/node_modules, per-app .env, per-app supervisor program. Keep it simple (user mantra).
