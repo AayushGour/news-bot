@@ -224,3 +224,5 @@
 - 2026-12-14 [T415] phone runtime split to news-bot-phone/stack (d6cf6d1 + nbp 9acf9ad/ba4be23); reviewer PASS, review fixes applied, deployed on phone (install.sh, gateway+mediaproxy restarted, signed URL 200), tester PASS
 - 2026-12-14 [T415] pushed ca42333 to origin main+phone-selfhost (secret scan clean); phone ~/news-bot now git checkout of main (code was identical, leftovers moved to ~/bak-202612142101); root files verified SAME via adb su; install.sh unreadable!=drift fix nbp 2ee5d63 (329 pass)
 - 2026-12-15 [T416] editable portal pw + supervisor creds on /config, full supervisord restart helper; reviewer REJECT#1 (B1 stop race, B2 svc env) fixed 3fb3433, PASS#2; deployed to phone; tester PASS
+- 2026-12-15 [T417] intake gateway SPA + bug sweep (login stale-CSRF 403 root-caused); architect design (16 findings); A/B parallel, C after; A+B -> reviewer
+- 2026-12-15 [T417] uncommitted board/context/logs wiped by git reset --hard from phone-repo tests (gateway REPO=NEWS_BOT_REPO=dev repo, unstubbed spawn_apply during mutation runs); restored + fixture fixed (gw.REPO -> tmp), 473 pass

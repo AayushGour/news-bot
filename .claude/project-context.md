@@ -2477,3 +2477,13 @@ how-to), PM (L coordination).
 
 ### D352 — the live phone runs the OLD 45-60% charge watcher; the repo's 80/75+toggle is not yet deployed
 Clarified 2026-12-12 from the setup session. `/data/adb/charge-watch.sh` on the phone is the pre-this-session 45-60% watcher (deployed 2026-12-11). The repo's `phone/charge-watch.sh` is the new 80/75 + `$HOME/.charge-full` toggle version (T397), built-not-deployed. So the wireless updater's root-drift detection will (correctly) flag `charge-watch.sh` as pending until the user runs `sync-root-artifacts.sh` as root. The real Magisk boot script is now committed verbatim at `phone/service.d/start-telegram-stack.sh` (repo==live, drift-clean): it launches `charge-watch.sh` by path (so it runs whichever version is deployed) and `start-stack.sh` as uid u0_a124 with groups 3003,3004. Its inline "45-60% band" comment matches the live file and reconciles when the 80/75 watcher deploys. The server-stack launcher is `~/bin/start-stack.sh` (invoked by this script), NOT the Termux:Boot one.
+
+## Gateway SPA (2026-12-15, T417; design: ../news-bot-phone/docs/design/T417-spa.md)
+- D-T417-1 SPA (vanilla ES modules, no build/npm) over server-rendered pages + PRG: PRG alone still reloads on every action.
+- D-T417-2 History API routing, server falls back to index.html for /, /updates, /settings, /config, /logs, /login (bookmarks keep working).
+- D-T417-3 Authenticated writes use the session-bound CSRF token in X-CSRF-Token (+ JSON content-type + Sec-Fetch-Site); no 10-min single-use tokens, so idle tabs never 403.
+- D-T417-4 Login keeps a single-use token, fetched right before submit, one retry on csrf error.
+- D-T417-5 Gateway sends its own strict CSP (no unsafe-inline); web_auth.CSP untouched (:8770 still needs inline).
+- D-T417-6 Static assets from an allow-list map, never a path join. D-T417-7 server stays single-threaded; polling 5 s, paused when hidden, active view only. D-T417-8 charge API takes explicit state.
+- Test hazard: gateway REPO = NEWS_BOT_REPO = the dev repo in tests; gw fixture now points REPO at tmp. Any phone-repo test that can reach apply-update.sh must never see a real checkout.
+- Assumption: Reveal keeps today's behavior (session + CSRF, no password re-ask) — open question to user (Q1).
