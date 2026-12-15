@@ -2498,3 +2498,9 @@ Decisions (user, via questions):
 - newsbot migrates as first app; current Update button replaced by generic per-app Deploy. Shared services (searxng, weed/S3, vision, mediaproxy, tailscale, sshd, gateway) become platform services owned by the setup repo.
 - Setup repo: private GitHub AayushGour/phone-server-setup (created 2026-12-15 from local news-bot-phone, main pushed). Repo auth method on phone not yet chosen (default assumption: read-only deploy key per repo).
 - Constraint: no Docker/k8s (Android 9 kernel + RAM). Isolation = per-app dir, per-app venv/node_modules, per-app .env, per-app supervisor program. Keep it simple (user mantra).
+Design (architect, 2026-12-15): phone-server-setup docs/design/T418-deploy-host.md. Decisions:
+- D-T418-1 release dirs + `current` symlink (atomic deploy, instant rollback), not git reset in place. D-T418-2 deps inside each release (pip/npm caches).
+- D-T418-3 one supervisor group per app; platform programs ungrouped (a change never restarts sshd/tailscaled). D-T418-4 appctl in Python (TOML + XML-RPC).
+- D-T418-5 one global deploy lock (RAM). D-T418-6 vendor web_auth + media_sign into platform with fixed signing vector. D-T418-7 ~/platform/.env separate; apps start with env -i + own env only.
+- D-T418-8 exposure by ACL port ranges (8901-8949 tailnet, 8950-8999 local), all bind 127.0.0.1 + bind check. D-T418-9 deploy exactly the SHA shown in UI.
+- D-T418-10 cutover = one scripted full supervisord restart with symlinks back for rollback. D-T418-11 all apps same Termux user (accepted risk). D-T418-12 rename Mac folder + phone dir to phone-server-setup after merge.

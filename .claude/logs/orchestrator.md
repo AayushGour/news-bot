@@ -229,3 +229,4 @@
 - 2026-12-15 [T417] B reject#1 fixed, reviewer PASS#2; nbp e0026da committed; tester PASS (logs/tester.md#T417); awaiting user go for phone deploy
 - 2026-12-15 [T417] deployed to phone on user go (nbp e0026da, backup ~/bak-202612151930-t417, gateway only restarted, 10/10 RUNNING, routes smoke OK)
 - 2026-12-15 [T418] intake: phone as deployment host; user answered 6 design questions; created private repo AayushGour/phone-server-setup (pushed main e0026da); -> architect plan
+- 2026-12-15 [T418] architect design in (12 tasks A-K+U); board + decisions recorded; asking user Q1-Q4
