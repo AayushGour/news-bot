@@ -236,3 +236,4 @@
 - 2026-12-15 [T418] D built (deploy.py, 633 pass) -> reviewer; E (gateway API) + F (wiring/migration, Mac-only) started in parallel worktrees from t418-d
 - 2026-12-15 [T418-D] reviewer PASS#2 + tester PASS; ff-merged pss main 680b047 (local). E, F in review; E2 building
 - 2026-12-16 [T418-F] reviewer PASS#2 + tester PASS (sandbox cutover rehearsal 0 failures); ff-merged pss main d2cef01 (local). E + E2 taking nits before tester
+- 2026-12-16 [T418-E/E2] integrated t418-int 0a7d715 (772 pass), tester PASS; ff-merged pss main 0a7d715 (local); follow-ups -> T418-L
