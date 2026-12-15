@@ -234,3 +234,4 @@
 - 2026-12-15 [T418-B] reviewer PASS + tester PASS; ff-merged into pss main 0173726 (local); T418-C in worktree pss-t418c
 - 2026-12-15 [T418-C] reviewer PASS#2 + tester PASS; ff-merged pss main 92a2ba0 (local)
 - 2026-12-15 [T418] D built (deploy.py, 633 pass) -> reviewer; E (gateway API) + F (wiring/migration, Mac-only) started in parallel worktrees from t418-d
+- 2026-12-15 [T418-D] reviewer PASS#2 + tester PASS; ff-merged pss main 680b047 (local). E, F in review; E2 building
