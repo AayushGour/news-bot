@@ -14,3 +14,4 @@
 - 2026-12-15 [T417-C] docs follow-up: wireless-updates.md moved to /api model (session X-CSRF-Token, POST /api/update {token,confirm}, /api/update-kill, /api/charge {full}); portal-login.md Headers row split dashboard CSP vs gateway GATEWAY_CSP (no unsafe-inline); docs only, not committed -> senior-dev
 - 2026-12-15 [T418-B] news-bot-phone t418-b 0173726: stack->platform, web_auth+media_sign vendored (sha e42f4d1), NEWS_BOT_REPO import coupling removed, media_sign pinned vector; 482 passed, ruff clean → review
 - 2026-12-16 [T418-E2] apps SPA on t418-e2 @3e5ffe0 (list/detail/deploy/rollback/restart/logs, config refactor, Updates removed); smoke 56/56, unit 11/11, 18/18 mutants killed → review
+- 2026-12-16 [T418-E2] follow-up on rebased t418-e2 @add3b09: watch timeouts (15m deploy/rollback, 2m restart) with note, busy commit label, rollback sha check; smoke 63/63 on real gateway eb7a870 → review

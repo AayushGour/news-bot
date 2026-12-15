@@ -43,3 +43,4 @@
 - 2026-12-15 [T418-F] supervisord.conf ungrouped+include+log rotation, termux-env.sh/svc/appsvc/start-stack, install.sh atomic, migrate-newsbot.sh prep|cutover|rollback (+appctl prepare), 31 new tests green, ruff clean, 12 test_deploy failures pre-existing on t418-d too; commit on t418-f, → review
 - 2026-12-15 [T418-F] rebased onto t418-d 680b047; appsvc keeps caller PATH (fixed env-not-found), full suite 677 green, ruff clean
 - 2026-12-16 [T418-F] review round 1 fixes: forced Termux HOME, kill-safe migrate (tmp+mv backups, resume move, restart newsbot on death, lock, setsid), supervisord env -i, rollback-path tests; 689 green, ruff+shellcheck clean, 11 guards mutated red; → review
+- 2026-12-16 [T418-F] post-review items: stale-lock aware detach + race-safe takeover, termux-exec LD_PRELOAD into supervisord, tmp backup cleanup; 692 tests, ruff+shellcheck clean
