@@ -227,3 +227,4 @@
 - 2026-12-15 [T417] intake gateway SPA + bug sweep (login stale-CSRF 403 root-caused); architect design (16 findings); A/B parallel, C after; A+B -> reviewer
 - 2026-12-15 [T417] uncommitted board/context/logs wiped by git reset --hard from phone-repo tests (gateway REPO=NEWS_BOT_REPO=dev repo, unstubbed spawn_apply during mutation runs); restored + fixture fixed (gw.REPO -> tmp), 473 pass
 - 2026-12-15 [T417] B reject#1 fixed, reviewer PASS#2; nbp e0026da committed; tester PASS (logs/tester.md#T417); awaiting user go for phone deploy
+- 2026-12-15 [T417] deployed to phone on user go (nbp e0026da, backup ~/bak-202612151930-t417, gateway only restarted, 10/10 RUNNING, routes smoke OK)
