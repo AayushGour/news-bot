@@ -77,6 +77,14 @@ class RateLimited(Retryforever):
     """
 
 
+class QuotaExhausted(RateLimited):
+    """An ACCOUNT-wide limit (OpenRouter's free-models-per-day quota, or 402
+    out of credits). Every model on the account fails identically, so the LLM
+    client stops rotating, skips OpenRouter entirely until ``retry_after_s``
+    has passed, and serves only ``local:`` tail entries meanwhile.
+    """
+
+
 class ProviderDown(Retryforever):
     """An upstream provider returned a 5xx for one model (e.g. OpenRouter 503
     'provider returned error', a model's safety service offline).

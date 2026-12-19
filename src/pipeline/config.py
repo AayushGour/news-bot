@@ -176,7 +176,7 @@ RESEARCH_NOTE_ROLES = ("cheap", "good")
 
 #: Retention defaults (T241). Editorial limits - the operator's call - and the
 #: single definition: Settings fields and the loader both read these.
-RETENTION_AWAITING_APPROVAL_MAX_DAYS = 120  # operator, 2026-11-01
+RETENTION_AWAITING_APPROVAL_MAX_DAYS = 30  # operator, 2026-12-19
 RETENTION_CLEANUP_INTERVAL_S = 6 * 3600
 RETENTION_TERMINAL_GRACE_DAYS = 1
 RETENTION_FAILED_GRACE_DAYS = 30
@@ -520,6 +520,9 @@ class Settings:
     #: tail of the vision rotation as a last resort before degrading — no auth,
     #: inherently free, so exempt from the free/auto-router checks.
     local_vision_url: str = ""
+    #: Same, for the ``local:<model>`` entries of the text roles (cheap/good).
+    #: May equal ``local_vision_url`` (one llama-server in router mode).
+    local_text_url: str = ""
     #: Which requests get a worked example deck: "off", "list" (enumerations
     #: only) or "all".
     #:
@@ -649,6 +652,7 @@ class Settings:
             fallback_to_local=_bool(e.get("FALLBACK_TO_LOCAL"), True),
             vision_optional=_bool(e.get("VISION_OPTIONAL"), False),
             local_vision_url=e.get("LOCAL_VISION_URL", ""),
+            local_text_url=e.get("LOCAL_TEXT_URL", ""),
             dashboard_host=e.get("DASHBOARD_HOST", "127.0.0.1"),
             dashboard_password_hash=e.get("DASHBOARD_PASSWORD_HASH", ""),
             dry_run=_bool(e.get("DRY_RUN"), True),
@@ -819,18 +823,21 @@ class Settings:
             # slot fails "unreachable". The slug is exempt from the free/auto
             # checks above, so catch this misconfiguration here rather than one
             # dropped item at a time.
-            local_slugs = [
-                (f"OPENROUTER_MODEL_{role.upper()}", slug)
-                for role in openrouter_roles
-                for slug in self.openrouter_models(role)
-                if slug.startswith("local:")
-            ]
-            if local_slugs and not self.local_vision_url:
-                listed = ", ".join(f"{n}={s!r}" for n, s in sorted(local_slugs))
-                raise MissingConfig(
-                    f"local: rotation slug(s) {listed} route to a self-hosted "
-                    "endpoint, but LOCAL_VISION_URL is not set."
+            for role in openrouter_roles:
+                url_var, url = (
+                    ("LOCAL_VISION_URL", self.local_vision_url) if role == "vision"
+                    else ("LOCAL_TEXT_URL", self.local_text_url)
                 )
+                local_slugs = [
+                    slug for slug in self.openrouter_models(role)
+                    if slug.startswith("local:")
+                ]
+                if local_slugs and not url:
+                    raise MissingConfig(
+                        f"local: rotation slug(s) {local_slugs} in "
+                        f"OPENROUTER_MODEL_{role.upper()} route to a "
+                        f"self-hosted endpoint, but {url_var} is not set."
+                    )
 
     def validate_for_run(self, env: dict[str, str] | None = None) -> None:
         e = dict(os.environ if env is None else env)

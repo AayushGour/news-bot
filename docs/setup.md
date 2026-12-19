@@ -454,6 +454,7 @@ Booleans accept `1/true/yes/on`; anything else is false.
 | `OPENROUTER_MODEL_CHEAP` / `_GOOD` / `_VISION` | see the table above | legacy single-model form; used only when the `OPENROUTER_MODELS_<ROLE>` list is unset |
 | `VISION_OPTIONAL` | `false` | `true`: a vision outage (every backend exhausted) **skips the image and ships the post text-first** instead of deferring the item until vision recovers (the default, T260). For free-tier deploys where vision can't be kept always-available and shipping beats waiting |
 | `LOCAL_VISION_URL` | unset | an OpenAI-compatible chat endpoint for a self-hosted model, reached by a `local:<model>` entry in a rotation list (e.g. a llama.cpp vision server on the phone). Sits at the tail of the vision rotation as a last resort before degrading — no auth, inherently free |
+| `LOCAL_TEXT_URL` | unset | same, for `local:<model>` entries in the text roles (`OPENROUTER_MODELS_CHEAP` / `_GOOD`): the last resort when OpenRouter's account-wide daily quota is spent (OpenRouter is then skipped with no HTTP calls until the reset). May equal `LOCAL_VISION_URL` (one llama-server in router mode serving both models by name). At most one `local:` call runs at a time |
 | `VERIFY` | `true` | advisory pre-render verifier. `false`: compose calls nothing and writes `verification = null` |
 | `MODEL_VERIFY` / `NUM_CTX_VERIFY` | inherit `MODEL_GOOD` / `NUM_CTX_GOOD` | always local, never routed to OpenRouter |
 
@@ -503,7 +504,7 @@ Booleans accept `1/true/yes/on`; anything else is false.
 | `DASHBOARD_HOST` | `127.0.0.1` | dashboard bind address. Only a container's internal bind may change it; never `0.0.0.0` on a bare host |
 | `RETENTION_ENABLED` | `true` | the worker's periodic file cleanup. `false`: the job does nothing (`scripts/cleanup.py` still works by hand) |
 | `RETENTION_DRY_RUN` | `false` | `true`: log and report what would be deleted, change nothing |
-| `AWAITING_APPROVAL_MAX_DAYS` | `120` | auto-reject unapproved decks older than this. `0` disables |
+| `AWAITING_APPROVAL_MAX_DAYS` | `30` | auto-reject unapproved decks older than this. `0` disables |
 | `CLEANUP_INTERVAL_S` | `21600` (6 h) | floor 60 s; first run about 60 s after boot |
 | `TERMINAL_MEDIA_GRACE_DAYS` | `1` | published/rejected/dropped items keep files this long |
 | `FAILED_MEDIA_GRACE_DAYS` | `30` | failed items keep files this long (a requeue re-reads them) |

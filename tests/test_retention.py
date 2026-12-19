@@ -125,7 +125,7 @@ def test_select_returns_only_eligible():
 def test_config_defaults_and_overrides(tmp_path):
     d = Settings.load(env=TEST_ENV)
     assert (d.retention_enabled, d.retention_dry_run) == (True, False)
-    assert d.awaiting_approval_max_days == 120
+    assert d.awaiting_approval_max_days == 30
     assert d.cleanup_interval_s == 6 * 3600
     assert (d.terminal_media_grace_days, d.failed_media_grace_days) == (1, 30)
     assert d.cleanup_published_media and d.cleanup_minio
@@ -254,15 +254,15 @@ async def test_report_only_changes_nothing_but_counts_the_same(env):
     assert rep.files == 3 and rep.objects == 2
 
 
-async def test_auto_reject_after_120_days_keeps_row_and_records_reason(env):
+async def test_auto_reject_after_30_days_keeps_row_and_records_reason(env):
     s, db, media = env
-    old, *old_files = await add(db, media, 1, Status.AWAITING_APPROVAL, ago(days=121))
-    fresh, *fresh_files = await add(db, media, 2, Status.AWAITING_APPROVAL, ago(days=119))
+    old, *old_files = await add(db, media, 1, Status.AWAITING_APPROVAL, ago(days=31))
+    fresh, *fresh_files = await add(db, media, 2, Status.AWAITING_APPROVAL, ago(days=29))
     rep = await run_retention(db, s, apply=True, now=NOW, store=FakeStore())
     assert rep.rejected == [old]
     item = await db.get_item(old)
     assert item.status is Status.REJECTED
-    assert item.last_error == "auto-rejected: awaiting approval > 120 days"
+    assert item.last_error == "auto-rejected: awaiting approval > 30 days"
     assert all(not p.exists() for p in old_files)
     assert (await db.get_item(fresh)).status is Status.AWAITING_APPROVAL
     assert all(p.exists() for p in fresh_files)
@@ -399,6 +399,52 @@ async def test_path_outside_media_dir_in_the_row_is_refused(env, tmp_path):
     assert (link_target / "v.png").read_text() == "keep"
     assert (media / "channel").is_dir()
     assert len(rep.refused) >= 5
+
+
+async def test_stale_nonexistent_paths_are_skipped_silently(env, tmp_path):
+    s, db, media = env
+    rid, *_ = await add(db, media, 1, Status.REJECTED, ago(days=3))
+    inside_missing = media / "channel" / "gone.jpg"
+    await db.conn.execute(
+        "UPDATE items SET raw_media_paths=?, rendered_paths=? WHERE id=?",
+        (json.dumps(["/app/data/media/channel/photo_1.jpg",
+                     str(tmp_path / "nowhere" / "x.png"),
+                     str(inside_missing)]),
+         json.dumps(["/app/data/media/931/item931_slide_05.png"]), rid))
+    await db.conn.commit()
+    store = FakeStore()
+    rep = await run_retention(db, s, apply=True, now=NOW, store=store)
+    assert rep.refused == []
+    assert rep.errors == []
+    assert not any("gone.jpg" in t or "photo_1" in t for t in rep.refused)
+
+
+async def test_existing_file_outside_root_is_still_refused_not_skipped(env, tmp_path):
+    s, db, media = env
+    precious = tmp_path / "precious.txt"
+    precious.write_text("keep")
+    rid, *_ = await add(db, media, 1, Status.REJECTED, ago(days=3))
+    await db.conn.execute(
+        "UPDATE items SET raw_media_paths=?, rendered_paths=? WHERE id=?",
+        (json.dumps([str(precious)]), json.dumps([]), rid))
+    await db.conn.commit()
+    rep = await run_retention(db, s, apply=True, now=NOW, store=FakeStore())
+    assert precious.read_text() == "keep"
+    assert len(rep.refused) == 1
+
+
+async def test_dangling_symlink_outside_root_is_still_refused(env, tmp_path):
+    s, db, media = env
+    rid, *_ = await add(db, media, 1, Status.REJECTED, ago(days=3))
+    dangling = media / "channel" / "dangling.jpg"
+    dangling.symlink_to(tmp_path / "does-not-exist.jpg")
+    await db.conn.execute(
+        "UPDATE items SET raw_media_paths=?, rendered_paths=? WHERE id=?",
+        (json.dumps([str(dangling)]), json.dumps([]), rid))
+    await db.conn.commit()
+    rep = await run_retention(db, s, apply=True, now=NOW, store=FakeStore())
+    assert dangling.is_symlink()
+    assert len(rep.refused) == 1
 
 
 async def test_file_shared_with_a_live_item_is_not_deleted(env):

@@ -326,6 +326,9 @@ def _targets(c: Candidate, media_root: Path, protected: set[str],
         else:
             out.append(ok)
     for raw in (*c.raw_media_paths, *c.rendered_paths):
+        p = Path(raw)
+        if not (p.exists() or p.is_symlink()):
+            continue  # nothing on disk here (e.g. a stale path from another host)
         ok = contained(raw, media_root)
         if ok is None:
             report.refused.append(f"item {c.id}: {raw}")

@@ -744,3 +744,13 @@ def test_revise_switch_parses_like_other_bools(value, expected):
 @pytest.mark.parametrize("value, expected", [("90", 90), ("0", 0), ("-5", 0), ("junk", 1800)])
 def test_revise_cap_is_an_int_floored_at_zero(value, expected):
     assert Settings.load(env={"REVISE_ENGINES_BLOCKED_MAX_S": value}).revise_engines_blocked_max_s == expected
+
+
+def test_local_text_slug_requires_local_text_url():
+    env = {**MINIMAL, "LLM_PROVIDER": "openrouter", "OPENROUTER_API_KEY": "sk-or-x",
+           "OPENROUTER_MODELS_CHEAP": "a:free,local:qwen",
+           "LOCAL_VISION_URL": "http://127.0.0.1:8099/v1/chat/completions"}
+    with pytest.raises(MissingConfig, match="LOCAL_TEXT_URL"):
+        Settings.load(env=env).validate_for_run(env=env)
+    env["LOCAL_TEXT_URL"] = "http://127.0.0.1:8099/v1/chat/completions"
+    Settings.load(env=env).validate_for_run(env=env)

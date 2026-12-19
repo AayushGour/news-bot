@@ -10,7 +10,7 @@ The worker runs a cleanup job about 60 s after boot and then every
 
 | Item state | Files deleted when | Notes |
 |---|---|---|
-| `awaiting_approval` | waiting strictly more than `AWAITING_APPROVAL_MAX_DAYS` (120) | auto-rejected first (`last_error` = "auto-rejected: awaiting approval > 120 days", an events row is written), then cleaned. Exactly 120 d is kept. `0` disables the rule. |
+| `awaiting_approval` | waiting strictly more than `AWAITING_APPROVAL_MAX_DAYS` (30) | auto-rejected first (`last_error` = "auto-rejected: awaiting approval > 30 days", an events row is written), then cleaned. Exactly 30 d is kept. `0` disables the rule. |
 | `rejected`, `dropped` | `TERMINAL_MEDIA_GRACE_DAYS` (1) after reaching that state | |
 | `published` | same grace, and only if `ig_post_id` is set | `CLEANUP_PUBLISHED_MEDIA=false` keeps local files |
 | `failed` | `FAILED_MEDIA_GRACE_DAYS` (30) | kept longer so a requeue can re-read the download |

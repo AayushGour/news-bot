@@ -129,10 +129,10 @@ async def test_schema_unsupported_404_is_not_misread_as_a_gone_model(
 
 
 async def test_openrouter_terminal_statuses_untouched(openrouter_settings, fake_http):
-    """401/402/403 wait on U1 and must stay Terminal."""
+    """401/403 (a bad key) stay Terminal. 402 is account-wide: see test_llm_quota."""
     from pipeline.errors import Terminal
     s = replace(openrouter_settings, fallback_to_local=False)
-    fake_http.respond(402, {"error": {"message": "No endpoints found; pay up"}})
+    fake_http.respond(401, {"error": {"message": "No endpoints found; pay up"}})
     with pytest.raises(Terminal):
         await LLMClient(s, fake_http).cheap("s", "u")
 

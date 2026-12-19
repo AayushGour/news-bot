@@ -1883,11 +1883,11 @@ async def test_bad_completions_across_the_list_reach_the_local_fallback(
 async def test_local_slug_routes_to_the_self_hosted_endpoint(
     openrouter_settings, fake_http
 ):
-    """A `local:<model>` slug in a rotation list routes to LOCAL_VISION_URL
+    """A `local:<model>` slug in a rotation list routes to LOCAL_TEXT_URL (text role)
     with no auth header, and the model name is sent without the prefix."""
     settings = _rotating(
         openrouter_settings, "local:smolvlm",
-        local_vision_url="http://127.0.0.1:8099/v1/chat/completions",
+        local_text_url="http://127.0.0.1:8099/v1/chat/completions",
     )
     fake_http.respond(200, or_reply("ok"))
 

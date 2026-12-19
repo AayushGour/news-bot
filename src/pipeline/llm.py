@@ -74,7 +74,9 @@ import asyncio
 import base64
 import json
 import logging
+import math
 import re
+import time
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
@@ -85,6 +87,7 @@ from .errors import (
     BadCompletion,
     ConfigFault,
     ProviderDown,
+    QuotaExhausted,
     RateLimited,
     Retryable,
     Retryforever,
@@ -175,7 +178,26 @@ _SCHEMA_UNSUPPORTED = re.compile(
 #: 4xx codes that no retry can fix: a wrong or revoked key, an exhausted
 #: balance, a key without access to the model. These need a human, so they must
 #: not sit in the retry queue pretending to be transient.
-_TERMINAL_STATUSES = frozenset({401, 402, 403})
+#: (402 is NOT here: out of credits is account-wide and clears when topped up,
+#: so it blocks OpenRouter like the daily quota instead of failing the item.)
+_TERMINAL_STATUSES = frozenset({401, 403})
+
+LOCAL_PREFIX = "local:"
+STATUS_RATE_LIMITED = 429
+STATUS_PAYMENT_REQUIRED = 402
+
+#: Bounds for how long an account-wide block / defer lasts. An unparseable or
+#: absent reset falls back to the default (an hour: long enough to stop the
+#: spin, short enough to notice a top-up).
+QUOTA_RETRY_MIN_S = 60
+QUOTA_RETRY_MAX_S = 24 * 3600
+QUOTA_RETRY_DEFAULT_S = 3600
+#: A 429 whose window resets further out than this is the daily quota, not the
+#: per-minute limit, even when the message does not say "per-day".
+QUOTA_WINDOW_MIN_S = 600
+_PER_DAY = "per-day"
+#: X-RateLimit-Reset above this is epoch milliseconds, else epoch seconds.
+_EPOCH_MS_THRESHOLD = 1e11
 
 #: OpenRouter's wording when the failure is the upstream model provider's, not
 #: ours. Our own bad requests ("context length exceeded", "bad request") come
@@ -201,6 +223,65 @@ def _is_model_gone(status: int, body: str) -> bool:
         status in (400, 404)
         and bool(_MODEL_GONE.search(body or ""))
         and not _SCHEMA_UNSUPPORTED.search(body or "")
+    )
+
+
+def _clamp_retry_s(seconds: float | None) -> int:
+    if seconds is None:
+        return QUOTA_RETRY_DEFAULT_S
+    return int(min(max(seconds, QUOTA_RETRY_MIN_S), QUOTA_RETRY_MAX_S))
+
+
+def _limit_headers(response: Any, body: str) -> dict[str, str]:
+    """Rate-limit headers, lower-cased, from the response and from the body's
+    ``error.metadata.headers`` (OpenRouter echoes them there)."""
+    found: dict[str, str] = {}
+    try:
+        meta = json.loads(body)["error"]["metadata"]["headers"]
+        found.update({str(k).lower(): str(v) for k, v in meta.items()})
+    except (ValueError, KeyError, TypeError, AttributeError):
+        pass
+    try:
+        found.update({str(k).lower(): str(v) for k, v in response.headers.items()})
+    except (AttributeError, TypeError):
+        pass
+    return found
+
+
+def _reset_wait_s(headers: dict[str, str]) -> float | None:
+    """Seconds until the limit resets (Retry-After, else X-RateLimit-Reset), or
+    None when neither is present and parseable."""
+    try:
+        wait = float(headers["retry-after"])
+        if math.isfinite(wait):
+            return wait
+    except (KeyError, ValueError):
+        pass
+    try:
+        reset = float(headers["x-ratelimit-reset"])
+    except (KeyError, ValueError):
+        return None
+    if not math.isfinite(reset):
+        return None
+    if reset > _EPOCH_MS_THRESHOLD:
+        reset /= 1000
+    return reset - time.time()
+
+
+def _rate_limit_error(response: Any, body: str) -> RateLimited:
+    """429: the account-wide daily quota (blocks OpenRouter) or one model's
+    per-minute limit (rotates; ``retry_after_s`` only informs the final defer)."""
+    headers = _limit_headers(response, body)
+    wait = _reset_wait_s(headers)
+    per_day = _PER_DAY in body.lower() or (
+        headers.get("x-ratelimit-remaining") == "0"
+        and wait is not None and wait > QUOTA_WINDOW_MIN_S
+    )
+    text = f"openrouter 429: {body[:200]}"
+    if per_day:
+        return QuotaExhausted(text, retry_after_s=_clamp_retry_s(wait))
+    return RateLimited(
+        text, retry_after_s=None if wait is None else _clamp_retry_s(wait),
     )
 
 
@@ -461,6 +542,11 @@ class LLMClient:
         #: T259: optional async ``(message) -> None`` the entrypoint wires to
         #: the operator's chat. Fired once per distinct config fault.
         self._alerter = OnceAlerter()
+        #: Epoch seconds until which OpenRouter is skipped (account-wide quota).
+        self._blocked_until = 0.0
+        #: At most one ``local:`` call in flight: the phone's llama-server must
+        #: never have two big-model requests piled on it.
+        self._local_lock = asyncio.Lock()
 
     @property
     def on_config_fault(self) -> Callable[[str], Awaitable[None]] | None:
@@ -642,11 +728,35 @@ class LLMClient:
         attempts = 0  # shared transient budget spent (unusable completion / unreachable)
         position = 0
         while position < len(models):
+            remaining = self._blocked_until - time.time()
+            if remaining > 0 and not models[position].startswith(LOCAL_PREFIX):
+                # Account-wide block: no HTTP call, straight on to local: entries.
+                last = QuotaExhausted(
+                    f"openrouter blocked for another {int(remaining)}s",
+                    retry_after_s=_clamp_retry_s(remaining),
+                )
+                reason = "quota-exhausted"
+                position += 1
+                continue
             try:
                 return await self._openrouter(
                     models[position], system, user, schema, temperature, images,
-                    degraded_schema=degraded_schema,
+                    degraded_schema=degraded_schema, role=role,
                 )
+            except QuotaExhausted as exc:
+                # Every model shares this limit: block OpenRouter for all roles
+                # and items until it resets instead of rotating into it again.
+                # (A local: slug answering 402/429 is the local server's, not
+                # OpenRouter's, so it must not block OpenRouter.)
+                if not models[position].startswith(LOCAL_PREFIX):
+                    self._blocked_until = time.time() + exc.retry_after_s
+                    log.warning(
+                        "openrouter account-wide limit; blocked %ss: %s",
+                        exc.retry_after_s, exc,
+                    )
+                last, reason = exc, "quota-exhausted"
+                position += 1
+                continue
             except (ConfigFault, RateLimited, ProviderDown) as exc:
                 # Gone slug, rate limit, or provider 5xx: all this ONE model's,
                 # so try the next one at once — no backoff, no attempt spent
@@ -700,7 +810,7 @@ class LLMClient:
             await asyncio.sleep(delay)
 
         if not self.settings.fallback_to_local:
-            raise last
+            raise self._defer_to_reset(last)
 
         chain = self._local_chain(role)
         log.warning(
@@ -735,10 +845,20 @@ class LLMClient:
             f"openrouter {reason} and local chain "
             f"({', '.join(chain)}) unavailable: {local_error}"
         )
-        raise (
+        raise self._defer_to_reset(
             ConfigFault(exhausted)
             if isinstance(local_error, ConfigFault) else Retryforever(exhausted)
         ) from local_error
+
+    def _defer_to_reset(self, exc: Exception) -> Exception:
+        """While OpenRouter is blocked, a failing local tail must not be retried
+        every INFRA_BACKOFF_S (each retry is a minutes-long local call): defer
+        the item until the block lifts instead."""
+        remaining = self._blocked_until - time.time()
+        if (remaining > 0 and isinstance(exc, Retryforever)
+                and exc.retry_after_s is None):
+            exc.retry_after_s = _clamp_retry_s(remaining)
+        return exc
 
     def _model_local(self, role: str) -> str:
         """The Ollama model for a role, whatever provider is selected."""
@@ -833,11 +953,20 @@ class LLMClient:
 
         raise Retryable("ollama call did not resolve")  # pragma: no cover
 
-    async def _openrouter(
+    async def _openrouter(self, model: str, *args: Any, **kwargs: Any) -> Any:
+        """One call; a ``local:`` slug takes the process-wide local lock first
+        so the deadline (inside ``_complete``) starts once it is acquired."""
+        if not model.startswith(LOCAL_PREFIX):
+            return await self._complete(model, *args, **kwargs)
+        async with self._local_lock:
+            return await self._complete(model, *args, **kwargs)
+
+    async def _complete(
         self, model: str, system: str, user: str,
         schema: dict | None, temperature: float,
         images: list[tuple[str, str]] | None = None,
         degraded_schema: dict | None = None,
+        role: str = "cheap",
     ) -> Any:
         """POST the OpenAI-compatible chat endpoint.
 
@@ -847,14 +976,15 @@ class LLMClient:
         does not exist here.
         """
         # A ``local:<model>`` slug routes to the self-hosted OpenAI-compatible
-        # endpoint (local_vision_url) with no auth, instead of OpenRouter — a
+        # endpoint (local_vision_url for vision, local_text_url otherwise) with no auth, instead of OpenRouter — a
         # small on-device model as the rotation's last resort. Everything else
         # (payload shape, parsing, error classification) is identical.
         url = OPENROUTER_URL
         api_key = self.settings.openrouter_api_key
-        if model.startswith("local:"):
-            model = model[len("local:"):]
-            url = self.settings.local_vision_url
+        if model.startswith(LOCAL_PREFIX):
+            model = model[len(LOCAL_PREFIX):]
+            url = (self.settings.local_vision_url if role == "vision"
+                   else self.settings.local_text_url)
             api_key = ""
 
         content: Any = user
@@ -931,10 +1061,16 @@ class LLMClient:
                 payload["messages"][0]["content"] = _schema_prompt(system, prompt_schema)
                 sent_schema = prompt_schema
                 continue
-            if status == 429:
+            if status == STATUS_RATE_LIMITED:
                 # A rate limit is the service saying "not now". The item is
                 # fine, so it must not spend an attempt on someone else's load.
-                raise RateLimited(f"openrouter 429: {body[:200]}")
+                raise _rate_limit_error(response, body)
+            if status == STATUS_PAYMENT_REQUIRED:
+                raise QuotaExhausted(
+                    f"openrouter 402: {body[:200]}",
+                    retry_after_s=_clamp_retry_s(
+                        _reset_wait_s(_limit_headers(response, body))),
+                )
             if status >= 500:
                 # One model's provider is down (503 'provider returned error',
                 # safety service offline). Rotatable: a different model/provider
