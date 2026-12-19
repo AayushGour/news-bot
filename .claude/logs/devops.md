@@ -44,3 +44,4 @@
 - 2026-12-15 [T418-F] rebased onto t418-d 680b047; appsvc keeps caller PATH (fixed env-not-found), full suite 677 green, ruff clean
 - 2026-12-16 [T418-F] review round 1 fixes: forced Termux HOME, kill-safe migrate (tmp+mv backups, resume move, restart newsbot on death, lock, setsid), supervisord env -i, rollback-path tests; 689 green, ruff+shellcheck clean, 11 guards mutated red; → review
 - 2026-12-16 [T418-F] post-review items: stale-lock aware detach + race-safe takeover, termux-exec LD_PRELOAD into supervisord, tmp backup cleanup; 692 tests, ruff+shellcheck clean
+- 2026-12-19 [T419c] llama-server -> single-model -np1 --cache-ram 0 nice10 (router mode unsupported on build e43fe3b); weed/tailscaled log spam fixed; searxng 7 dead engines off + timeouts 8/15; supervisor log caps; zram-setup boot script + Magisk script PREPARED not installed (needs user's own go-ahead); vision start queued behind eval flock; status test

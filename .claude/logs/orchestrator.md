@@ -237,3 +237,4 @@
 - 2026-12-15 [T418-D] reviewer PASS#2 + tester PASS; ff-merged pss main 680b047 (local). E, F in review; E2 building
 - 2026-12-16 [T418-F] reviewer PASS#2 + tester PASS (sandbox cutover rehearsal 0 failures); ff-merged pss main d2cef01 (local). E + E2 taking nits before tester
 - 2026-12-16 [T418-E/E2] integrated t418-int 0a7d715 (772 pass), tester PASS; ff-merged pss main 0a7d715 (local); follow-ups -> T418-L
+- 2026-12-19 [T419] diagnosed phone hang/stall; T419a+b reviewed+tested, deployed llm/errors/config/retention to phone (md5 verified, app restarted 10:33 IST); zram-setup installed root-owned + live 4GiB; 302 stale approvals auto-rejected (30d)

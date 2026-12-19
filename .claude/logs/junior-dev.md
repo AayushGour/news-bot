@@ -16,3 +16,4 @@
 - 2026-12-16 [T418-E2] apps SPA on t418-e2 @3e5ffe0 (list/detail/deploy/rollback/restart/logs, config refactor, Updates removed); smoke 56/56, unit 11/11, 18/18 mutants killed → review
 - 2026-12-16 [T418-E2] follow-up on rebased t418-e2 @add3b09: watch timeouts (15m deploy/rollback, 2m restart) with note, busy commit label, rollback sha check; smoke 63/63 on real gateway eb7a870 → review
 - 2026-12-16 [T418-E2] review nits on t418-e2 @b0e20fb: idle watch give-up (3 polls), subject caps, chosen reset, tokenInput, meter rename, live label from POLL_MS; M18 real mutant now red; smoke 64/64 via run_smoke.sh → tester
+- 2026-12-19 [T419b] retention: skip recorded paths that don't exist (stale Docker paths) silently; existing-outside/symlink still refused; 3 new tests, mutants killed, full suite 5410 pass (1 unrelated awaiting-120 test flaked under concurrent config edit) → review

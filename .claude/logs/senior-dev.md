@@ -268,3 +268,5 @@ Security (trigger fires -- untrusted fetched web text + user/operator input, D29
 - 2026-12-15 [T418-E] gateway apps API (list/detail/deploy/rollback/restart/logs/per-app config), /api/config -> ~/platform/.env, old update code removed; 697 tests green (test_deploy static test fails at baseline, pre-existing), 17 guard mutants killed (2 survivors fixed by tests); branch t418-e -> reviewer
 - 2026-12-16 [T418-E] review r1 fixes: engine_alive (argv check, pid reuse safe), logs svc validated, restart kill-gated, fetch skipped while busy, scrubbed/sandbox-safe incoming error; 719 tests green, 9 mutants killed; -> reviewer
 - 2026-12-16 [T418-E] nits: engine_alive basename==appctl.py on split argv, svc names built directly; 4 affected files 306 green, 3 basename mutants killed
+- 2026-12-19 [T419a] OpenRouter account-wide quota block (QuotaExhausted, 402 too), LOCAL_TEXT_URL, single local lock, tests+8 mutations red; retention awaiting default 120->30; -> review
+- 2026-12-19 [T419a] reviewer bounce 1 fixed: defer-to-reset on failing local tail/ollama while blocked, nan/inf header guard, local slug 429 no block; full suite green; -> review
