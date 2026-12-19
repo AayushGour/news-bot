@@ -112,3 +112,6 @@ decks: 181 (id>250, intent=news); by source: {'channel': 180, 'dm': 1}
 - 2026-11-28 [spike] OpenSERP 0.8.22 spiked vs SearXNG: bing/ddg clean+150MB, google 429; recommend fallback-only adapter (S-M), report research/2026-11-28-openserp-spike.md
 - 2026-12-12 [pipeline-perf] measured phone DB (events.at), wrote reports/Pipeline performance.md; phone steady-state e2e p50 829s, research ~89%; reddit n=0 on phone; no code changes
 - 2026-12-15 [T418-A] on-phone spike done (facts returned to spawner); ~/spike-t418 removed
+- 2026-12-19 [T419d] built on-phone text-model eval harness (~/eval: cases.json 28 real-prompt cases, run.sh/runner.py/score.py/summarize.py, README); smoke Qwen3-0.6B Q4_K_M ran end-to-end (triage 6/10, relevance 4/8, note 2/4, synth 0/3, compose timeout); → architect/main thread (board not edited)
+- 2026-12-19 [T419d-B] runner B: LFM2.5-1.2B tri4/10 rel5/8, granite4-h-1b tri4/10 rel4/8 -> both fail gate; LFM2-2.6B skipped (1.56GB); LFM3-1.7B guard-abort@4096, requeue cancelled (queue); -> main
+- 2026-12-19 [T419d-A] Qwen family eval on phone: Qwen3-1.7B Q4_K_M triage 6/10 rel 8/8; Qwen2.5-1.5B Q4_K_M triage 6/10 rel 3/8 (both fail gate, no pass2/3); Q4_0 A/B 2.3x prefill; not usable fallback; returned to caller
