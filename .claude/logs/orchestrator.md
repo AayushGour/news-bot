@@ -240,3 +240,4 @@
 - 2026-12-19 [T419] diagnosed phone hang/stall; T419a+b reviewed+tested, deployed llm/errors/config/retention to phone (md5 verified, app restarted 10:33 IST); zram-setup installed root-owned + live 4GiB; 302 stale approvals auto-rejected (30d)
 - 2026-12-19 [T419c/d] eval done (no viable phone text model, report written), phone rebooted, persistence verified (zram 4GiB, 10/10 RUNNING, wifi/standby re-asserted); failed eval GGUFs deleted (kept Qwen3.5-0.8B Q4_0, Qwen3-1.7B Q4_0)
 - 2026-12-19 [T419d] deep research edge models vs OpenRouter: no 1-1.5GB LLM at parity; encoder route (e5-small head, bge-reranker) best bet for triage/relevance; report .claude/research/2026-12-19-edge-models-vs-openrouter.md (SearXNG used, WebSearch unavailable to subagents)
+- 2026-12-23 [T419d] HF deep research done + verified via HF API; top pick Julia-1 144M decision model (llama.cpp /v1/systemone, already in phone build source)
