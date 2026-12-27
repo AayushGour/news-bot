@@ -32,6 +32,23 @@ A reddit link (share links too) is read through Reddit's API when a Reddit app
 is set up (see setup.md): the post, the page it shares and its top comments.
 Without one, only the post title from the link is used.
 
+**A YouTube link** becomes a post about the video, in the order the video explains
+things, with a couple of screenshots and a credit in the caption:
+
+- Up to 12 minutes: one carousel. Longer: a series of up to 6 parts of roughly
+  10-15 minutes each, cut at chapters or topic changes. Each part is previewed
+  and approved on its own; the preview warns if an earlier part is still
+  unpublished.
+- Add words to the link to ask for something specific (*"the 3 pricing tips"*)
+  and you get one carousel answering that. Ask for a number of posts to get that
+  many.
+- The web is not searched unless you ask for outside information (*"fact check
+  this"*).
+- A video without captions is transcribed on the machine itself, which can take
+  several hours for a long one on the phone. Other posts keep moving meanwhile.
+- Private, live, age-restricted and over-3-hour videos are refused with a reason.
+- Only links you DM get this; links in watched channels do not.
+
 Spell out an acronym if it is ambiguous. *"What is ncm?"* alone can come back
 as the networking term; *"what is NCM (next concept modeling)"* or the link
 cannot. The preview always shows what it understood before anything publishes.

@@ -120,6 +120,8 @@ async def _extract_video(item: Item, urls: list[str], settings) -> dict | None:
                      for c in meta.get("chapters") or []],
         "segments": segments,
         "frames": await youtube.frames(vid, folder),
+        # Recorded so retention can remove it with the item.
+        "transcript_path": str(whisper.saved_path(vid, folder)) if source == "whisper" else None,
     }
     log.info("video %s: %d segments (%s), %d stills",
              vid, len(segments), source, len(video["frames"]))

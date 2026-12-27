@@ -34,13 +34,14 @@ from typing import Any, Protocol
 from .config import RETENTION_S3_CONNECT_TIMEOUT_S, RETENTION_S3_READ_TIMEOUT_S
 from .models import TERMINAL, Status
 from .publish.media_host import _client, item_prefix
+from .youtube import MEDIA_DIR as VIDEO_DIR
 
 log = logging.getLogger(__name__)
 
 AUTO_REJECT_REASON = "auto-rejected: awaiting approval > {days} days"
 #: Shared flat directories under media_dir. Never deletable as a whole - only
 #: an item's own entries inside them.
-SHARED_MEDIA_DIRS = frozenset({"channel", "inbox", "researched", "logos"})
+SHARED_MEDIA_DIRS = frozenset({"channel", "inbox", "researched", "logos", VIDEO_DIR})
 #: Per-item directories under media_dir (render output at media/<id>, plus the
 #: research and logo downloads keyed by item id). These item dirs are rmtree'd
 #: without the shared-dir check in ``contained`` on purpose: only the owning
@@ -298,10 +299,20 @@ def _json_list(raw: str | None) -> tuple[str, ...]:
     return tuple(str(x) for x in v) if isinstance(v, list) else ()
 
 
+def _video_files(raw: str | None) -> tuple[str, ...]:
+    """Files a video item recorded: its stills, and the transcript made on this device."""
+    try:
+        video = json.loads(raw or "{}").get("video") or {}
+        paths = [f["path"] for f in video.get("frames") or []]
+    except (TypeError, KeyError, AttributeError, json.JSONDecodeError):
+        return ()
+    return tuple(p for p in (*paths, video.get("transcript_path")) if p)
+
+
 async def load_candidates(db: Any) -> list[Candidate]:
     rows = await db.conn.execute_fetchall(
         "SELECT id, status, status_updated_at, ig_post_id, raw_media_paths,"
-        " rendered_paths FROM items")
+        " rendered_paths, extracted FROM items")
     out = []
     for r in rows:
         try:
@@ -310,7 +321,8 @@ async def load_candidates(db: Any) -> list[Candidate]:
             continue  # an unknown status is not ours to judge
         out.append(Candidate(
             r["id"], status, r["status_updated_at"], r["ig_post_id"],
-            _json_list(r["raw_media_paths"]), _json_list(r["rendered_paths"])))
+            (*_json_list(r["raw_media_paths"]), *_video_files(r["extracted"])),
+            _json_list(r["rendered_paths"])))
     return out
 
 

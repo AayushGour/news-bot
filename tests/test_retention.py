@@ -654,3 +654,25 @@ def test_dashboard_media_route_404s_for_deleted_slides_not_500(tmp_path):
 
     with pytest.raises(web.HTTPNotFound):
         asyncio.run(dash.media(Req()))
+
+
+async def test_video_stills_go_with_their_item_unless_another_part_uses_them(env):
+    s, db, media = env
+    folder = media / "video"
+    folder.mkdir(parents=True)
+    own, shared, words = folder / "v-1.jpg", folder / "v-2.jpg", folder / "v.transcript.json"
+    for p in (own, shared, words):
+        p.write_bytes(b"x")
+    rid, *_ = await add(db, media, 1, Status.REJECTED, ago(days=3))
+    live, *_ = await add(db, media, 2, Status.TRIAGED, ago(days=3))
+
+    async def video(item_id, frames, transcript=None):
+        await db.update_fields(item_id, {"extracted": {"video": {
+            "frames": [{"t": 1, "path": str(p)} for p in frames], "transcript_path": transcript}}})
+
+    await video(rid, [own, shared], str(words))
+    await video(live, [shared])
+    await run_retention(db, s, apply=True, now=NOW, store=FakeStore())
+    assert not own.exists() and not words.exists()
+    assert shared.exists()
+    assert contained(folder, media) is None, "the folder itself is never deletable"

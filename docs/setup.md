@@ -185,6 +185,14 @@ comments, create an app at <https://www.reddit.com/prefs/apps> (type
 the app name) and secret in `.env` as `REDDIT_CLIENT_ID` and
 `REDDIT_CLIENT_SECRET` and run `docker compose up -d app`.
 
+YouTube links need `ffmpeg` and Node on the PATH (yt-dlp itself is a pinned
+Python dependency). If every video starts failing with "yt-dlp failed (it may
+need updating)", raise the `yt-dlp` and `yt-dlp-ejs` pins together, run
+`uv lock`, and deploy. Videos without captions also need
+[whisper.cpp](https://github.com/ggml-org/whisper.cpp): point `WHISPER_BIN` at
+`whisper-cli` and `WHISPER_MODEL` at a model file. Unset, only such videos are
+refused.
+
 Verify:
 
 ```bash
@@ -464,6 +472,7 @@ Booleans accept `1/true/yes/on`; anything else is false.
 |---|---|---|
 | `SEARXNG_URL` | `http://localhost:8080` | |
 | `OPENSERP_URL` | _(unset)_ | optional fallback search, used only when SearXNG fails or is thin |
+| `WHISPER_BIN` / `WHISPER_MODEL` | _(unset)_ | whisper.cpp program and model, for YouTube videos without captions |
 | `REDDIT_CLIENT_ID` / `REDDIT_CLIENT_SECRET` | _(unset)_ | optional Reddit app; reddit links are read through its API instead of only the title in the link |
 | `SEARXNG_CATEGORIES` | `general,it,news` | categories for news searches; repo searches use the github engine |
 | `TRIAGE_THRESHOLD` | `6` | posts scoring below it are dropped |

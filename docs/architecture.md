@@ -244,6 +244,16 @@ scraper left answering drops rare words, so a story's own coverage came back
 as song links and the Microsoft homepage (T379). A failed news search is just
 empty; a CAPTCHA-blocked SearXNG does not sink a researcher that has news.
 
+A DM'd YouTube video takes a third path through the same stages. `extract`
+reads captions, chapters and stills (`youtube.py`), or defers with
+`Retryforever` while one background job transcribes the audio in saved chunks
+(`whisper.py`). `triage` splits a long video (`series.py`) and
+`Database.split_item` stores the parts as ordinary items carrying `series`,
+which no requeue clears. `video_notes` replaces web research: the model picks
+points, and code drops any whose quote is not in the transcript and orders the
+rest by when they are spoken. `intent = "video"` selects the ordered prompts in
+synthesize and compose.
+
 Any item reads the pages it linked (a DM's links or a `needs_input` answer;
 for a channel post, usually the article itself; at most two) as **primary
 notes**: one note per page, written from that page alone and not put through
