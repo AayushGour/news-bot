@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import logging
 
+from .. import series
 from ..budget import Source, budget_chars_for_role, pack
 from ..db import Database
 from ..errors import BadCompletion
@@ -84,6 +85,13 @@ async def triage(
     # Operator-submitted items skip the gate entirely. If they sent it, they
     # want it — and spending a model call to second-guess them is pointless.
     if item.source == "dm":
+        # Routing a long video also means deciding how many posts it is. An item that
+        # already belongs to a series was split before, by this stage or an earlier try.
+        if (item.extracted or {}).get("video") and not item.series:
+            slices = await series.plan(item, llm, settings)
+            if slices:
+                await db.split_item(item, slices)
+                log.info("item %s: video split into %d parts", item.id, len(slices))
         return {
             "triage_score": 10,
             "triage_reason": "operator submission",

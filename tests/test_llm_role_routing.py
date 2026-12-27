@@ -75,6 +75,7 @@ def _actual_census() -> dict[tuple[str, str], int]:
 EXPECTED_CENSUS: dict[tuple[str, str], int] = {
     ("coverage.py", "cheap"): 1,
     ("expand.py", "cheap"): 1,
+    ("series.py", "cheap"): 1,  # T420: how many posts a video makes, and its topics
     ("stages/compose.py", "good"): 3,
     ("stages/enumerate_items.py", "cheap"): 1,
     ("stages/enumerate_items.py", "good"): 1,
