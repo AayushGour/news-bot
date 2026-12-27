@@ -4,25 +4,25 @@ version = "0.1.0"
 description = "Telegram channel -> web research -> Instagram carousel pipeline"
 requires-python = ">=3.13"
 dependencies = [
-    "telethon>=1.36",
-    "aiogram>=3.13",
-    "aiosqlite>=0.20",
-    "httpx>=0.27",
-    "trafilatura>=1.12",
-    "jinja2>=3.1",
-    "playwright>=1.47",
-    "boto3>=1.35",
-    "python-dotenv>=1.0",
-    "aiohttp>=3.9",
+    "telethon>=1.46.0",
+    "aiogram>=3.34.0",
+    "aiosqlite>=0.22.1",
+    "httpx>=0.29.0",
+    "trafilatura>=2.4.0",
+    "jinja2>=3.1.6",
+    "playwright>=1.66.1",
+    "boto3>=1.45.8",
+    "python-dotenv>=1.2.4",
+    "aiohttp>=3.14.5",
     # Imported at runtime (not just by tests): pillow decodes/size-checks every
     # downloaded image (safe_download.py, search.py); jsonschema validates LLM
     # output (llm.py). Both import inside try/except, so omitting them fails silently.
-    "pillow>=10.4",
-    "jsonschema>=4.23",
+    "pillow>=13.0.0",
+    "jsonschema>=4.26.0",
     # T362: slide bodies are Markdown, converted to sanitised HTML (rich_text.py);
     # pyyaml reads legacy yaml "code" slides. Both are imported at runtime.
-    "markdown-it-py>=3.0",
-    "pyyaml>=6.0",
+    "markdown-it-py>=4.4.0",
+    "pyyaml>=6.0.5",
     # YouTube extraction (youtube.py), run as a subprocess. Pinned on purpose: YouTube
     # breaks old versions, and an update should arrive through a reviewed deploy. The two
     # move together (yt-dlp names the yt-dlp-ejs version it needs).
@@ -32,15 +32,15 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = [
-    "pytest>=8.3",
-    "pytest-asyncio>=0.24",
-    "hypothesis>=6.100",
-    "ruff==0.16.8",
-    "pre-commit==4.6.2",
+    "pytest>=9.2.0",
+    "pytest-asyncio>=1.5.0",
+    "hypothesis>=6.178.0",
+    "ruff==0.17.8",
+    "pre-commit==4.7.0",
 ]
 
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=84.2.1"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools.packages.find]
