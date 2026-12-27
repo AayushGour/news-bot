@@ -57,6 +57,14 @@ async def test_notes_follow_the_video_not_the_reply(fake_llm, fake_http, setting
     assert "[754]" in fake_llm.calls[0].user
 
 
+async def test_the_raw_caption_stays_out_of_what_the_writers_read(fake_llm, fake_http, settings):
+    """Automatic captions mishear names; a quoted "merily feifer" reached a slide."""
+    fake_llm.queue(_reply())
+    note = (await vn.video_notes(_item(), fake_llm, fake_http, settings))["research"][0]
+    assert note["quote"] == GOOD[1]["quote"]
+    assert note["detail"] == "d1"
+
+
 def test_a_quote_may_span_lines_and_differ_in_punctuation():
     assert vn.locate("two files -- The weights and", SEGMENTS, 0) == 10.0
 

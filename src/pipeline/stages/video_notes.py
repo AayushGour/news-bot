@@ -80,7 +80,8 @@ For each point:
   demo, a chart, code).
 
 Use only what the transcript says. Automatic captions mishear names and terms: when a word
-is clearly a misheard name, spell the name correctly in "claim" and "detail". Skip
+is clearly a misheard name, use the correct spelling in "claim" and "detail", or leave the
+name out if you are not sure of it. Skip
 greetings, sponsor messages and requests to subscribe.
 
 "needs_web": true only when the REQUEST asks for information from outside the video, such
@@ -127,7 +128,8 @@ async def video_notes(item: Item, llm: Any, http: Any, settings: Any) -> dict:
     # A rerun replaces its own earlier screenshots instead of adding to them.
     kept = [d for d in base.get("image_descriptions") or [] if not d.get("video")]
     out["extracted"] = {**base, "image_descriptions": [*kept, *shots]}
-    log.info("item %s: %d video points, %d screenshots", item.id, len(points), len(shots))
+    log.info("item %s: %d video points, %d screenshots", item.id, len(points),
+             sum("description" in s for s in shots))
     return out
 
 
@@ -154,10 +156,12 @@ def _note(point: dict, video: dict, request: str) -> dict:
     return {
         "question": request or video["title"],
         "claim": point["claim"],
-        "detail": f"{point['detail']} (said in the video: \"{point['quote']}\")",
+        "detail": point["detail"],
         "confidence": "high",
         "sources": [youtube.watch_url(video["id"], point["t"])],
         "t": point["t"],
+        # Evidence only. Captions mishear names, so the writers never see it.
+        "quote": point["quote"],
         FAIL_OPEN_KEY: False,
     }
 

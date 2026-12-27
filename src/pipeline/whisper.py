@@ -13,6 +13,7 @@ import asyncio
 import json
 import logging
 import math
+import os
 from pathlib import Path
 from typing import Any
 
@@ -23,7 +24,8 @@ log = logging.getLogger(__name__)
 
 CHUNK_S = 600
 POLL_S = 60
-THREADS = 4
+#: Every core: on the phone 8 threads beat 4 by a third, and the job runs niced.
+THREADS = os.cpu_count() or 4
 FFMPEG_TIMEOUT_S = 300
 #: A chunk slower than this many times real time is stuck, not slow.
 MAX_SLOWDOWN = 20
