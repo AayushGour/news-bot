@@ -86,7 +86,7 @@ class QuotaExhausted(RateLimited):
 
 
 class ProviderDown(Retryforever):
-    """An upstream provider returned a 5xx for one model (e.g. OpenRouter 503
+    """An upstream provider failed for one model (e.g. OpenRouter 503 or 404
     'provider returned error', a model's safety service offline).
 
     One model's problem, not ours, so the LLM client rotates straight to the

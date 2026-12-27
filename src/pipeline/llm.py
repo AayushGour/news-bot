@@ -706,7 +706,7 @@ class LLMClient:
         #
         # ROTATION: a role has an ordered list of models. Anything that is
         # that ONE model's own problem — a rate limit, a gone slug, a provider
-        # 5xx, or a completion that is empty or prose where a schema was
+        # 5xx or a 4xx it caused, or a completion that is empty or prose where a schema was
         # required — advances to the next model at once (no backoff, no spent
         # attempt, bounded by the list's length), because a retry of the same
         # slug fails the same way. This is what lets a model that ignores
@@ -1089,11 +1089,9 @@ class LLMClient:
                 # upstream broke — item 124 got a 404 whose body was "Provider
                 # returned error" wrapping "Function id ... Not Found". Nothing
                 # about the request is wrong, so this must not spend the item's
-                # attempt, and it should retry (OpenRouter may route elsewhere)
-                # and then fall back locally. Left as a plain Retryable it
-                # escaped the retry ladder altogether: no retries, no fallback,
-                # three attempts burned, item failed.
-                raise Retryforever(f"openrouter {status}: {body[:200]}")
+                # attempt. It is this ONE model's upstream and it can stay gone
+                # for days, so rotate as for a 5xx rather than retry the slug.
+                raise ProviderDown(f"openrouter {status}: {body[:200]}")
             if status >= 400:
                 raise Retryable(f"openrouter {status}: {body[:200]}")
 

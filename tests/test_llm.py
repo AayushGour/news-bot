@@ -1828,6 +1828,30 @@ async def test_a_provider_5xx_rotates_to_the_next_model(
     assert [c.json["model"] for c in fake_http.calls] == ["a:free", "b:free", "c:free"]
 
 
+async def test_a_provider_side_404_rotates_to_the_next_model(
+    openrouter_settings, fake_http, monkeypatch
+):
+    """A free model's upstream can vanish (404 "Provider returned error") for
+    days while the slug stays listed. Retrying it stalled every item for a day
+    with a working model next in the list."""
+    import pipeline.llm as llm_mod
+
+    monkeypatch.setattr(llm_mod, "OPENROUTER_BACKOFF_S", 0)
+    settings = _rotating(
+        openrouter_settings, "a:free", "b:free", fallback_to_local=False,
+    )
+    fake_http.respond_sequence([
+        (404, {"error": {"message": "Provider returned error", "code": 404,
+                         "metadata": {"raw": "Function 'x': Not found"}}}),
+        (200, or_reply('{"ok": true}')),
+    ])
+
+    out = await llm_mod.LLMClient(settings, fake_http).cheap("s", "u", schema=SCHEMA)
+
+    assert out == {"ok": True}
+    assert [c.json["model"] for c in fake_http.calls] == ["a:free", "b:free"]
+
+
 async def test_a_bad_completion_rotates_to_the_next_model(
     openrouter_settings, fake_http, monkeypatch
 ):
