@@ -113,6 +113,9 @@ class Item:
     triage_reason: str | None = None
 
     extracted: dict = field(default_factory=dict)
+    #: Which part of a long video this item is: {parent, part, of, start, end, title}.
+    #: None for everything else. Survives every requeue: it says what the item IS.
+    series: dict | None = None
     research: list[dict] = field(default_factory=list)
     #: The distinct things the request asked for, as the planner split them.
     #: Checked against the research notes, then again against the slides.

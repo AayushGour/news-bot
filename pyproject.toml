@@ -23,6 +23,11 @@ dependencies = [
     # pyyaml reads legacy yaml "code" slides. Both are imported at runtime.
     "markdown-it-py>=3.0",
     "pyyaml>=6.0",
+    # YouTube extraction (youtube.py), run as a subprocess. Pinned on purpose: YouTube
+    # breaks old versions, and an update should arrive through a reviewed deploy. The two
+    # move together (yt-dlp names the yt-dlp-ejs version it needs).
+    "yt-dlp==2026.12.12",
+    "yt-dlp-ejs==0.9.0",
 ]
 
 [project.optional-dependencies]

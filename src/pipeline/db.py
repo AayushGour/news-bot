@@ -46,6 +46,8 @@ CREATE TABLE IF NOT EXISTS items (
   at_ceiling        INTEGER NOT NULL DEFAULT 0,
 
   extracted         TEXT    DEFAULT '{}',
+  -- {parent, part, of, start, end, title} when the item is one part of a long video.
+  series            TEXT,
   research          TEXT    DEFAULT '[]',
   clauses           TEXT    DEFAULT '[]',
   -- Clauses of the request that research could NOT answer. Stored rather than
@@ -138,6 +140,7 @@ JSON_COLUMNS = {
     "integrity",
     "revision_request",
     "revision",
+    "series",
 }
 
 #: Stored as INTEGER, exposed as bool. SQLite has no boolean, so without
@@ -151,6 +154,7 @@ NULLABLE_JSON_COLUMNS = {
     "integrity",
     "revision_request",
     "revision",
+    "series",
 }
 
 
@@ -182,7 +186,7 @@ _ITEM_FIELDS = {
     "verification", "integrity", "revision_request", "revision", "theme_pin",
     "rendered_theme",
     "ig_child_ids", "ig_carousel_id", "ig_post_id", "published_at",
-    "publish_log",
+    "publish_log", "series",
 }
 
 
@@ -264,6 +268,7 @@ class Database:
             ("theme_pin", "TEXT"),
             ("rendered_theme", "TEXT"),
             ("at_ceiling", "INTEGER NOT NULL DEFAULT 0"),
+            ("series", "TEXT"),
         ]:
             if column not in existing:
                 await self._conn.execute(f"ALTER TABLE items ADD COLUMN {column} {ddl}")
@@ -314,6 +319,35 @@ class Database:
             return cur.lastrowid
         except aiosqlite.IntegrityError:
             return None
+
+    async def split_item(self, item: Item, slices: list[dict]) -> None:
+        """Turn one video item into a series, in one commit.
+
+        ``item`` becomes part 1 and keeps its status (its stage is still running); every
+        other slice becomes a new item already past triage. A sibling has no message id
+        of its own, so UNIQUE(source_chat_id, source_msg_id) does not apply to it.
+        """
+        at, first = now_iso(), slices[0]
+        await self.conn.execute(
+            "UPDATE items SET series=?, extracted=? WHERE id=?",
+            (json.dumps(first["series"]), json.dumps(first["extracted"]), item.id))
+        await self.conn.executemany(
+            """INSERT INTO items (source, source_chat_id, created_at, raw_text, status,
+                                  status_updated_at, priority, text_hash, triage_score,
+                                  triage_reason, series, extracted)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
+            [(item.source, item.source_chat_id, at, item.raw_text, Status.TRIAGED.value, at,
+              item.priority, text_hash(item.raw_text), 10,
+              f"part {s['series']['part']} of item {item.id}",
+              json.dumps(s["series"]), json.dumps(s["extracted"])) for s in slices[1:]])
+        await self.conn.commit()
+
+    async def series_parts(self, parent: int) -> list[Item]:
+        """Every part of a series, in order."""
+        rows = await self.conn.execute_fetchall(
+            "SELECT * FROM items WHERE json_extract(series, '$.parent')=?"
+            " ORDER BY json_extract(series, '$.part')", (parent,))
+        return [self._to_item(r) for r in rows]
 
     async def transition(
         self, item_id: int, to_status: Status, fields: dict | None = None,

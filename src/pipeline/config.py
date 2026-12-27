@@ -417,6 +417,9 @@ class Settings:
     #: Reddit app-only OAuth (reddit.com/prefs/apps); empty = title from the link only.
     reddit_client_id: str = ""
     reddit_client_secret: str = ""
+    #: whisper.cpp, for YouTube videos without captions; empty = such videos are refused.
+    whisper_bin: str = ""
+    whisper_model: str = ""
     triage_threshold: int = 6
     #: Handle credited in every caption, e.g. "@aipost".
     source_credit: str = ""
@@ -628,6 +631,8 @@ class Settings:
             openserp_url=e.get("OPENSERP_URL", ""),
             reddit_client_id=e.get("REDDIT_CLIENT_ID", "").strip(),
             reddit_client_secret=e.get("REDDIT_CLIENT_SECRET", "").strip(),
+            whisper_bin=e.get("WHISPER_BIN", "").strip(),
+            whisper_model=e.get("WHISPER_MODEL", "").strip(),
             triage_threshold=_int(e.get("TRIAGE_THRESHOLD"), 6),
             source_credit=e.get("SOURCE_CREDIT", ""),
             research_concurrency=_int(e.get("RESEARCH_CONCURRENCY"), 3),

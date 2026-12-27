@@ -12,7 +12,7 @@ import logging
 from pathlib import Path
 
 from ..errors import Retryforever, Terminal
-from .. import reddit
+from .. import reddit, whisper, youtube
 from ..models import Item
 from ..search import extract_urls, fetch_text
 
@@ -67,20 +67,65 @@ hurts a post more than no image.
 
 
 async def extract(item: Item, llm, http, settings=None) -> dict:
-    """Produce ``{"extracted": {"image_descriptions": [...], "url_texts": [...]}}``."""
+    """Produce ``{"extracted": {"image_descriptions": [...], "url_texts": [...]}}``, plus
+    ``"video"`` when the operator linked a YouTube video."""
     urls = extract_urls(item.raw_text)
+    # First, and outside the gather below: a video still being transcribed defers the whole
+    # item, which _extract_urls would record as one dead link.
+    video = await _extract_video(item, urls, settings)
+    if video is not None:
+        urls = [u for u in urls if youtube.video_id(u) is None]
 
     url_texts, image_descriptions = await asyncio.gather(
         _extract_urls(http, urls, settings),
         _extract_images(llm, item.raw_media_paths),
     )
 
-    return {
-        "extracted": {
-            "url_texts": url_texts,
-            "image_descriptions": image_descriptions,
-        }
+    extracted = {"url_texts": url_texts, "image_descriptions": image_descriptions}
+    if video is not None:
+        extracted["video"] = video
+    return {"extracted": extracted}
+
+
+async def _extract_video(item: Item, urls: list[str], settings) -> dict | None:
+    """The first YouTube video the operator linked, as transcript, chapters and stills.
+
+    Only a DM gets this: a watched channel's links keep going through ``fetch_text``.
+    A part of a series keeps just its own time range.
+    """
+    vid = next((v for u in urls if (v := youtube.video_id(u))), None)
+    if vid is None or item.source != "dm" or settings is None:
+        return None
+    folder = Path(settings.media_dir) / youtube.MEDIA_DIR
+    folder.mkdir(parents=True, exist_ok=True)
+    if whisper.pending(vid):
+        await whisper.transcript(vid, "", 0, folder, settings)
+
+    meta = await youtube.info(vid)
+    duration = meta["duration"]
+    found = await youtube.captions(vid, meta, folder)
+    segments, source = found or (
+        await whisper.transcript(vid, youtube.spoken_language(meta), duration, folder, settings),
+        "whisper",
+    )
+    video = {
+        "id": vid,
+        "url": youtube.watch_url(vid),
+        "title": str(meta.get("title") or "").strip(),
+        "channel": str(meta.get("channel") or meta.get("uploader") or "").strip(),
+        "duration": duration,
+        "language": youtube.spoken_language(meta),
+        "caption_source": source,
+        "chapters": [{"t": c.get("start_time") or 0, "title": str(c.get("title") or "")}
+                     for c in meta.get("chapters") or []],
+        "segments": segments,
+        "frames": await youtube.frames(vid, folder),
     }
+    log.info("video %s: %d segments (%s), %d stills",
+             vid, len(segments), source, len(video["frames"]))
+    if item.series:
+        video = youtube.cut(video, item.series["start"], item.series["end"])
+    return video
 
 
 async def _extract_urls(http, urls: list[str], settings=None) -> list[dict]:

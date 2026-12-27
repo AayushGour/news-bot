@@ -1,0 +1,1 @@
+- 2026-12-27 [no task id] researched YouTube-to-carousel (yt-dlp, on-phone STT, screenshots, ordered summary), 4 researchers, report in .claude/research/2026-12-27-youtube-to-carousel.md; nothing tested on phone

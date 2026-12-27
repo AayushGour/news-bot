@@ -176,3 +176,94 @@ async def test_searx_queries_more_than_the_general_category(fake_http, settings)
     assert "categories" in params, "must not rely on the general-only default"
     for category in ("general", "it", "news"):
         assert category in params["categories"]
+
+
+# ---------------------------------------------------------------------- video
+
+VID = "zjkBMFhNj_g"
+LINK = f"https://youtu.be/{VID}?si=x"
+
+
+@pytest.fixture
+def tube(monkeypatch):
+    """A captioned video; a test overrides what it is about."""
+    from pipeline import youtube
+
+    async def info(vid):
+        return {"title": "How X works", "channel": "Chan", "duration": 100, "language": "en",
+                "chapters": [{"start_time": 0.0, "title": "Intro"}]}
+
+    async def captions(vid, meta, folder):
+        return [{"t": 1.0, "text": "a"}, {"t": 60.0, "text": "b"}], "human"
+
+    async def frames(vid, folder):
+        return [{"t": 0.0, "path": str(folder / "0.jpg")}, {"t": 61.0, "path": str(folder / "1.jpg")}]
+
+    for name, fn in (("info", info), ("captions", captions), ("frames", frames)):
+        monkeypatch.setattr(youtube, name, fn)
+    return monkeypatch
+
+
+def _dm(text, **kw):
+    return Item(id=1, source="dm", status=Status.INGESTED, raw_text=text, **kw)
+
+
+async def test_dm_video_fills_extracted_video_and_is_not_fetched_as_a_page(
+    tube, fake_http, fake_llm, settings,
+):
+    fake_http.respond(404, "gone")
+    out = (await extract(_dm(f"{LINK} and https://a.example/x"), fake_llm, fake_http,
+                         settings))["extracted"]
+    video = out["video"]
+    assert (video["id"], video["title"], video["channel"]) == (VID, "How X works", "Chan")
+    assert video["caption_source"] == "human" and len(video["segments"]) == 2
+    assert video["chapters"] == [{"t": 0.0, "title": "Intro"}]
+    assert [u["url"] for u in out["url_texts"]] == ["https://a.example/x"]
+
+
+async def test_channel_youtube_link_is_unchanged(tube, fake_http, fake_llm, settings):
+    out = await extract(_item(LINK), fake_llm, fake_http, settings)
+    assert "video" not in out["extracted"]
+    assert [u["url"] for u in out["extracted"]["url_texts"]] == [LINK]
+
+
+async def test_transcribing_defer_escapes_extract(tube, fake_http, fake_llm, settings):
+    from pipeline import whisper, youtube
+    from pipeline.errors import Retryforever
+
+    async def none(*a):
+        return None
+
+    async def busy(*a):
+        raise Retryforever("transcribing", retry_after_s=60)
+
+    tube.setattr(youtube, "captions", none)
+    tube.setattr(whisper, "transcript", busy)
+    with pytest.raises(Retryforever):
+        await extract(_dm(LINK), fake_llm, fake_http, settings)
+
+
+async def test_a_running_transcription_is_polled_without_asking_youtube(
+    tube, fake_http, fake_llm, settings,
+):
+    from pipeline import whisper, youtube
+    from pipeline.errors import Retryforever
+
+    async def never(*a):
+        raise AssertionError("asked YouTube again")
+
+    async def busy(*a):
+        raise Retryforever("transcribing", retry_after_s=60)
+
+    tube.setattr(youtube, "info", never)
+    tube.setattr(whisper, "pending", lambda vid: True)
+    tube.setattr(whisper, "transcript", busy)
+    with pytest.raises(Retryforever):
+        await extract(_dm(LINK), fake_llm, fake_http, settings)
+
+
+async def test_part_reextracts_only_its_range(tube, fake_http, fake_llm, settings):
+    part = _dm(LINK, series={"parent": 1, "part": 2, "of": 2, "start": 50, "end": 100, "title": ""})
+    video = (await extract(part, fake_llm, fake_http, settings))["extracted"]["video"]
+    assert [s["text"] for s in video["segments"]] == ["b"]
+    assert [f["t"] for f in video["frames"]] == [61.0]
