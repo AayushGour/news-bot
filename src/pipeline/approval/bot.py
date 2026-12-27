@@ -20,9 +20,10 @@ from typing import Any
 from ..db import Database
 from ..errors import Retryable
 from ..limits import TELEGRAM_CALLBACK_DATA_LIMIT, TELEGRAM_TEXT_LIMIT
-from ..models import Item, Status
+from ..models import TERMINAL, Item, Status
 from ..revision import copy as rcopy
 from ..revision.record import latest_run
+from ..series import label as series_label
 from ..slide_trim import TRIMMED_KEY
 from ..revision.request import (
     ConfirmResult,
@@ -139,6 +140,8 @@ def _legacy_preview_text(item: Item) -> str:
         lines.append("sources: " + ", ".join(domains[:8]))
     else:
         lines.append("sources: none — check this carefully")
+    if from_video := series_label(item):
+        lines.append(from_video)
     trimmed = (item.integrity or {}).get(TRIMMED_KEY)
     if trimmed:
         lines.append("shortened to fit: slide " + ", ".join(str(n) for n in trimmed))
@@ -219,7 +222,23 @@ def to_album(paths: list[str]) -> list[Any]:
     return [InputMediaPhoto(media=FSInputFile(str(path))) for path in paths]
 
 
-async def send_preview(bot: Any, item: Item, settings: Any) -> dict:
+async def _unpublished_before(db: Any, item: Item) -> str:
+    """A line naming earlier parts of the series that could still be published, or "".
+    Approving publishes at once, so a part approved early lands out of order."""
+    if db is None or not item.series:
+        return ""
+    waiting = [
+        str(p.series["part"]) for p in await db.series_parts(item.series["parent"])
+        if p.series["part"] < item.series["part"] and p.status not in TERMINAL
+    ]
+    if not waiting:
+        return ""
+    many = len(waiting) > 1
+    return (f"⚠️ Part{'s' if many else ''} {', '.join(waiting)} "
+            f"{'are' if many else 'is'} not published yet. Approving this one posts it now.")
+
+
+async def send_preview(bot: Any, item: Item, settings: Any, db: Any = None) -> dict:
     """Send the album, then the caption plus keyboard as a separate message.
 
     Returns stage fields for the worker to commit. The transition to
@@ -255,9 +274,10 @@ async def send_preview(bot: Any, item: Item, settings: Any) -> dict:
             )
         except Exception as exc:  # the report is advisory: the preview itself must still go out
             log.warning("item %s: could not send the Changes block (%s)", item.id, type(exc).__name__)
+    warning = await _unpublished_before(db, item)
     message = await bot.send_message(
         chat_id=settings.operator_user_id,
-        text=preview.text,
+        text=f"{preview.text}\n{warning}" if warning else preview.text,
         reply_markup=to_markup(build_keyboard(item.id)),
         reply_to_message_id=album_id,
     )

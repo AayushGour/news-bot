@@ -44,6 +44,7 @@ from ..coverage import unaddressed
 from ..integrity import HEADLINE_COUNT_RE, check_deck, headline_counts
 from ..errors import Retryable
 from ..models import Item, Status
+from .. import series
 from ..slide_trim import ELLIPSIS
 from ..verify import run_advisory
 
@@ -777,7 +778,8 @@ async def compose(item: Item, llm, settings=None) -> dict:
             + "\n".join(source_urls[:MAX_PROMPT_SOURCE_URLS])
         )
 
-    credit = getattr(settings, "source_credit", "") if settings else ""
+    credit = series.credit(item) or (
+        getattr(settings, "source_credit", "") if settings else "")
     if credit and item.source != "dm":
         parts.append(f"Credit this source channel in the caption: {credit}")
 
@@ -838,6 +840,18 @@ async def compose(item: Item, llm, settings=None) -> dict:
             "Use every note. Do not merge them, do not add items that are not\n"
             "in the notes, and do not reorder — they arrive ranked. Skip\n"
             "facts, flow, compare and chart slides entirely."
+        )
+
+    if item.intent == "video":
+        part = series.part_label(item)
+        parts.append(
+            "DECK SHAPE — this deck is made from one video.\n"
+            "- Explain things in the same order as the brief. Do not regroup or rank.\n"
+            "- Word opinions, predictions and disputed figures as the video's or the "
+            "speaker's, never as settled fact.\n"
+            "- Use the screenshots from the video on the slides they belong to."
+            + (f"\n- This is {part}. Say \"{part}\" in the hook slide's \"sub\", not in its "
+               "headline. Cover only what this part's brief covers." if part else "")
         )
 
     if item.gaps:
@@ -950,7 +964,8 @@ async def compose(item: Item, llm, settings=None) -> dict:
     slides = drop_duplicate_ctas(slides)
     slides = ensure_closing_slide(slides, item.source == "dm", source_urls)
 
-    caption = build_caption(str(doc.get("caption", "")), doc.get("hashtags") or [], credit)
+    caption = build_caption(str(doc.get("caption", "")), doc.get("hashtags") or [], credit,
+                            lead=series.part_label(item))
 
     theme = str(doc.get("theme", "")).strip()
     if theme not in THEMES:
@@ -2044,9 +2059,11 @@ def ensure_links_slide(slides: list[dict], notes: list[dict]) -> list[dict]:
 
 def build_caption(
     caption: str, hashtags: list[str], credit: str = "",
-    limit: int = MAX_HASHTAGS,
+    limit: int = MAX_HASHTAGS, lead: str = "",
 ) -> str:
     """Assemble the caption, capped at the platform's hashtag limit.
+
+    ``lead`` ("Part 2 of 4") opens the caption unless it already does.
 
     The cap counts every hashtag in the finished caption, not only the ones
     appended here. Instagram counts what it sees, and the composer writes tags
@@ -2075,6 +2092,9 @@ def build_caption(
     # appended, so a model that ignores the prompt's length guidance still
     # yields a caption inside the band it was asked for.
     caption = trim_caption_prose(caption)
+
+    if lead and not caption.startswith(lead):
+        caption = f"{lead}\n\n{caption}"
 
     if credit and credit.lower() not in caption.lower():
         caption = f"{caption}\n\nSource: {credit}"

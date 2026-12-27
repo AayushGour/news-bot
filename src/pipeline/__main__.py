@@ -113,7 +113,7 @@ def build_stage_registry(*, db, llm, http, settings, bot, revise_notify=None) ->
             partial_stage(render, settings=settings, db=db), Status.RENDERED,
         ),
         Status.RENDERED: (
-            partial_stage(send_preview_stage, bot=bot, settings=settings),
+            partial_stage(send_preview_stage, bot=bot, settings=settings, db=db),
             Status.AWAITING_APPROVAL,
         ),
         # T301: the operator asked for a targeted edit. COMPOSED is the default next
@@ -165,13 +165,13 @@ async def research_or_enumerate(item, llm, http, settings):
     return fields
 
 
-async def send_preview_stage(item, bot, settings):
+async def send_preview_stage(item, bot, settings, db=None):
     from aiogram.exceptions import TelegramNetworkError
 
     from .approval.bot import send_preview
 
     try:
-        return await send_preview(bot, item, settings)
+        return await send_preview(bot, item, settings, db)
     except TelegramNetworkError as exc:
         # Telegram unreachable (item 1120: the host waking from sleep) is not
         # this item's fault, so it must not spend the item's attempts.

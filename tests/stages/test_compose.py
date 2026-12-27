@@ -3263,3 +3263,47 @@ def test_normalise_skips_slides_that_are_not_objects():
         {"type": "point", "headline": "P", "bullets": ["b"]},
     ])
     assert [s["type"] for s in out] == ["hook", "point"]
+
+
+# ---------------------------------------------------------------------- video
+
+
+def _video_item(**kw):
+    base = dict(
+        source="dm", intent="video",
+        extracted={"video": {"id": "zjkBMFhNj_g", "title": "How X works", "channel": "Chan"}},
+        series={"parent": 1, "part": 2, "of": 4, "start": 0, "end": 9, "title": ""})
+    base.update(kw)
+    return _item(**base)
+
+
+async def test_a_video_deck_is_told_to_keep_order_and_name_its_part(fake_llm):
+    fake_llm.queue(_doc())
+    await compose(_video_item(), fake_llm)
+    prompt = fake_llm.calls[0].user
+    assert "DECK SHAPE" in prompt and "same order" in prompt and "Part 2 of 4" in prompt
+
+    fake_llm.queue(_doc())
+    await compose(_video_item(series=None), fake_llm)
+    prompt = fake_llm.calls[-1].user
+    assert "same order" in prompt and "Part " not in prompt
+
+
+async def test_the_video_is_credited_whatever_the_model_writes(fake_llm):
+    fake_llm.queue(_doc(caption="A caption.", hashtags=["ai"]))
+    caption = (await compose(_video_item(), fake_llm))["caption"]
+    assert caption.startswith("Part 2 of 4\n\nA caption.")
+    assert "“How X works” by Chan" in caption and "https://youtu.be/zjkBMFhNj_g" in caption
+    assert caption.endswith("#ai")
+
+
+def test_a_rewritten_caption_does_not_stack_part_or_credit():
+    once = build_caption("Hello.", ["ai"], "me", lead="Part 2 of 4")
+    assert build_caption(once, ["ai"], "me", lead="Part 2 of 4") == once
+
+
+async def test_a_news_deck_gets_no_video_instructions(fake_llm):
+    fake_llm.queue(_doc())
+    out = await compose(_item(), fake_llm)
+    assert "made from one video" not in fake_llm.calls[0].user
+    assert "Part " not in out["caption"]

@@ -40,6 +40,7 @@ from ..deck_shape import CLOSING_TYPES, SLIDE_TYPES
 from ..elements import BG_KEY
 from ..rich_text import migrate_slide
 from ..integrity import check_deck, slide_backed, typed_numbers_in, unbacked_figures
+from ..series import part_label
 from ..stages.compose import (
     REPO_FACT_FIELDS,
     REQUIRED_BODY_FIELDS,
@@ -429,7 +430,7 @@ async def rewrite_caption(
     llm, item, action: Action, material: str, credit: str = "", note: str = "", settings=None,
 ) -> tuple[str | None, Outcome]:
     """Rewrite the caption. ``credit`` is the source credit compose appends
-    (``settings.source_credit`` for a non-DM item); ``build_caption`` re-applies it
+    (the video's, or ``settings.source_credit`` for a non-DM item); ``build_caption`` re-applies it
     and the hashtag cap exactly as a first compose does."""
     old = item.caption or ""
     user = _prompt("caption", old, action, material, SYSTEM_CAPTION, CAPTION_SCHEMA, settings)
@@ -441,7 +442,8 @@ async def rewrite_caption(
         if not isinstance(raw, dict) or not str(raw.get("caption", "")).strip():
             return None, ["the reply had no caption"]
         tags = raw.get("hashtags")
-        new = build_caption(str(raw["caption"]), tags if isinstance(tags, list) else [], credit)
+        new = build_caption(str(raw["caption"]), tags if isinstance(tags, list) else [], credit,
+                            lead=part_label(item))
         problems = _integrity_problems(deck, deck, research, old, new_caption=new)
         invented = _unbacked_new_figures(new, old, backing)
         if invented:

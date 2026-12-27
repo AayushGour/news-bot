@@ -38,6 +38,7 @@ from typing import Any
 from ..errors import Retryable, Retryforever
 from ..integrity import material_text
 from ..models import Item
+from ..series import credit as video_credit
 from ..stages.compose import research_source_urls
 from . import fetch, structural
 from .model import BG_PHOTO, Action, Op, Outcome, OutcomeCode, execution_order
@@ -188,7 +189,8 @@ class _Round:
             self._inserts.append((a, slide))  # its outcome is the insertion's (below)
 
     async def _rewrite_caption(self, a: Action) -> None:
-        credit = "" if self.is_dm else getattr(self.settings, "source_credit", "")
+        credit = video_credit(self.item) or (
+            "" if self.is_dm else getattr(self.settings, "source_credit", ""))
         caption, out = await rewrite_caption(
             self.llm, self.ctx(), a, self.material(), credit, self.note, self.settings
         )

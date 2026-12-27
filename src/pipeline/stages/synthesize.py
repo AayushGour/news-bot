@@ -60,6 +60,26 @@ Do not describe the items one by one — each gets its own slide. Do not invent
 items or claim a count you were not given."""
 
 
+VIDEO_SYSTEM = """You are a fact-focused editor preparing an Instagram carousel that
+explains what a video says.
+
+Turn the notes into one factual brief. The notes are in the order the video explains
+things.
+
+Rules:
+- Keep that order. Do not regroup, rank or open with the conclusion.
+- Use only what the notes support, and cover every note.
+- These are the speaker's claims, not established facts. Attribute opinions, predictions
+  and disputed figures to the speaker or the video.
+- A note whose source is not the video is outside information: say where it comes from.
+- Prefer specifics: numbers, names, steps, the examples used.
+- 500 words of prose maximum. No preamble, no headings, no bullet points."""
+
+#: As SYNTHESIZE_RESERVED_TOKENS below, for the longer video brief: 1000 (scaffold) + 4096
+#: (raw_text) + 100 (labels) + 500 words * 6 (completion) = 8196 chars, 4098 tokens.
+VIDEO_RESERVED_TOKENS = 4352
+
+
 #: D59/T109: ``budget.RESERVED_TOKENS`` (2048) was sized for research.py's
 #: own scaffold, and this module's is a different size too — the wrong
 #: quantity in the *other* direction from compose's (D59: compose's own
@@ -174,7 +194,9 @@ async def synthesize(item: Item, llm, settings=None) -> dict:
     # (mirrors compose.py's ``_notes_block`` / D60).
     budget_chars = (
         budget_chars_for_role(
-            settings, role="good", reserved_tokens=SYNTHESIZE_RESERVED_TOKENS,
+            settings, role="good",
+            reserved_tokens=VIDEO_RESERVED_TOKENS if item.intent == "video"
+            else SYNTHESIZE_RESERVED_TOKENS,
         )
         if settings is not None
         else sys.maxsize
@@ -196,7 +218,8 @@ async def synthesize(item: Item, llm, settings=None) -> dict:
     blob = _pack_news_notes(notes, budget_chars)
     user = f"ORIGINAL NEWS ITEM:\n{item.raw_text}\n\nRESEARCH NOTES:\n\n{blob}"
 
-    brief = await llm.good(SYSTEM, user, temperature=0.3)
+    brief = await llm.good(
+        VIDEO_SYSTEM if item.intent == "video" else SYSTEM, user, temperature=0.3)
     brief = (brief or "").strip()
     if not brief:
         raise Retryable("synthesis returned an empty brief")

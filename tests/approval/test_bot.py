@@ -443,3 +443,38 @@ def test_the_heuristic_is_narrow():
     assert looks_like_a_new_request("A punchier hook please") is False
     assert looks_like_a_new_request("write") is False, "too short to be a request"
     assert looks_like_a_new_request("") is False
+
+
+# ---------------------------------------------------------------------- video
+
+
+async def _seed_series(db, statuses):
+    first = None
+    for n, status in enumerate(statuses, start=1):
+        i = await db.insert_item(source="dm", source_chat_id=9, source_msg_id=n, raw_text="v")
+        first = first or i
+        await db.transition(i, status, {
+            "rendered_paths": ["/tmp/a.png", "/tmp/b.png"],
+            "series": {"parent": first, "part": n, "of": len(statuses), "start": 0, "end": 1,
+                       "title": ""},
+            "extracted": {"video": {"id": "zjkBMFhNj_g", "title": "How X works", "channel": "C"}}})
+    return await db.series_parts(first)
+
+
+async def test_a_part_names_itself_and_the_earlier_parts_still_unpublished(db, settings):
+    parts = await _seed_series(
+        db, [Status.PUBLISHED, Status.AWAITING_APPROVAL, Status.REJECTED, Status.RENDERED])
+    bot = FakeBot()
+    await send_preview(bot, parts[3], settings, db)
+    text = bot.messages[0].text
+    assert "Part 4 of 4 · How X works" in text
+    # Published needs no warning; rejected will never be published.
+    assert "Part 2 is not published yet" in text and "Part 3" not in text
+
+
+async def test_an_ordinary_preview_has_no_series_line(db, settings):
+    i = await _seed_awaiting(db)
+    bot = FakeBot()
+    await send_preview(bot, await db.get_item(i), settings, db)
+    assert bot.messages[0].text == build_preview_text(await db.get_item(i))
+    assert "not published yet" not in bot.messages[0].text

@@ -423,3 +423,13 @@ async def test_synthesize_adds_zero_model_calls_on_the_news_path_even_when_trimm
 async def test_synthesize_still_raises_retryable_with_no_notes(fake_llm, settings):
     with pytest.raises(Retryable):
         await synthesize(_item(research=[]), fake_llm, settings)
+
+
+async def test_a_video_brief_keeps_the_order_of_its_notes(fake_llm, settings):
+    from pipeline.stages.synthesize import VIDEO_SYSTEM
+
+    fake_llm.queue("the brief")
+    out = await synthesize(_item(intent="video", source="dm"), fake_llm, settings)
+    assert out["brief"] == "the brief"
+    assert fake_llm.calls[0].system == VIDEO_SYSTEM
+    assert "order" in VIDEO_SYSTEM and "500 words" in VIDEO_SYSTEM

@@ -25,6 +25,7 @@ from .research import FAIL_OPEN_KEY, research
 log = logging.getLogger(__name__)
 
 INTENT_VIDEO = "video"
+#: A whole video makes at least this many points; a specific question may have one answer.
 MIN_POINTS = 3
 MAX_POINTS = 12
 #: A quote the model tidied up still counts when this many words in a row are verbatim.
@@ -108,9 +109,10 @@ async def video_notes(item: Item, llm: Any, http: Any, settings: Any) -> dict:
         raise BadCompletion("video notes reply is not an object")
 
     points = _spoken_points(reply.get("points"), video["segments"])
-    if len(points) < MIN_POINTS:
+    needed = 1 if request else MIN_POINTS
+    if len(points) < needed:
         raise Retryable(f"only {len(points)} points of the video could be matched to what is "
-                        f"said in it; need {MIN_POINTS}")
+                        f"said in it; need {needed}")
     out: dict = {
         "intent": INTENT_VIDEO,
         "research": [_note(p, video, request) for p in points],
