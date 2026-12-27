@@ -12,11 +12,16 @@ import logging
 from pathlib import Path
 
 from ..errors import Retryforever, Terminal
-from .. import reddit, whisper, youtube
+from .. import reddit, series, whisper, youtube
 from ..models import Item
 from ..search import extract_urls, fetch_text
 
 log = logging.getLogger(__name__)
+
+#: Words sent along with a video that make it a story of its own, not a request about it.
+STORY_CHARS = 200
+#: Scratch files are named by video id, and 4 GB of RAM has room for one ffmpeg.
+_one_video_at_a_time = asyncio.Lock()
 
 IMAGE_SCHEMA = {
     "type": "object",
@@ -72,30 +77,39 @@ async def extract(item: Item, llm, http, settings=None) -> dict:
     urls = extract_urls(item.raw_text)
     # First, and outside the gather below: a video still being transcribed defers the whole
     # item, which _extract_urls would record as one dead link.
-    video = await _extract_video(item, urls, settings)
-    if video is not None:
-        urls = [u for u in urls if youtube.video_id(u) is None]
+    video, unusable = None, []
+    videos = [u for u in urls if youtube.video_id(u)] if item.source == "dm" and settings else []
+    if videos:
+        urls = [u for u in urls if u not in videos]
+        try:
+            async with _one_video_at_a_time:
+                video = await _extract_video(item, youtube.video_id(videos[0]), settings)
+        except Terminal as exc:
+            # The video is the whole request, or one detail of a story that stands without it.
+            if not (urls or item.raw_media_paths
+                    or len(series.request_text(item.raw_text)) >= STORY_CHARS):
+                raise
+            unusable = [{"url": videos[0], "error": str(exc)}]
+        if len(videos) > 1:
+            log.warning("item %s: only the first of %d videos is used", item.id, len(videos))
 
     url_texts, image_descriptions = await asyncio.gather(
         _extract_urls(http, urls, settings),
         _extract_images(llm, item.raw_media_paths),
     )
 
-    extracted = {"url_texts": url_texts, "image_descriptions": image_descriptions}
+    extracted = {"url_texts": [*url_texts, *unusable], "image_descriptions": image_descriptions}
     if video is not None:
         extracted["video"] = video
     return {"extracted": extracted}
 
 
-async def _extract_video(item: Item, urls: list[str], settings) -> dict | None:
-    """The first YouTube video the operator linked, as transcript, chapters and stills.
+async def _extract_video(item: Item, vid: str, settings) -> dict:
+    """A YouTube video the operator linked, as transcript, chapters and stills.
 
     Only a DM gets this: a watched channel's links keep going through ``fetch_text``.
     A part of a series keeps just its own time range.
     """
-    vid = next((v for u in urls if (v := youtube.video_id(u))), None)
-    if vid is None or item.source != "dm" or settings is None:
-        return None
     folder = Path(settings.media_dir) / youtube.MEDIA_DIR
     folder.mkdir(parents=True, exist_ok=True)
     if whisper.pending(vid):

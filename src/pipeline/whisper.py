@@ -14,6 +14,7 @@ import json
 import logging
 import math
 import os
+import time
 from pathlib import Path
 from typing import Any
 
@@ -31,6 +32,7 @@ FFMPEG_TIMEOUT_S = 300
 MAX_SLOWDOWN = 20
 #: A wav this small is a header: the seek landed past the end of the audio.
 WAV_HEADER_BYTES = 1024
+LEFTOVER_MAX_AGE_S = 7 * 24 * 3600
 
 _jobs: dict[str, asyncio.Task] = {}
 #: The phone has memory for one model at a time.
@@ -67,9 +69,18 @@ async def transcript(vid: str, language: str, duration: float, folder: Path,
     raise Retryforever("transcribing the video on this device", retry_after_s=POLL_S)
 
 
+def _sweep(folder: Path) -> None:
+    """Audio and chunks of transcriptions nobody came back for; no item records them."""
+    for pattern in ("*.audio.*", "*.chunk*"):
+        for path in folder.glob(pattern):
+            if time.time() - path.stat().st_mtime > LEFTOVER_MAX_AGE_S:
+                path.unlink(missing_ok=True)
+
+
 async def _transcribe(vid: str, language: str, duration: float, folder: Path,
                       settings: Any) -> None:
     async with _one_at_a_time:
+        _sweep(folder)
         audio = await youtube.download_audio(vid, folder)
         segments: list[dict] = []
         for n in range(math.ceil(duration / CHUNK_S)):

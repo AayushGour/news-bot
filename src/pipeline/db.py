@@ -334,12 +334,13 @@ class Database:
         await self.conn.executemany(
             """INSERT INTO items (source, source_chat_id, created_at, raw_text, status,
                                   status_updated_at, priority, text_hash, triage_score,
-                                  triage_reason, series, extracted)
-               VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
+                                  triage_reason, series, extracted, raw_media_paths)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""",
             [(item.source, item.source_chat_id, at, item.raw_text, Status.TRIAGED.value, at,
               item.priority, text_hash(item.raw_text), 10,
               f"part {s['series']['part']} of item {item.id}",
-              json.dumps(s["series"]), json.dumps(s["extracted"])) for s in slices[1:]])
+              json.dumps(s["series"]), json.dumps(s["extracted"]),
+              json.dumps(item.raw_media_paths)) for s in slices[1:]])
         await self.conn.commit()
 
     async def series_parts(self, parent: int) -> list[Item]:

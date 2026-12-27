@@ -204,3 +204,19 @@ async def test_a_video_item_never_reaches_the_web_router(
     fake_llm.queue(_reply())
     out = await research_or_enumerate(_item(), fake_llm, fake_http, settings)
     assert out["intent"] == "video"
+
+
+def test_quotes_match_in_languages_written_without_spaces():
+    japanese = [{"t": 4.0, "text": "モデルは二つのファイルだけでできています"}]
+    assert vn.locate("二つのファイルだけで", japanese, 0) == 4.0
+    assert vn.locate("意識を獲得しました", japanese, 0) is None
+
+
+async def test_an_article_sent_with_the_video_is_read_too(fake_llm, fake_http, settings):
+    page = {"url": "https://a.example/x", "text": "The article says things."}
+    fake_llm.queue_each([_reply(), {"claim": "from the article", "detail": "d",
+                                    "confidence": "high", "answers": True}])
+    item = _item(url_texts=[page, {"url": "https://dead.example", "error": "gone"}])
+    out = await vn.video_notes(item, fake_llm, fake_http, settings)
+    assert [n["claim"] for n in out["research"]][-1] == "from the article"
+    assert out["research"][-1]["sources"] == ["https://a.example/x"]

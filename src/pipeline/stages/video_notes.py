@@ -20,7 +20,7 @@ from ..errors import BadCompletion, Retryable, Retryforever
 from ..models import Item
 from ..series import part_label, request_text, transcript_text
 from .extract import _extract_images
-from .research import FAIL_OPEN_KEY, research
+from .research import FAIL_OPEN_KEY, _primary_notes, research
 
 log = logging.getLogger(__name__)
 
@@ -123,6 +123,9 @@ async def video_notes(item: Item, llm: Any, http: Any, settings: Any) -> dict:
     }
     if request and reply.get("needs_web") is True:
         await _add_web(out, item, llm, http, settings)
+    else:
+        # A page the operator sent along with the video is a source they chose.
+        out["research"] += await _primary_notes(item, out["clauses"], llm, settings)
     base = out.pop("extracted", None) or item.extracted
     shots = await _screenshots(points, video, llm)
     # A rerun replaces its own earlier screenshots instead of adding to them.
@@ -169,11 +172,17 @@ def _note(point: dict, video: dict, request: str) -> dict:
 # ----------------------------------------------------------- is it really said?
 
 
+def _unspaced(char: str) -> bool:
+    """From a script written without spaces (Chinese, Japanese, Thai, Lao): one word each."""
+    return unicodedata.east_asian_width(char) == "W" or "\u0e00" <= char <= "\u0eff"
+
+
 def _words(text: str) -> list[str]:
     """Lower-cased words without punctuation. Split on spaces, not ``\\w``: Hindi vowel
     signs are not word characters, and that would cut every word to pieces."""
-    kept = "".join(" " if unicodedata.category(c)[0] in "PSC" else c for c in text.lower()
-                   if c not in "'’")
+    kept = "".join(
+        " " if unicodedata.category(c)[0] in "PSC" else f" {c} " if _unspaced(c) else c
+        for c in text.lower() if c not in "'’")
     return kept.split()
 
 

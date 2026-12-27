@@ -133,3 +133,20 @@ async def test_unset_whisper_is_terminal(tmp_path):
     with pytest.raises(Terminal, match="no captions"):
         await whisper.transcript(VID, "en", 60, tmp_path,
                                  SimpleNamespace(whisper_bin="", whisper_model=""))
+
+
+async def test_leftovers_of_an_abandoned_transcription_are_swept(monkeypatch, tmp_path):
+    import os
+
+    Tools(monkeypatch)
+    old, recent = tmp_path / "AAAAAAAAAAA.audio.m4a", tmp_path / "BBBBBBBBBBB.chunk0.done.json"
+    transcript = tmp_path / "CCCCCCCCCCC.transcript.json"
+    for p in (old, recent, transcript):
+        p.write_text("[]")
+    for p in (old, transcript):
+        os.utime(p, (1, 1))
+    with pytest.raises(Retryforever):
+        await whisper.transcript(VID, "en", 1200, tmp_path, SETTINGS)
+    await _finish()
+    assert not old.exists() and recent.exists()
+    assert transcript.exists(), "a finished transcript belongs to an item; retention owns it"

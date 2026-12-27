@@ -33,8 +33,11 @@ MAX_DURATION_S = 3 * 3600
 #: A still this often is enough to find the slide or demo behind any point.
 FRAME_EVERY_S = 15
 INFO_TIMEOUT_S = 180
-DOWNLOAD_TIMEOUT_S = 900
-FRAMES_TIMEOUT_S = 900
+AUDIO_TIMEOUT_S = 900
+#: Other items wait while stills are fetched, and a post works without them. Measured on
+#: the phone: 72s for both steps on a one-hour video.
+VIDEO_TIMEOUT_S = 300
+FRAMES_TIMEOUT_S = 300
 MAX_DOWNLOAD = "1G"
 
 #: What a child process may see. Everything else (tokens, keys) stays here.
@@ -44,6 +47,9 @@ _ENV_KEEP = ("PATH", "HOME", "TMPDIR", "LANG", "PREFIX", "LD_LIBRARY_PATH", "LD_
 _PERMANENT = (
     ("private video", "the video is private"),
     ("members-only", "the video is for channel members only"),
+    ("this channel's members", "the video is for channel members only"),
+    ("premieres in", "it has not started yet"),
+    ("will begin in", "it has not started yet"),
     ("confirm your age", "the video is age-restricted"),
     ("video unavailable", "the video is unavailable or was removed"),
     ("has been removed", "the video was removed"),
@@ -180,9 +186,9 @@ async def captions(vid: str, meta: dict, folder: Path) -> tuple[list[dict], str]
     return (segments, kind) if segments else None
 
 
-async def _download(vid: str, folder: Path, kind: str, args: list[str]) -> Path:
+async def _download(vid: str, folder: Path, kind: str, args: list[str], timeout: float) -> Path:
     stem = f"{vid}.{kind}"
-    await _ytdlp([*args, "-o", str(folder / f"{stem}.%(ext)s")], vid, DOWNLOAD_TIMEOUT_S)
+    await _ytdlp([*args, "-o", str(folder / f"{stem}.%(ext)s")], vid, timeout)
     files = [p for p in folder.glob(f"{stem}.*") if p.suffix != ".part"]
     if not files:
         raise Retryable(f"yt-dlp saved no {kind} for the video (larger than {MAX_DOWNLOAD}?)")
@@ -190,14 +196,14 @@ async def _download(vid: str, folder: Path, kind: str, args: list[str]) -> Path:
 
 
 async def download_audio(vid: str, folder: Path) -> Path:
-    return await _download(vid, folder, "audio", ["-f", "wa*/w"])
+    return await _download(vid, folder, "audio", ["-f", "wa*/w"], AUDIO_TIMEOUT_S)
 
 
 async def frames(vid: str, folder: Path) -> list[dict]:
     """A still about every FRAME_EVERY_S, or [] — a post works without pictures."""
     try:
         video = await _download(vid, folder, "video",
-                                ["-f", "bv*[vcodec^=avc1]/bv*/b", "-S", "res:720"])
+                                ["-f", "bv*[vcodec^=avc1]/bv*/b", "-S", "res:720"], VIDEO_TIMEOUT_S)
         # Keyframes only: one pass over an hour costs seconds instead of a full decode.
         rc, _, err = await run(
             ["nice", "ffmpeg", "-nostdin", "-y", "-skip_frame", "nokey", "-i", str(video), "-vf",

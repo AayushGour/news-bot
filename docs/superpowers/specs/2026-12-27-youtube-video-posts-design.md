@@ -1,7 +1,7 @@
 # YouTube video → Instagram posts
 
 **Date:** 2026-12-27
-**Status:** Draft, waiting for operator approval
+**Status:** Approved 2026-12-27
 **Research:** `.claude/research/2026-12-27-youtube-to-carousel.md`
 **Extends:** `2026-08-31-telegram-to-instagram-pipeline-design.md` (same stages, same state machine)
 
@@ -99,8 +99,7 @@ source, transcript segments `{start, text}`, frames `{t, path}`. Later stages re
 only this, so no stage after extract touches YouTube. Other links and images in the
 same message are extracted as they are today.
 
-**Whisper without blocking.** Transcribing an hour is projected at about 27 minutes,
-and the worker waits for its whole batch. So extract starts transcription as one
+**Whisper without blocking.** Transcribing an hour takes about 3 hours, and the worker waits for its whole batch. So extract starts transcription as one
 background process and defers the item with the existing `Retryforever` (no attempt
 spent, checked again in 60 s). Audio is cut into 10-minute chunks and each finished
 chunk is saved, so a restart loses at most one chunk. One transcription runs at a
@@ -108,9 +107,21 @@ time, at low priority. `extract` must check the video before its other links, an
 must not let `_extract_urls` swallow the defer (it gathers with
 `return_exceptions=True`).
 
-**Model:** whisper.cpp with multilingual `base`, q4_0: 238 MB peak and 0.45× the
-audio length in the phone test. It was not tested on accented or non-English
-speech. The model path is a setting, so changing it needs no code change.
+**Model:** whisper.cpp with large-v3-turbo, quantized to q4_0 (474 MB file). Tested
+2026-12-27. Errors are against human transcripts (an 18-minute Indian-accented English
+talk; 10 minutes of read Hindi), speed and memory are from the phone.
+
+| Model | English errors | Hindi errors | Time ÷ audio length | Peak memory |
+|---|---|---|---|---|
+| base q4_0 | 8.9% | 100% (unusable) | 0.4 | 181 MB |
+| small q4_0 | 6.9% | 91% (unusable) | 1.0 | 353 MB |
+| medium q5_0 | 5.3% | 71% | not measured | not measured |
+| **large-v3-turbo q4_0** | **4.5%** | **52%** | **3.0** | **796 MB** |
+| large-v3 q5_0 | 11.1% | 58% | not measured | not measured |
+
+A 1-hour video takes about 3 hours. The speed held over a sustained 10-minute chunk. Use
+q4_0 only: q5_0 of the same model ran at 20x. Hindi is readable but misspelt, so it is
+good enough for notes, not for quoting. The model path is a setting.
 
 ### 5.2 Triage
 
@@ -236,7 +247,5 @@ the tuning of thresholds after seeing real output.
 ## 12. Known unknowns
 
 - How well the free models pick points and topic changes from a real transcript.
-- Speech-to-text on Hindi or Hinglish, and over a full hour of phone heat.
-- Speed of the single-pass frame extraction on the phone (a comparable scan of a
-  1-hour video took 27 s).
+- Whisper running at the same time as slide rendering and the local vision model on 4 GB.
 - Whether YouTube starts demanding a bot check from the phone's network.

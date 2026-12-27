@@ -164,8 +164,13 @@ def _valid_topics(raw: Any, video: dict) -> list[dict]:
 # ------------------------------------------------------------- what readers see
 
 
+def _plain(text: str) -> str:
+    """Without "#": a tag in a title would count against Instagram's limit per caption."""
+    return " ".join(text.replace("#", "").split())
+
+
 def _title(video: dict) -> str:
-    title = video.get("title") or "YouTube video"
+    title = _plain(video.get("title") or "") or "YouTube video"
     return title if len(title) <= MAX_TITLE_CHARS else title[:MAX_TITLE_CHARS - 1].rstrip() + "…"
 
 
@@ -185,5 +190,5 @@ def credit(item: Item) -> str:
     video = (item.extracted or {}).get("video")
     if not video:
         return ""
-    by = f" by {video['channel']}" if video.get("channel") else ""
+    by = f" by {_plain(video['channel'])}" if video.get("channel") else ""
     return f"“{_title(video)}”{by} on YouTube: https://youtu.be/{video['id']}"

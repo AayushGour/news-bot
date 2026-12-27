@@ -267,3 +267,43 @@ async def test_part_reextracts_only_its_range(tube, fake_http, fake_llm, setting
     video = (await extract(part, fake_llm, fake_http, settings))["extracted"]["video"]
     assert [s["text"] for s in video["segments"]] == ["b"]
     assert [f["t"] for f in video["frames"]] == [61.0]
+
+
+async def test_one_video_is_read_by_one_item_at_a_time(tube, fake_http, fake_llm, settings):
+    """Scratch files are named by video id, and each reader deletes them when done."""
+    import asyncio
+
+    from pipeline import youtube
+
+    inside, most = 0, 0
+
+    async def captions(vid, meta, folder):
+        nonlocal inside, most
+        inside += 1
+        most = max(most, inside)
+        await asyncio.sleep(0.01)
+        inside -= 1
+        return [{"t": 1.0, "text": "a"}], "human"
+
+    tube.setattr(youtube, "captions", captions)
+    await asyncio.gather(*(extract(_dm(LINK), fake_llm, fake_http, settings) for _ in range(3)))
+    assert most == 1
+
+
+async def test_an_unusable_video_does_not_sink_a_story_with_other_material(
+    tube, fake_http, fake_llm, settings,
+):
+    from pipeline import youtube
+    from pipeline.errors import Terminal
+
+    async def private(vid):
+        raise Terminal("Can't use this YouTube video: the video is private.")
+
+    tube.setattr(youtube, "info", private)
+    out = (await extract(_dm(f"{LINK} https://a.example/x"), fake_llm, fake_http,
+                         settings))["extracted"]
+    assert "video" not in out
+    assert "private" in next(u for u in out["url_texts"] if u["url"] == LINK)["error"]
+    await extract(_dm(f"{LINK} " + "a long forwarded story " * 20), fake_llm, fake_http, settings)
+    with pytest.raises(Terminal):
+        await extract(_dm(f"summarise {LINK}"), fake_llm, fake_http, settings)

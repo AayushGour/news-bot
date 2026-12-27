@@ -87,6 +87,9 @@ def _ytdlp(monkeypatch, rc=0, out=None, err=""):
     ("ERROR: [youtube] x: Video unavailable. This video has been removed", Terminal),
     ("ERROR: [youtube] x: Sign in to confirm your age.", Terminal),
     ("ERROR: [youtube] x: Join this channel to get access to members-only content", Terminal),
+    ("ERROR: [youtube] x: Premieres in 3 hours", Terminal),
+    ("ERROR: [youtube] x: This live event will begin in 2 days.", Terminal),
+    ("ERROR: [youtube] x: This video is available to this channel's members on level", Terminal),
     ("ERROR: [youtube] x: Sign in to confirm you’re not a bot.", Retryable),
     ("ERROR: unable to download video data: HTTP Error 403: Forbidden", Retryable),
 ])
