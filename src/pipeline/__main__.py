@@ -37,6 +37,7 @@ from .stages.research import research
 from .stages.revise import revise
 from .stages.synthesize import synthesize
 from .stages.triage import triage
+from .stages.video_notes import video_notes
 from .storage import UnsafeStorage, require_local_fs
 from .worker import Worker
 
@@ -143,12 +144,15 @@ def partial_stage(func, **kwargs):
 
 
 async def research_or_enumerate(item, llm, http, settings):
-    """Route between verifying a claim and enumerating a set.
+    """Route between verifying a claim, enumerating a set, and reading a video.
 
-    Both produce research notes and land on RESEARCHED, so everything
+    All produce research notes and land on RESEARCHED, so everything
     downstream is unchanged — only how the material is gathered differs.
     """
     from .stages.enumerate_items import enumerate_items
+
+    if (item.extracted or {}).get("video"):
+        return await video_notes(item, llm, http, settings)
 
     plan = await enumerate_items(item, llm, http, settings)
     if plan.get("intent") == "list":

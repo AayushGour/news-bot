@@ -83,6 +83,7 @@ EXPECTED_CENSUS: dict[tuple[str, str], int] = {
     ("stages/research.py", "cheap"): 2,  # plan_queries + the relevance gate
     ("stages/synthesize.py", "good"): 2,
     ("stages/triage.py", "cheap"): 1,
+    ("stages/video_notes.py", "good"): 1,  # T420: the points a video makes
     ("theme_draft.py", "good"): 1,  # T388c: chat template drafting (words only)
     ("theme_draft.py", "vision"): 1,  # T388c: ... with screenshots (user decision: vision role)
     ("revision/plan.py", "good"): 1,  # T296: the revision planner (one call, retried once by the caller loop)
