@@ -76,7 +76,8 @@ EXPECTED_CENSUS: dict[tuple[str, str], int] = {
     ("coverage.py", "cheap"): 1,
     ("expand.py", "cheap"): 1,
     ("series.py", "cheap"): 1,  # T420: how many posts a video makes, and its topics
-    ("stages/compose.py", "good"): 3,
+    # first compose, plus one rewrite each: missed clause, talks about the video, integrity
+    ("stages/compose.py", "good"): 4,
     ("stages/enumerate_items.py", "cheap"): 1,
     ("stages/enumerate_items.py", "good"): 1,
     ("stages/extract.py", "vision"): 1,

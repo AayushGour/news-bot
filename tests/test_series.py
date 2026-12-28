@@ -136,28 +136,13 @@ async def test_requeue_keeps_a_part_a_part(db, fake_llm, settings):
     assert (await db.get_item(second.id)).series == second.series
 
 
-async def test_labels_and_credit(db):
+async def test_labels(db):
     item = await stored(db)
     assert series.label(item) == "Video · How X works"
     item.series = {"parent": 1, "part": 2, "of": 4, "start": 0, "end": 1, "title": ""}
     assert series.label(item) == "Part 2 of 4 · How X works"
-    assert series.credit(item) == (
-        "“How X works” by Chan on YouTube: https://youtu.be/zjkBMFhNj_g")
     item.extracted = {}
-    assert series.label(item) == series.credit(item) == ""
-
-
-async def test_hashtags_in_a_title_do_not_reach_the_caption(db):
-    """Instagram refuses a caption over its tag limit, and only at publish."""
-    from pipeline.stages.compose import MAX_HASHTAGS, build_caption
-
-    item = await stored(db)
-    item.extracted["video"].update(title="Agent in 60s #shorts #ai  #coding", channel="Dev #1")
-    credit = series.credit(item)
-    assert "“Agent in 60s shorts ai coding” by Dev 1" in credit
-    once = build_caption("Hi.", ["a", "b", "c", "d", "e", "f"], credit)
-    assert once.count("#") == MAX_HASHTAGS
-    assert build_caption(once, [], credit).count("Source:") == 1
+    assert series.label(item) == ""
 
 
 async def test_every_part_keeps_the_operators_photo_from_retention(db, fake_llm, settings):

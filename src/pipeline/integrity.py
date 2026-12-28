@@ -92,6 +92,24 @@ def absence_claims(text: str) -> list[str]:
     return found
 
 
+#: A post made from a video that talks about the video instead of its subject. "the video
+#: model" or "make a video" is a subject, so a noun alone is never enough.
+_SOURCE = r"(?:video|explainer|episode|tutorial|clip|talk|transcript|speaker|narrator|presenter)"
+_SOURCE_MENTION = re.compile(
+    r"\b(?:the|this) (?:speaker|narrator|presenter|transcript)\b"
+    rf"|\b(?:in|from|by|per|to|throughout) (?:the|this) {_SOURCE}\b(?! (?:model|generat|edit|app|tool))"
+    rf"|\b(?:the|this) {_SOURCE} (?:also |then |even )?(?:says?|said|explains?|covers?|shows?|"
+    r"breaks?|walks?|describes?|argues?|claims?|uses?|discusses|mentions?|gives?|notes?|"
+    r"points?|goes|looks?|dives?|teaches|compares?|starts?|ends?|will)\b",
+    re.I)
+
+
+def source_mentions(texts: list[str]) -> list[str]:
+    """The lines that speak of the video a post was made from (user 2026-12-28:
+    readers get the details, never "the video explains")."""
+    return [t for t in texts if _SOURCE_MENTION.search(t)]
+
+
 def unsupported_absence(deck_text: str, notes: list[dict]) -> list[str]:
     """Absence claims the research does not actually support.
 

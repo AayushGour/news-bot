@@ -3289,12 +3289,33 @@ async def test_a_video_deck_is_told_to_keep_order_and_name_its_part(fake_llm):
     assert "same order" in prompt and "Part " not in prompt
 
 
-async def test_the_video_is_credited_whatever_the_model_writes(fake_llm):
+async def test_a_video_post_does_not_name_its_source(fake_llm):
+    """User 2026-12-28: readers get the details, never "the video explains"."""
     fake_llm.queue(_doc(caption="A caption.", hashtags=["ai"]))
     caption = (await compose(_video_item(), fake_llm))["caption"]
-    assert caption.startswith("Part 2 of 4\n\nA caption.")
-    assert "“How X works” by Chan" in caption and "https://youtu.be/zjkBMFhNj_g" in caption
-    assert caption.endswith("#ai")
+    assert caption == "Part 2 of 4\n\nA caption.\n\n#ai"
+    assert "never mention" in fake_llm.calls[0].user
+
+
+async def test_a_deck_that_talks_about_the_video_is_written_again(fake_llm):
+    fake_llm.queue(_doc(caption="The video breaks down how attention works."))
+    fake_llm.queue(_doc(caption="Attention scores every word."))
+    out = await compose(_video_item(), fake_llm)
+    assert out["caption"].startswith("Part 2 of 4\n\nAttention scores every word.")
+    assert "The video breaks down" in fake_llm.calls[1].user
+
+    # Asked once more, not for ever: the operator still sees the preview.
+    fake_llm.queue(_doc(caption="The video says hi."))
+    fake_llm.queue(_doc(caption="The video says hi again."))
+    before = len(fake_llm.calls)
+    assert "hi again" in (await compose(_video_item(), fake_llm))["caption"]
+    assert len(fake_llm.calls) == before + 2
+
+
+async def test_a_news_deck_may_mention_a_video(fake_llm):
+    fake_llm.queue(_doc(caption="The video shows the crash."))
+    await compose(_item(), fake_llm)
+    assert len(fake_llm.calls) == 1
 
 
 def test_a_rewritten_caption_does_not_stack_part_or_credit():
@@ -3305,5 +3326,5 @@ def test_a_rewritten_caption_does_not_stack_part_or_credit():
 async def test_a_news_deck_gets_no_video_instructions(fake_llm):
     fake_llm.queue(_doc())
     out = await compose(_item(), fake_llm)
-    assert "made from one video" not in fake_llm.calls[0].user
+    assert "teaches a subject" not in fake_llm.calls[0].user
     assert "Part " not in out["caption"]

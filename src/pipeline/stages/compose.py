@@ -41,7 +41,7 @@ from ..rich_text import (
     migrate_slide,
 )
 from ..coverage import unaddressed
-from ..integrity import HEADLINE_COUNT_RE, check_deck, headline_counts
+from ..integrity import HEADLINE_COUNT_RE, check_deck, headline_counts, source_mentions
 from ..errors import Retryable
 from ..models import Item, Status
 from .. import series
@@ -778,8 +778,7 @@ async def compose(item: Item, llm, settings=None) -> dict:
             + "\n".join(source_urls[:MAX_PROMPT_SOURCE_URLS])
         )
 
-    credit = series.credit(item) or (
-        getattr(settings, "source_credit", "") if settings else "")
+    credit = getattr(settings, "source_credit", "") if settings else ""
     if credit and item.source != "dm":
         parts.append(f"Credit this source channel in the caption: {credit}")
 
@@ -845,11 +844,25 @@ async def compose(item: Item, llm, settings=None) -> dict:
     if item.intent == "video":
         part = series.part_label(item)
         parts.append(
-            "DECK SHAPE — this deck is made from one video.\n"
+            "DECK SHAPE — this deck teaches a subject. It is not news and not a review.\n"
+            "- The reader wants the knowledge, not where it came from: never mention a "
+            "video, speaker, episode or transcript, on a slide or in the caption.\n"
             "- Explain things in the same order as the brief. Do not regroup or rank.\n"
-            "- Word opinions, predictions and disputed figures as the video's or the "
-            "speaker's, never as settled fact.\n"
-            "- Use the screenshots from the video on the slides they belong to."
+            "- One idea per slide, understandable on its own: say what it is, how or why "
+            "it works, and the brief's own example or number for it. Two ideas in one "
+            "headline means two slides.\n"
+            "- Bullets are full thoughts that add something. Never restate the headline or "
+            "an earlier slide, and explain a technical term where it first appears.\n"
+            "- Pick the slide type by the material: a process is \"flow\", old way against "
+            "new way is \"compare\", terms and what they mean is \"facts\", figures that "
+            "grow or differ are \"chart\" or \"kpi\", the rest is \"point\".\n"
+            "- The hook promises what the reader will understand or be able to do. The "
+            "takeaway is the one thing to remember or try.\n"
+            "- Where the brief says \"as of\" a date, or words something as one view or an "
+            "estimate, the slide and caption say so too. Never invent who holds a view "
+            "(\"researchers say\").\n"
+            "- Put each screenshot on the slide whose idea it shows; its caption says what "
+            "the picture shows."
             + (f"\n- This is {part}. Say \"{part}\" in the hook slide's \"sub\", not in its "
                "headline. Cover only what this part's brief covers." if part else "")
         )
@@ -923,6 +936,24 @@ async def compose(item: Item, llm, settings=None) -> dict:
             SYSTEM, "\n\n".join(retry), **_deck_schemas(), temperature=0.6,
         )
         slides = normalise_slides(doc.get("slides") or [], images)
+
+    if item.intent == "video":
+        about = source_mentions(_all_text(slides, doc))
+        if about:
+            log.info("item %s: %d line(s) talk about the video; recomposing", item.id, len(about))
+            again = parts + [
+                "REVISION REQUESTED — these lines talk about the source instead of the "
+                "subject. State the fact itself, or drop the line:\n"
+                + "\n".join(f"  - {t}" for t in about)
+                + override
+            ]
+            doc = await llm.good(
+                SYSTEM, "\n\n".join(again), **_deck_schemas(), temperature=0.4,
+            )
+            slides = normalise_slides(doc.get("slides") or [], images)
+            about = source_mentions(_all_text(slides, doc))
+            if about:
+                log.warning("item %s still talks about the video: %s", item.id, about)
 
     # A prompt is a request; this is the check. Presenting our own failure to
     # find something as evidence it does not exist is the one error here that
@@ -2006,6 +2037,12 @@ def _deck_text(slides: list[dict]) -> list[str]:
             body = "; ".join(f"{r[0]}: {r[1]}" for r in slide["rows"] if len(r) > 1)
         out.append(f"{slide.get('headline','')} — {body}".strip(" —"))
     return out
+
+
+def _all_text(slides: list[dict], doc: dict) -> list[str]:
+    """Every line a reader sees: the slides' fields, then the caption's paragraphs."""
+    claims = enumerate_claims(slides, "")
+    return [*(c["text"] for c in claims), *str(doc.get("caption", "")).splitlines()]
 
 
 def ensure_links_slide(slides: list[dict], notes: list[dict]) -> list[dict]:

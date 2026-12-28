@@ -314,6 +314,8 @@ async def render(item: Item, settings, db=None, out_dir: Path | None = None) -> 
     # One handle, set once, wins over whatever each theme file carries.
     if getattr(settings, "handle", ""):
         theme["handle"] = settings.handle
+    if item.intent == "video":  # it teaches a subject; "AI NEWS" would be wrong
+        theme["kickers"] = {**theme["kickers"], "hook": "EXPLAINED"}
     log.info("item %s rendering with theme %r", item.id, theme.get("name", "default"))
     html = build_html(slides, Path(settings.template_dir), theme, Path(settings.media_dir))
 

@@ -128,6 +128,7 @@ async def _extract_video(item: Item, vid: str, settings) -> dict:
         "title": str(meta.get("title") or "").strip(),
         "channel": str(meta.get("channel") or meta.get("uploader") or "").strip(),
         "duration": duration,
+        "published": str(meta.get("upload_date") or ""),  # YYYYMMDD
         "language": youtube.spoken_language(meta),
         "caption_source": source,
         "chapters": [{"t": c.get("start_time") or 0, "title": str(c.get("title") or "")}

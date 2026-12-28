@@ -60,23 +60,28 @@ Do not describe the items one by one — each gets its own slide. Do not invent
 items or claim a count you were not given."""
 
 
-VIDEO_SYSTEM = """You are a fact-focused editor preparing an Instagram carousel that
-explains what a video says.
+VIDEO_SYSTEM = """You are a fact-focused editor writing the brief for an Instagram
+carousel that teaches a subject.
 
-Turn the notes into one factual brief. The notes are in the order the video explains
-things.
+The notes were taken from a video, in the order it explains things. Write about the
+subject itself, as an article would.
 
 Rules:
-- Keep that order. Do not regroup, rank or open with the conclusion.
+- Keep the order of the notes. Do not regroup, rank or open with the conclusion.
 - Use only what the notes support, and cover every note.
-- These are the speaker's claims, not established facts. Attribute opinions, predictions
-  and disputed figures to the speaker or the video.
+- Never mention the video, its title, the speaker or the transcript. Write "Attention
+  scores every word", not "The video says attention scores every word".
+- A note marked "One view" must not read as settled fact: "one way to see it is...", "a
+  common estimate is...". A note marked "As of <date>" keeps that date in its sentence.
+- Name the person or company behind a claim only when the notes do. Never invent one
+  ("researchers say", "experts call it").
+- Keep each worked example whole, with its numbers, and say what each number means.
 - A note whose source is not the video is outside information: say where it comes from.
-- Prefer specifics: numbers, names, steps, the examples used.
+- Prefer specifics: numbers, names, steps.
 - 500 words of prose maximum. No preamble, no headings, no bullet points."""
 
-#: As SYNTHESIZE_RESERVED_TOKENS below, for the longer video brief: 1000 (scaffold) + 4096
-#: (raw_text) + 100 (labels) + 500 words * 6 (completion) = 8196 chars, 4098 tokens.
+#: As SYNTHESIZE_RESERVED_TOKENS below, for the longer video brief: 1100 (scaffold) + 4096
+#: (raw_text) + 100 (labels) + 500 words * 6 (completion) = 8296 chars, 4148 tokens.
 VIDEO_RESERVED_TOKENS = 4352
 
 

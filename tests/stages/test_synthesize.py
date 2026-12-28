@@ -433,3 +433,4 @@ async def test_a_video_brief_keeps_the_order_of_its_notes(fake_llm, settings):
     assert out["brief"] == "the brief"
     assert fake_llm.calls[0].system == VIDEO_SYSTEM
     assert "order" in VIDEO_SYSTEM and "500 words" in VIDEO_SYSTEM
+    assert "Never mention the video" in VIDEO_SYSTEM

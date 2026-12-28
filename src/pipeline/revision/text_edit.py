@@ -430,7 +430,7 @@ async def rewrite_caption(
     llm, item, action: Action, material: str, credit: str = "", note: str = "", settings=None,
 ) -> tuple[str | None, Outcome]:
     """Rewrite the caption. ``credit`` is the source credit compose appends
-    (the video's, or ``settings.source_credit`` for a non-DM item); ``build_caption`` re-applies it
+    (``settings.source_credit`` for a non-DM item); ``build_caption`` re-applies it
     and the hashtag cap exactly as a first compose does."""
     old = item.caption or ""
     user = _prompt("caption", old, action, material, SYSTEM_CAPTION, CAPTION_SCHEMA, settings)

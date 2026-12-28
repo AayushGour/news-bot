@@ -33,7 +33,8 @@ is set up (see setup.md): the post, the page it shares and its top comments.
 Without one, only the post title from the link is used.
 
 **A YouTube link** becomes a post about the video, in the order the video explains
-things, with a couple of screenshots and a credit in the caption:
+things, with a couple of screenshots. The post teaches the subject and does not name
+the video or its channel; the preview tells you which video it came from:
 
 - Up to 12 minutes: one carousel. Longer: a series of up to 6 parts of roughly
   10-15 minutes each, cut at chapters or topic changes. Each part is previewed

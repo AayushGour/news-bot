@@ -215,6 +215,24 @@ async def test_render_without_slides_is_retryable(settings, tmp_path):
         await render(_item([]), _settings(settings, tmp_path))
 
 
+async def test_a_video_post_is_not_labelled_news(settings, tmp_path, monkeypatch):
+    from pipeline.stages import render as module
+
+    seen = []
+    monkeypatch.setattr(module, "build_html", lambda slides, tpl, theme, media: seen.append(theme) or "")
+
+    async def worker(*a, **k):
+        return {"paths": ["x.png"]}
+
+    monkeypatch.setattr(module, "_run_worker", worker)
+    slides = [{"type": "hook", "headline": "H", "sub": "S"}]
+    for intent in ("video", None):
+        item = _item(slides)
+        item.intent = intent
+        await render(item, _settings(settings, tmp_path))
+    assert [t["kickers"]["hook"] for t in seen] == ["EXPLAINED", "AI NEWS"]
+
+
 async def test_overflowing_slide_raises_recompose_with_its_index(settings, tmp_path):
     """Spec §7.6: the guard is the real enforcement, because the model ignores
     the character limits it is given."""

@@ -190,7 +190,7 @@ def tube(monkeypatch):
     from pipeline import youtube
 
     async def info(vid):
-        return {"title": "How X works", "channel": "Chan", "duration": 100, "language": "en",
+        return {"title": "How X works", "channel": "Chan", "duration": 100, "language": "en", "upload_date": "20231122",
                 "chapters": [{"start_time": 0.0, "title": "Intro"}]}
 
     async def captions(vid, meta, folder):
@@ -216,6 +216,7 @@ async def test_dm_video_fills_extracted_video_and_is_not_fetched_as_a_page(
                          settings))["extracted"]
     video = out["video"]
     assert (video["id"], video["title"], video["channel"]) == (VID, "How X works", "Chan")
+    assert video["published"] == "20231122"
     assert video["caption_source"] == "human" and len(video["segments"]) == 2
     assert video["chapters"] == [{"t": 0.0, "title": "Intro"}]
     assert [u["url"] for u in out["url_texts"]] == ["https://a.example/x"]

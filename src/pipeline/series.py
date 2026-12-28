@@ -23,7 +23,7 @@ SINGLE_MAX_S = 12 * 60
 #: Aimed-at length of a part: 10-15 minutes of talk fills one carousel.
 PART_S = 750
 MAX_PARTS = 6
-#: Title characters shown in a preview line or a caption credit.
+#: Title characters shown in a preview line.
 MAX_TITLE_CHARS = 100
 
 PLAN_SCHEMA = {
@@ -164,13 +164,8 @@ def _valid_topics(raw: Any, video: dict) -> list[dict]:
 # ------------------------------------------------------------- what readers see
 
 
-def _plain(text: str) -> str:
-    """Without "#": a tag in a title would count against Instagram's limit per caption."""
-    return " ".join(text.replace("#", "").split())
-
-
 def _title(video: dict) -> str:
-    title = _plain(video.get("title") or "") or "YouTube video"
+    title = " ".join((video.get("title") or "").split()) or "YouTube video"
     return title if len(title) <= MAX_TITLE_CHARS else title[:MAX_TITLE_CHARS - 1].rstrip() + "…"
 
 
@@ -183,12 +178,3 @@ def label(item: Item) -> str:
     """One line naming the video (and part) an item came from, or ""."""
     video = (item.extracted or {}).get("video")
     return f"{part_label(item) or 'Video'} · {_title(video)}" if video else ""
-
-
-def credit(item: Item) -> str:
-    """The caption's credit for a video item, or ""."""
-    video = (item.extracted or {}).get("video")
-    if not video:
-        return ""
-    by = f" by {_plain(video['channel'])}" if video.get("channel") else ""
-    return f"“{_title(video)}”{by} on YouTube: https://youtu.be/{video['id']}"

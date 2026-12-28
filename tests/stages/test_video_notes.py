@@ -48,6 +48,27 @@ def _picture(path, pattern):
 RATED = {"transcript": "slide text", "description": "a slide", "usable": "hero", "why": "clear"}
 
 
+async def test_a_view_or_an_ageing_claim_is_marked(fake_llm, fake_http, settings):
+    """Nothing names the video any more, so its 2023 opinions must not read as facts."""
+    kinds = ("dated", "fact", "view")
+    fake_llm.queue(_reply([{**p, "kind": k} for p, k in zip(GOOD, kinds)]))
+    item = _item()
+    item.extracted["video"]["published"] = "20231122"
+    out = await vn.video_notes(item, fake_llm, fake_http, settings)
+    assert [n["detail"] for n in out["research"]] == [
+        "d1", "(One view, not settled fact.) d2", "(As of November 2023.) d3"]
+
+    # The model called this one a fact; its own words say otherwise.
+    fake_llm.queue(_reply([{**p, "kind": "fact", "claim": "Current models cannot plan"} for p in GOOD]))
+    out = await vn.video_notes(item, fake_llm, fake_http, settings)
+    assert out["research"][0]["detail"] == "(As of November 2023.) d1"
+
+    # A video stored before the date was kept has none to give.
+    fake_llm.queue(_reply([{**p, "kind": "dated"} for p in GOOD]))
+    out = await vn.video_notes(_item(), fake_llm, fake_http, settings)
+    assert out["research"][0]["detail"] == "d1"
+
+
 async def test_notes_follow_the_video_not_the_reply(fake_llm, fake_http, settings):
     fake_llm.queue(_reply())
     out = await vn.video_notes(_item(), fake_llm, fake_http, settings)

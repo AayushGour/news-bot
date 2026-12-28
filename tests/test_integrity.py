@@ -20,6 +20,7 @@ import pytest
 from hypothesis import given, strategies as st
 
 from pipeline.integrity import (
+    source_mentions,
     absence_claims,
     check_deck,
     headline_count_slides,
@@ -1136,3 +1137,31 @@ def test_typed_numbers_in_classes_and_numbers_in_unchanged():
     t = typed_numbers_in("65% 3.2x $65B 7 three")
     assert {(65.0, "pct"), (3.2, "x"), (65e9, "mag"), (7.0, "num"), (3.0, "word")} <= t
     assert numbers_in("$65B") == {65.0, 65e9}
+
+
+# ------------------------------------------------------------ source mentions
+
+
+@pytest.mark.parametrize("text", [
+    "The video breaks down how attention works.",
+    "The T in ChatGPT. The video covers query, key and value.",
+    "Key numbers from the explainer: 71%.",
+    "As the speaker puts it, scale wins.",
+    "In this video you learn three tips.",
+    "According to the transcript, it costs $5.",
+    "This episode walks through RAG.",
+])
+def test_a_line_about_the_video_is_found(text):
+    assert source_mentions([text]) == [text]
+
+
+@pytest.mark.parametrize("text", [
+    "Save this explainer",
+    "Sora makes video from a text prompt.",
+    "The video model has 12B parameters.",
+    "Attention gives every word a score.",
+    "Smart speakers use wake words.",
+    "Upload the video and wait for the render.",
+])
+def test_a_line_about_the_subject_is_not(text):
+    assert source_mentions([text]) == []

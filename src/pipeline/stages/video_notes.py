@@ -9,7 +9,9 @@ the same shape as every other research note.
 from __future__ import annotations
 
 import logging
+import re
 import unicodedata
+from datetime import datetime
 from difflib import SequenceMatcher
 from typing import Any
 
@@ -52,8 +54,9 @@ SCHEMA = {
                     "detail": {"type": "string"},
                     "quote": {"type": "string"},
                     "on_screen": {"type": "boolean"},
+                    "kind": {"type": "string", "enum": ["fact", "view", "dated"]},
                 },
-                "required": ["t", "claim", "detail", "quote", "on_screen"],
+                "required": ["t", "claim", "detail", "quote", "on_screen", "kind"],
             },
         },
         "needs_web": {"type": "boolean"},
@@ -66,23 +69,28 @@ SYSTEM = f"""You take notes on a video for a publisher making an Instagram carou
 You get the TRANSCRIPT, one line per stretch of speech, each starting with its time in
 seconds like [754]. You may also get a REQUEST from the operator.
 
-Return "points": the 6 to {MAX_POINTS} things a viewer should come away with, in the order
+Return "points": the 6 to {MAX_POINTS} things worth knowing about the subject, in the order
 the video explains them. With a REQUEST, return only the points that answer it.
 
 For each point:
 - "t": the time in seconds, copied from the line where it is said.
-- "claim": the point in one plain sentence, in English.
+- "claim": the point in one plain sentence, in English. State the fact itself: "Attention
+  scores every word", never "The video explains attention".
 - "detail": the specifics behind it from the transcript - numbers, names, steps, the
   example used, the reason given. 1-3 sentences, in English.
 - "quote": 6 to 20 consecutive words copied exactly from the transcript, in its own
   language, that show the point is really made. Do not tidy the quote up.
 - "on_screen": true when the speaker is showing something at that moment (a slide, a
   demo, a chart, code).
+- "kind": "view" for an opinion, prediction, metaphor or recommendation that others could
+  dispute; "dated" for a claim about how things stand now that may change (what current
+  models can or cannot do, prices, rankings, "the best", "the latest"); otherwise "fact".
 
 Use only what the transcript says. Automatic captions mishear names and terms: when a word
 is clearly a misheard name, use the correct spelling in "claim" and "detail", or leave the
 name out if you are not sure of it. Skip
-greetings, sponsor messages and requests to subscribe.
+greetings, sponsor messages, requests to subscribe, quizzes, recaps, and lines that only
+announce what comes next.
 
 "needs_web": true only when the REQUEST asks for information from outside the video, such
 as other sources, a fact check or recent news.
@@ -155,11 +163,27 @@ async def _add_web(out: dict, item: Item, llm: Any, http: Any, settings: Any) ->
         out["extracted"] = web["extracted"]
 
 
+#: Words that tie a claim to the day it was said. The model tags only some of these.
+_AGEING = re.compile(r"\b(?:current(?:ly)?|today(?:'s)?|nowadays|right now|so far|as of now|"
+                     r"no signs?|latest|newest|state of the art)\b", re.I)
+
+
+def _caveat(point: dict, video: dict) -> str:
+    """What keeps a view, or a claim that ages, from being printed as plain fact. The
+    writers never name the video, so the words have to carry it."""
+    if point["kind"] == "view":
+        return "(One view, not settled fact.) "
+    ageing = point["kind"] == "dated" or _AGEING.search(f"{point['claim']} {point['detail']}")
+    if ageing and video.get("published"):
+        return f"(As of {datetime.strptime(video['published'], '%Y%m%d'):%B %Y}.) "
+    return ""
+
+
 def _note(point: dict, video: dict, request: str) -> dict:
     return {
         "question": request or video["title"],
         "claim": point["claim"],
-        "detail": point["detail"],
+        "detail": _caveat(point, video) + point["detail"],
         "confidence": "high",
         "sources": [youtube.watch_url(video["id"], point["t"])],
         "t": point["t"],
@@ -227,7 +251,8 @@ def _spoken_points(raw: Any, segments: list[dict]) -> list[dict]:
         out.append({"t": at, "claim": str(point["claim"]).strip(),
                     "detail": str(point.get("detail") or "").strip(),
                     "quote": str(point["quote"]).strip(),
-                    "on_screen": point.get("on_screen") is True})
+                    "on_screen": point.get("on_screen") is True,
+                    "kind": str(point.get("kind") or "")})
     return sorted(out, key=lambda p: p["t"])[:MAX_POINTS]
 
 
