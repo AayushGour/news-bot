@@ -11,11 +11,12 @@ registered in :func:`~pipeline.approval.bot.register_approval`).
 from __future__ import annotations
 
 import logging
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Awaitable
 
 from ..db import Database
-from ..models import Status
+from ..models import Item
 from ..limits import TELEGRAM_CAPTION_LIMIT, TELEGRAM_TEXT_LIMIT  # noqa: F401  (re-exported)
 
 log = logging.getLogger(__name__)
@@ -93,9 +94,11 @@ MENU = (
     ("templates", "Manage slide templates (preview, edit, hide)"),
     ("newtemplate", "Make a template from screenshots or words"),
     ("help", "What I can do"),
+    ("again", "Post something I already published: /again and the link"),
     ("post", "Answer my question: post with what I have"),
     ("drop", "Answer my question: drop the item"),
 )
+AGAIN = "/again"
 CHANNELS, ADD_CHANNEL = "/channels", "/addchannel"
 TEMPLATES, NEW_TEMPLATE = "/templates", "/newtemplate"
 
@@ -108,6 +111,7 @@ NOTHING_WAITING = "Nothing is waiting on a question right now."
 COMMANDS = {
     "/post": NOTHING_WAITING,
     "/drop": NOTHING_WAITING,
+    AGAIN: "Send /again followed by the link or text, and I'll make a new post from it.",
     "/start": (
         "Ready. Send me text, a link, or an image and I'll research it and "
         "build a carousel.\n\n"
@@ -142,9 +146,9 @@ SPLIT_MARGIN_CHARS = 300
 
 COPY_OF = (
     "I already have this one: item {id} ({status}), so I'm not starting it again. "
-    "/status shows where it is."
+    "/status shows where it is.\n\n"
+    "To make a new post anyway, send /again followed by the link or text."
 )
-RETRYABLE_BY_RESENDING = (Status.DROPPED, Status.FAILED, Status.REJECTED)
 
 CONTINUED = "Got the rest of that — researching it together."
 
@@ -175,6 +179,14 @@ def command_reply(text: str) -> str | None:
     return COMMANDS.get(word, "Unknown command. /help for what I can do.")
 
 
+def describe(item: Item) -> str:
+    """"published 16 Dec 2026", or the status in words."""
+    words = str(item.status).replace("_", " ")
+    if not item.published_at:
+        return words
+    return f"{words} {datetime.fromisoformat(item.published_at):%d %b %Y}"
+
+
 async def handle_dm(
     message: Any,
     db: Database,
@@ -184,6 +196,11 @@ async def handle_dm(
 ) -> int | None:
     """Turn an operator DM into an ``ingested`` item. Returns its id, or None."""
     text = message_text(message)
+
+    # "/again <request>": the operator knows it is a repeat and wants it.
+    again = command_word(text) == AGAIN and len(text.split()) > 1
+    if again:
+        text = text.split(maxsplit=1)[1].strip()
 
     # Commands are instructions to the bot, not material to publish.
     canned = command_reply(text)
@@ -231,7 +248,7 @@ async def handle_dm(
     # Telegram delivers a message over 4096 characters as several; only a
     # previous fragment cut at a ceiling can have more coming. Anything else
     # is a new request, however soon it follows.
-    if not media_paths:
+    if not media_paths and not again:
         previous = await db.continuable_dm(chat_id, CONTINUATION_WINDOW_S)
         if previous is not None:
             # False if the item moved on (e.g. to research) since we looked.
@@ -242,12 +259,12 @@ async def handle_dm(
                          len(text), previous.id)
                 return previous.id
 
-    # A repost of something already in hand. A copy of a dropped, failed or rejected
-    # item is not: sending it again means "try again".
-    copy = await db.recent_copy(text, ignore=RETRYABLE_BY_RESENDING)
+    # A source already used, or on its way. A copy of a dropped, failed or rejected item
+    # is not one: sending it again means "try again".
+    copy = None if again else await db.already_have(text)
     if copy is not None:
         if reply:
-            await reply(COPY_OF.format(id=copy.id, status=str(copy.status).replace("_", " ")))
+            await reply(COPY_OF.format(id=copy.id, status=describe(copy)))
         return None
 
     item_id = await db.insert_item(

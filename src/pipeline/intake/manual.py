@@ -11,6 +11,7 @@ from __future__ import annotations
 import logging
 
 from ..db import Database
+from ..models import Item
 
 log = logging.getLogger(__name__)
 
@@ -29,6 +30,14 @@ class TooThin(ValueError):
     """The request has nothing in it worth researching."""
 
 
+class AlreadyHave(ValueError):
+    """The request repeats an item that is published or on its way."""
+
+    def __init__(self, item: Item) -> None:
+        super().__init__(f"item {item.id} already covers this")
+        self.item = item
+
+
 async def queue_request(
     db: Database, settings, text: str, source: str = "dm",
 ) -> int:
@@ -43,6 +52,9 @@ async def queue_request(
     text = (text or "").strip()
     if len(text) < MIN_REQUEST_CHARS:
         raise TooThin(TOO_THIN)
+
+    if copy := await db.already_have(text):
+        raise AlreadyHave(copy)
 
     row = await db.conn.execute_fetchall(
         "SELECT MIN(source_msg_id) AS lowest FROM items WHERE source_msg_id < 0"

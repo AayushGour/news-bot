@@ -12,9 +12,10 @@ import re
 import time
 from pathlib import Path
 from typing import Any
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, parse_qsl, urlparse, urlsplit
 from xml.etree import ElementTree
 
+from . import youtube
 from .errors import EnginesBlocked, Retryforever
 from .faults import search_alerts
 from .safe_download import (
@@ -70,6 +71,35 @@ def extract_urls(text: str) -> list[str]:
         url = raw.rstrip(".,;:!?")
         if url not in found:
             found.append(url)
+    return found
+
+
+#: Added by whoever shared the link; the page is the same without them.
+_TRACKING_PARAM = re.compile(r"utm_\w+|fbclid|gclid|igshid|si|ref_src")
+#: A channel signs every post with its own link, so it identifies no story.
+_SIGNATURE_HOSTS = {"t.me", "telegram.me"}
+
+
+def source_links(text: str) -> set[str]:
+    """The links in ``text`` that identify a source, spelled one way each.
+
+    A bare homepage and a Telegram link are left out: unrelated posts share them.
+    """
+    found = set()
+    for url in extract_urls(text):
+        if vid := youtube.video_id(url):
+            found.add(f"youtube:{vid}")
+            continue
+        try:
+            parts = urlsplit(url)
+            host = (parts.hostname or "").removeprefix("www.")
+        except ValueError:
+            continue
+        path = parts.path.rstrip("/")
+        query = "&".join(f"{k}={v}" for k, v in parse_qsl(parts.query)
+                         if not _TRACKING_PARAM.fullmatch(k))
+        if host not in _SIGNATURE_HOSTS and (path or query):
+            found.add(f"{host}{path}?{query}")
     return found
 
 

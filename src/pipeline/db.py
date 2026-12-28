@@ -18,6 +18,7 @@ import aiosqlite
 
 from .lease import host_fence
 from .models import Item, Status
+from .search import source_links
 from .storage import require_local_fs
 
 SCHEMA = """
@@ -205,6 +206,9 @@ _MD_LINK = re.compile(r"\[([^\]]*)\]\([^)\s]*\)")
 
 #: Text shorter than this is too generic to call a copy of anything.
 MIN_COPY_CHARS = 40
+
+#: Sending one of these again means "try again", not "make a second one".
+RETRYABLE_BY_RESENDING = (Status.DROPPED, Status.FAILED, Status.REJECTED)
 
 
 def text_hash(text: str) -> str:
@@ -693,7 +697,8 @@ class Database:
         self, text: str, hours: int = 48, exclude_id: int | None = None,
         ignore: tuple[Status, ...] = (),
     ) -> Item | None:
-        """The newest item with equivalent text from the last ``hours``, or None.
+        """The newest item with equivalent text, from the last ``hours`` or published
+        at any time, or None.
 
         ``exclude_id`` must be passed when checking an item that is already
         stored, otherwise it matches its own row and every item looks like a
@@ -704,11 +709,35 @@ class Database:
         cutoff = (datetime.now(timezone.utc) - timedelta(hours=hours)).isoformat()
         skip = [str(s) for s in ignore]
         rows = await self.conn.execute_fetchall(
-            "SELECT * FROM items WHERE text_hash=? AND created_at>=? AND id IS NOT ?"
+            "SELECT * FROM items WHERE text_hash=? AND (created_at>=? OR status='published')"
+            " AND id IS NOT ?"
             f" AND status NOT IN ({','.join('?' * len(skip))}) ORDER BY id DESC LIMIT 1",
             (text_hash(text), cutoff, exclude_id, *skip),
         )
         return self._to_item(rows[0]) if rows else None
+
+    async def already_have(self, text: str) -> Item | None:
+        """The item a request would repeat: the same text, or a source already used.
+
+        Every link in ``text`` has to be in that item, however long ago it was; one new
+        link makes it a new request. Links are compared here, not in SQL, because the
+        same page is written many ways (about 0.2s for 1,000 items on the phone).
+        """
+        if copy := await self.recent_copy(text, ignore=RETRYABLE_BY_RESENDING):
+            return copy
+        links = source_links(text)
+        if not links:
+            return None
+        rows = await self.conn.execute_fetchall(
+            "SELECT id, raw_text FROM items WHERE raw_text LIKE '%http%'"
+            f" AND status NOT IN ({','.join('?' * len(RETRYABLE_BY_RESENDING))})"
+            " ORDER BY status='published' DESC, id DESC",
+            [str(s) for s in RETRYABLE_BY_RESENDING],
+        )
+        for row in rows:
+            if links <= source_links(row["raw_text"]):
+                return await self.get_item(row["id"])
+        return None
 
     async def max_source_msg_id(self, chat_id: int) -> int:
         rows = await self.conn.execute_fetchall(

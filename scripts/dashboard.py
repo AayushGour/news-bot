@@ -57,7 +57,7 @@ from pipeline import web_auth  # noqa: E402
 from pipeline.config import IG_MIN_PUBLISH_GAP_S, Settings  # noqa: E402
 from pipeline.db import Database  # noqa: E402
 from pipeline.lease import run_host_script  # noqa: E402
-from pipeline.intake.manual import TOO_THIN, TooThin, queue_request  # noqa: E402
+from pipeline.intake.manual import TOO_THIN, AlreadyHave, TooThin, queue_request  # noqa: E402
 from pipeline.models import TERMINAL, Status  # noqa: E402
 from pipeline.requeue import TARGETS, requeue  # noqa: E402
 from pipeline.revision import copy as rcopy  # noqa: E402
@@ -187,6 +187,7 @@ NOTICES: dict[str, tuple[str, str]] = {
     "saved": ("ok", "Saved."),
     "sent": ("ok", "Sent."),
     "queued": ("ok", "Queued - the pipeline will pick it up."),
+    "have": ("err", "Not queued - this item already covers that source."),
     "moved": ("ok", "Run order updated."),
     # UX-6: one code per verb the item/list/queue forms post. Words are ours; the query only
     # ever carries the code.
@@ -1881,6 +1882,8 @@ async def new(request: web.Request) -> web.Response:
         # the same rule the bot applies, worded the same way.
         raise web.HTTPFound(
             f"{ITEMS_HREF}?thin={THIN_FLAG}&draft={quote(str(form.get('text') or '')[:DRAFT_MAX])}")
+    except AlreadyHave as repeat:
+        raise redirect_with_notice(f"/item/{repeat.item.id}", "have")
 
     raise redirect_with_notice(f"/item/{item_id}", "queued")
 

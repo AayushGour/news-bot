@@ -59,11 +59,14 @@ limit (4096 characters, or 1024 for a caption) is joined with the next text
 message sent within two minutes, and the bot says *"Got the rest of that —
 researching it together."*
 
-**Copies are caught.** A DM that repeats a post from the last 48 hours (the
-same text, give or take case, spacing, punctuation and how links are written —
-a channel post forwarded to the bot counts) is not started again: the bot names
-the item it already has. Resending something that was dropped, failed or
-rejected is a retry, and goes through. Channel reposts are dropped at triage.
+**Copies are caught.** A DM whose links were all used by one earlier item is not
+started again, however long ago that was and whatever text is around the links.
+Nor is one with the same text as a published post, or as any item from the last
+48 hours. The bot names the item it already has. To make a new post anyway, send
+`/again` followed by the link or text. Homepages and `t.me` links do not count as
+a source. Resending something that was dropped, failed or rejected is a retry,
+and goes through. The dashboard's `New post` applies the same rule. Channel
+reposts are dropped at triage, by text only.
 
 **Dashboard** — `New post` on the index, for the same thing without Telegram.
 

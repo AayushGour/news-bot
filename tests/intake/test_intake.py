@@ -8,6 +8,7 @@ import asyncio
 import dataclasses
 import shutil
 import subprocess
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -678,6 +679,68 @@ async def test_resending_a_stopped_item_tries_again(db, settings, status):
     await db.transition(original, status)
     got = await handle_dm(_message(text=STORY, message_id=2), db, settings)
     assert got is not None and got != original
+
+
+async def _published(db, text, days_ago=30, source="channel"):
+    i = await db.insert_item(source=source, source_chat_id=-100, source_msg_id=9, raw_text=text)
+    await db.transition(i, Status.PUBLISHED, {"published_at": "2026-12-16T18:00:00+00:00"})
+    old = (datetime.now(timezone.utc) - timedelta(days=days_ago)).isoformat()
+    await db.conn.execute("UPDATE items SET created_at=? WHERE id=?", (old, i))
+    await db.conn.commit()
+    return i
+
+
+@pytest.mark.parametrize("before,sent", [
+    # Items 1540/1548: other words, same article.
+    ("**Hackers stole $7.4B** [read](https://techcrunch.com/2026/12/16/a-story/) t.me/x",
+     "North Korean hackers\n\nSource:\nhttps://www.techcrunch.com/2026/12/16/a-story?utm_source=rss#top"),
+    # Too short for the text check, and written three ways.
+    ("https://youtu.be/hwP7WQkmECE", "https://www.youtube.com/watch?v=hwP7WQkmECE&t=5s"),
+    ("https://youtu.be/hwP7WQkmECE", "what does he say about merging? https://youtu.be/hwP7WQkmECE?si=ab"),
+    # No link: the same words, long after the 48 hours.
+    (STORY, STORY),
+])
+async def test_a_published_source_is_not_made_again(db, settings, before, sent):
+    original = await _published(db, before)
+    replies = []
+    got = await handle_dm(_message(text=sent, message_id=2), db, settings,
+                          reply=lambda t: _collect(replies, t))
+    assert got is None and await db.list_by_status(Status.INGESTED) == []
+    assert f"item {original}" in replies[0] and "16 Dec 2026" in replies[0]
+    assert "/again" in replies[0], "the way to insist is in the refusal"
+
+
+@pytest.mark.parametrize("before,sent", [
+    ("One https://example.com/news/1", "Two https://example.com/news/2"),
+    ("One https://example.com/item?id=1", "Two https://example.com/item?id=2"),
+    # A homepage or a channel's own link is on many posts and identifies none.
+    ("Tool out https://any.run and https://t.me/aipost", "New one https://any.run/ https://t.me/aipost"),
+    # Something in it is new.
+    ("One https://example.com/news/1", "Both https://example.com/news/1 https://example.com/news/2"),
+])
+async def test_a_different_source_goes_through(db, settings, before, sent):
+    await _published(db, before)
+    assert await handle_dm(_message(text=sent, message_id=2), db, settings) is not None
+
+
+async def test_a_rejected_source_can_be_sent_again(db, settings):
+    i = await _published(db, "One https://example.com/news/1")
+    await db.transition(i, Status.REJECTED)
+    assert await handle_dm(_message(text="https://example.com/news/1", message_id=2), db, settings)
+
+
+async def test_again_makes_a_published_source_anyway(db, settings):
+    await _published(db, "https://youtu.be/hwP7WQkmECE")
+    got = await handle_dm(_message(text="/again https://youtu.be/hwP7WQkmECE", message_id=2),
+                          db, settings)
+    assert (await db.get_item(got)).raw_text == "https://youtu.be/hwP7WQkmECE"
+
+
+async def test_again_alone_says_how_to_use_it(db, settings):
+    replies = []
+    assert await handle_dm(_message(text="/again"), db, settings,
+                           reply=lambda t: _collect(replies, t)) is None
+    assert "/again" in replies[0] and "Unknown" not in replies[0]
 
 
 async def test_channel_copy_is_dropped_at_triage_naming_the_original(db, settings):

@@ -2,7 +2,7 @@
 
 import pytest
 
-from pipeline.intake.manual import MIN_REQUEST_CHARS, TooThin, queue_request
+from pipeline.intake.manual import MIN_REQUEST_CHARS, AlreadyHave, TooThin, queue_request
 from pipeline.models import Status
 
 REQUEST = "What is the current state of homomorphic encryption in production"
@@ -67,3 +67,10 @@ async def test_the_source_can_be_a_channel_item(db, settings):
 async def test_surrounding_whitespace_is_stripped(db, settings):
     item_id = await queue_request(db, settings, f"  {REQUEST}  ")
     assert (await db.get_item(item_id)).raw_text == REQUEST
+
+
+async def test_a_source_already_used_is_refused_with_its_item(db, settings):
+    first = await queue_request(db, settings, "https://example.com/news/1")
+    with pytest.raises(AlreadyHave) as caught:
+        await queue_request(db, settings, "Look at this: https://example.com/news/1")
+    assert caught.value.item.id == first
