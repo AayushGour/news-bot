@@ -1,3 +1,4 @@
+import asyncio
 
 from pipeline.errors import Recompose, Retryable, Retryforever, Terminal
 from pipeline.models import Status
@@ -372,3 +373,118 @@ async def test_a_failing_after_hook_does_not_fail_or_retry_the_stage(db):
     item = await db.get_item(i)
     assert item.status == Status.TRIAGED and item.attempts == 0 and item.last_error is None
     assert calls == [1]
+
+
+# ------------------------------------------ a slow item must not hold the others
+
+
+async def _add(db, n) -> int:
+    return await db.insert_item(source="c", source_chat_id=-1, source_msg_id=n, raw_text=str(n))
+
+
+async def _until(condition):
+    for _ in range(400):
+        if condition():
+            return
+        await asyncio.sleep(0.005)
+    raise AssertionError("never happened")
+
+
+async def _stopped(task):
+    task.cancel()
+    await asyncio.gather(task, return_exceptions=True)
+
+
+async def test_ready_items_move_on_while_one_is_slow(db):
+    """Item 1928 waited 19 of its 24 minutes for another item's screenshots."""
+    slow = await _add(db, 1)
+    gate, ran = asyncio.Event(), []
+
+    async def first(item):
+        ran.append(item.id)
+        if item.id == slow:
+            await gate.wait()
+        return {}
+
+    async def second(item):
+        ran.append(-item.id)
+        return {}
+
+    worker = Worker(db, {Status.INGESTED: (first, Status.EXTRACTED),
+                         Status.EXTRACTED: (second, Status.AWAITING_APPROVAL)})
+    loop = asyncio.create_task(worker.run_slow(0.01))
+    await _until(lambda: slow in ran)
+    late = await _add(db, 2)  # arrives after the slow one has started
+    await _until(lambda: -late in ran)
+    assert ran.count(slow) == 1, "an item in progress must not be started again"
+    gate.set()
+    await _until(lambda: -slow in ran)
+    await _stopped(loop)
+
+
+async def test_no_more_than_a_batch_runs_at_once(db):
+    for n in range(6):
+        await _add(db, n)
+    gate, now, most, done = asyncio.Event(), 0, 0, []
+
+    async def stage(item):
+        nonlocal now, most
+        now += 1
+        most = max(most, now)
+        await gate.wait()
+        now -= 1
+        done.append(item.id)
+        return {}
+
+    worker = Worker(db, {Status.INGESTED: (stage, Status.AWAITING_APPROVAL)}, batch=3)
+    loop = asyncio.create_task(worker.run_slow(0.01))
+    await _until(lambda: now == 3)
+    await asyncio.sleep(0.05)
+    assert most == 3
+    gate.set()
+    await _until(lambda: len(done) == 6)
+    assert most == 3 and len(set(done)) == 6
+    await _stopped(loop)
+
+
+async def test_a_shutdown_stops_the_items_in_progress(db):
+    item_id = await _add(db, 1)
+    state = []
+
+    async def stage(item):
+        state.append("started")
+        try:
+            await asyncio.sleep(60)
+        except asyncio.CancelledError:
+            state.append("cancelled")
+            raise
+
+    worker = Worker(db, {Status.INGESTED: (stage, Status.EXTRACTED)})
+    loop = asyncio.create_task(worker.run_slow(0.01))
+    await _until(lambda: state)
+    await _stopped(loop)
+    assert state == ["started", "cancelled"]
+    item = await db.get_item(item_id)
+    assert item.status == Status.INGESTED and item.attempts == 0
+
+
+async def test_the_loop_survives_a_database_error(db, monkeypatch):
+    await _add(db, 1)
+    real, calls, ran = db.claim_items, [], []
+
+    async def flaky(*a, **k):
+        calls.append(1)
+        if len(calls) == 1:
+            raise RuntimeError("database is locked")
+        return await real(*a, **k)
+
+    monkeypatch.setattr(db, "claim_items", flaky)
+
+    async def stage(item):
+        ran.append(item.id)
+        return {}
+
+    worker = Worker(db, {Status.INGESTED: (stage, Status.AWAITING_APPROVAL)})
+    loop = asyncio.create_task(worker.run_slow(0.01))
+    await _until(lambda: ran)
+    await _stopped(loop)

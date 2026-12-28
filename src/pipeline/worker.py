@@ -107,9 +107,39 @@ class Worker:
 
     async def run_slow(self, interval: float = 5.0,
                        stop: asyncio.Event | None = None) -> None:
-        """Everything except publishing."""
-        await self.run(interval, stop,
-                       only=frozenset(self.stages) - self.FAST_STAGES)
+        """Everything except publishing, up to ``batch`` items at a time.
+
+        Unlike ``tick``, a slot is refilled as soon as its item finishes: one item
+        rating screenshots for ten minutes must not hold up the others. Nothing in the
+        database marks an item as being worked on, so ``running`` is what keeps it from
+        being started twice.
+        """
+        wanted = [s for s in self.stages if s not in self.FAST_STAGES]
+        running: dict[int, asyncio.Task] = {}
+        try:
+            while stop is None or not stop.is_set():
+                try:
+                    # Enough rows that the ones already running cannot hide a ready one.
+                    due = await self.db.claim_items(wanted, limit=self.batch + len(running))
+                except Exception:
+                    log.exception("worker could not read the queue")
+                    due = []
+                ready = [item for item in due if item.id not in running]
+                for item in ready[:self.batch - len(running)]:
+                    running[item.id] = asyncio.create_task(self._run_one(item))
+                if not running:
+                    await asyncio.sleep(interval)
+                    continue
+                await asyncio.wait(running.values(), timeout=interval,
+                                   return_when=asyncio.FIRST_COMPLETED)
+                for item_id in [i for i, task in running.items() if task.done()]:
+                    task = running.pop(item_id)
+                    if not task.cancelled() and task.exception():
+                        log.error("worker._run_one escaped", exc_info=task.exception())
+        finally:
+            for task in running.values():
+                task.cancel()
+            await asyncio.gather(*running.values(), return_exceptions=True)
 
     async def run_fast(self, interval: float = 2.0,
                        stop: asyncio.Event | None = None) -> None:
