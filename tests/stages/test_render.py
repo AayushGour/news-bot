@@ -249,6 +249,16 @@ async def test_overflowing_slide_raises_recompose_with_its_index(settings, tmp_p
     assert "too long" in str(exc.value)
 
 
+@pytest.mark.parametrize("theme", ["carbon", "doodle", "sketchbook"])
+async def test_a_chart_with_long_values_fits(settings, tmp_path, theme):
+    """The value column was 150px wide whatever was in it; item 1934 paid a rewrite."""
+    slides = [{"type": "chart", "headline": "Attention cost grows fast", "unit": "comparisons",
+               "series": [{"label": "1,000 tokens", "value": 1e6, "display": "1,000,000", "pct": 1},
+                          {"label": "10,000 tokens", "value": 1e8, "display": "100,000,000", "pct": 100}]}]
+    out = await render(_item(slides, item_id=9), replace(_settings(settings, tmp_path), theme=theme))
+    assert len(out["rendered_paths"]) == 1
+
+
 async def test_slightly_long_content_is_rescued_by_shrinking(settings, tmp_path):
     """Step one of the guard is a font step-down, not an immediate bounce."""
     slides = [

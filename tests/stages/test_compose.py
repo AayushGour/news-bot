@@ -3328,3 +3328,104 @@ async def test_a_news_deck_gets_no_video_instructions(fake_llm):
     out = await compose(_item(), fake_llm)
     assert "teaches a subject" not in fake_llm.calls[0].user
     assert "Part " not in out["caption"]
+
+
+# --------------------------------------------- a video deck keeps every topic
+
+TOPICS = [
+    {"claim": "Attention scores every word", "detail": "River scores 0.71 for bank.", "t": 1},
+    {"claim": "Several heads run in parallel", "detail": "One head tracks grammar, another pronouns.", "t": 2},
+]
+ONE_TOPIC = [
+    {"type": "hook", "headline": "Attention scores words", "sub": "Every word."},
+    {"type": "point", "headline": "River wins", "bullets": ["River scores 0.71 for bank"]},
+    {"type": "takeaway", "headline": "Context", "sub": "It decides meaning."},
+]
+BOTH_TOPICS = [*ONE_TOPIC[:2], {"type": "point", "headline": "Several heads in parallel", "bullets": [
+    "One head tracks grammar", "Another tracks pronouns"]}, ONE_TOPIC[2]]
+
+
+async def test_a_dropped_topic_is_asked_for_once(fake_llm):
+    """Item 1934 lost attention heads and uses beyond text without a trace."""
+    fake_llm.queue(_doc(ONE_TOPIC))
+    fake_llm.queue(_doc(BOTH_TOPICS))
+    out = await compose(_video_item(research=TOPICS), fake_llm)
+    assert len(fake_llm.calls) == 2
+    assert "1. Attention scores every word\n2. Several heads run in parallel" in fake_llm.calls[0].user
+    assert "Several heads run in parallel" in fake_llm.calls[1].user.split("REVISION REQUESTED")[1]
+    assert "Several heads in parallel" in [s["headline"] for s in out["slides"]]
+
+
+async def test_a_video_deck_with_every_topic_is_left_alone(fake_llm):
+    fake_llm.queue(_doc(BOTH_TOPICS))
+    await compose(_video_item(research=TOPICS), fake_llm)
+    assert len(fake_llm.calls) == 1
+
+
+async def test_a_regenerated_video_deck_is_not_checked_for_topics(fake_llm):
+    """The operator may have asked for that topic to go."""
+    fake_llm.queue(_doc(ONE_TOPIC))
+    await compose(_video_item(research=TOPICS, slides=BOTH_TOPICS, regen_note="drop heads"), fake_llm)
+    assert len(fake_llm.calls) == 1
+
+
+async def test_one_rewrite_covers_both_faults_and_a_worse_one_is_dropped(fake_llm):
+    fake_llm.queue(_doc(ONE_TOPIC, caption="Attention."))
+    fake_llm.queue(_doc(ONE_TOPIC, caption="The video explains attention."))
+    out = await compose(_video_item(research=TOPICS), fake_llm)
+    assert len(fake_llm.calls) == 2
+    assert "The video" not in out["caption"]
+
+
+# ------------------------------------------------------------------- hashtags
+
+
+@pytest.mark.parametrize("tag, kept", [
+    ("attention-mechanism", "#attentionmechanism"), ("#GPT-6.2", "#gpt62"),
+    ("on‑device", "#ondevice"), ("Pólya", "#pólya"), ("हिन्दी", "#हिन्दी"),
+    ("machine_learning", "#machine_learning"), ("machine learning", "#machinelearning"),
+])
+def test_a_hashtag_has_no_character_that_ends_it(tag, kept):
+    assert build_caption("Hi.", [tag]).endswith(kept)
+
+
+def test_numbers_are_not_tags_and_do_not_use_up_the_cap():
+    assert build_caption("Hi.", ["2026", "-", "a", "b", "c", "d", "e"]) == "Hi.\n\n#a #b #c #d #e"
+
+
+def test_a_hyphenated_tag_in_the_prose_is_lifted_whole():
+    """Published caption 852 kept a stray "-safety"."""
+    once = build_caption("On #ai-safety now. C# and #1 stay.", ["ai safety"])
+    assert once == "On now. C# and #1 stay.\n\n#aisafety"
+    assert build_caption(once, []) == once
+
+
+def test_old_hyphenated_tags_survive_a_rebuild():
+    assert build_caption("Hi.\n\n#हिन्दी #gpt-6.2", []) == "Hi.\n\n#हिन्दी #gpt62"
+    assert build_caption("Hi.\n\n#attention-mechanism #ai", []) == "Hi.\n\n#attentionmechanism #ai"
+
+
+# ---------------------------------------------------- pictures on full slides
+
+SHOT = [{"path": "/m/a.jpg", "usable": "hero", "description": "d"}]
+ROWS = [["a", "b"], ["c", "d"], ["e", "f"], ["g", "h"]]
+
+
+@pytest.mark.parametrize("slide, kept", [
+    ({"type": "compare", "left_title": "L", "right_title": "R", "rows": ROWS}, False),
+    ({"type": "facts", "rows": ROWS}, False),
+    ({"type": "point", "bullets": ["a", "b", "c"]}, True),
+    ({"type": "point", "bullets": ["a", "b", "c", "d"]}, False),
+    ({"type": "point", "bullets": ["a"], "stat": {"value": "1", "label": "x"}}, False),
+    ({"type": "hook", "sub": "s"}, True),
+    ({"type": "photo", "caption": "c"}, True),
+])
+@pytest.mark.parametrize("mode", ["hero", "inset"])
+def test_a_picture_needs_a_slide_with_room(slide, kept, mode):
+    out = normalise_slides([{"headline": "H", "image": 0, "image_mode": mode, **slide}], SHOT)
+    assert ("image" in out[0]) is kept and ("image_mode" in out[0]) is kept
+
+
+def test_the_operators_own_photo_stays_where_it_was_put():
+    slide = {"type": "facts", "headline": "H", "rows": ROWS, "image": 0, "image_mode": "inset"}
+    assert "image" in normalise_slides([slide], [{**SHOT[0], "operator": True}])[0]

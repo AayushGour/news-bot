@@ -241,3 +241,13 @@ async def test_an_article_sent_with_the_video_is_read_too(fake_llm, fake_http, s
     out = await vn.video_notes(item, fake_llm, fake_http, settings)
     assert [n["claim"] for n in out["research"]][-1] == "from the article"
     assert out["research"][-1]["sources"] == ["https://a.example/x"]
+
+
+@pytest.mark.parametrize("days, marked", [(0, False), (30, False), (31, True), (-2, False)])
+def test_only_an_older_video_dates_its_claims(days, marked):
+    """Item 1934 said "As of December 2026" about a video from that month."""
+    from datetime import datetime, timedelta
+
+    video = {"published": f"{datetime.now() - timedelta(days=days):%Y%m%d}"}
+    point = {"kind": "dated", "claim": "nearly every chatbot today", "detail": ""}
+    assert vn._caveat(point, video).startswith("(As of") is marked

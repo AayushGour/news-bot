@@ -199,7 +199,7 @@ def test_doodle_shrink_rules_come_after_every_generic_shrink_rule():
     last_generic = max(m.start() for m in re.finditer(r'\.slide\[data-shrink="1"\]', css))
     first_doodle = min(m.start() for m in re.finditer(r'\.style-doodle\[data-shrink="1"\]', css))
     assert first_doodle > last_generic
-    for sel in ("td{padding:0}", ".tile{padding:0}", ".crow{grid-template-columns"):
+    for sel in ("td{padding:0}", ".tile{padding:0}", ".chart{grid-template-columns"):
         assert f'.style-doodle[data-shrink="1"] {sel}' in css
 
 

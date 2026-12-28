@@ -197,3 +197,25 @@ async def unaddressed(llm, clauses: list[str], material: list[str]) -> list[str]
         log.warning("coverage check unavailable; treating as covered")
         return []
     return out
+
+
+#: Share of a note's words found on the slides under which its topic is missing. On the
+#: 46 notes of the first four video decks the two lost ones scored 0.22 and 0.23, and the
+#: lowest one that was there scored 0.34.
+MIN_WORDS_SHOWN = 0.28
+
+
+def _stems(text: str) -> set[str]:
+    return {w[:6] for w in re.findall(r"\w+", text.lower()) if len(w) > 3 or w.isdigit()}
+
+
+def missing_topics(notes: list[dict], lines: list[str]) -> list[str]:
+    """The claims whose topic is nowhere in ``lines``. Word overlap, not a model call:
+    it finds a dropped topic, not a badly explained one."""
+    shown = _stems(" ".join(lines))
+    out = []
+    for note in notes:
+        words = _stems(f"{note.get('claim', '')} {note.get('detail', '')}")
+        if words and len(words & shown) / len(words) < MIN_WORDS_SHOWN:
+            out.append(str(note.get("claim", "")))
+    return out

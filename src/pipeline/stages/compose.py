@@ -17,6 +17,7 @@ import logging
 import re
 import secrets
 import sys
+import unicodedata
 
 from ..budget import (
     CHARS_PER_TOKEN,
@@ -40,7 +41,7 @@ from ..rich_text import (
     coerce_body,
     migrate_slide,
 )
-from ..coverage import unaddressed
+from ..coverage import missing_topics, unaddressed
 from ..integrity import HEADLINE_COUNT_RE, check_deck, headline_counts, source_mentions
 from ..errors import Retryable
 from ..models import Item, Status
@@ -50,9 +51,9 @@ from ..verify import run_advisory
 
 log = logging.getLogger(__name__)
 
-#: A hashtag written into the caption prose. Requires a letter first, so "#1"
-#: and a trailing "C#" are left alone — those are text, not tags.
-_INLINE_HASHTAG = re.compile(r"#([A-Za-z][A-Za-z0-9_]*)")
+#: A hashtag written into the caption prose, up to a space or punctuation. Requires a
+#: letter first, so "#1" and a trailing "C#" are left alone: those are text, not tags.
+_INLINE_HASHTAG = re.compile(r"#(?=[^\W\d_])((?:[^\s#.,!?;:()/\"'…–—]|\.(?=\w))+)")
 
 #: How many deduplicated source URLs the NEWS prompt's flat "AVAILABLE SOURCE
 #: URLS" list carries. Editorial, not a platform limit — a "sources" slide's
@@ -843,14 +844,14 @@ async def compose(item: Item, llm, settings=None) -> dict:
 
     if item.intent == "video":
         part = series.part_label(item)
+        topics = [n for n in deck_notes(item) if "t" in n]
         parts.append(
             "DECK SHAPE — this deck teaches a subject. It is not news and not a review.\n"
             "- The reader wants the knowledge, not where it came from: never mention a "
             "video, speaker, episode or transcript, on a slide or in the caption.\n"
             "- Explain things in the same order as the brief. Do not regroup or rank.\n"
             "- One idea per slide, understandable on its own: say what it is, how or why "
-            "it works, and the brief's own example or number for it. Two ideas in one "
-            "headline means two slides.\n"
+            "it works, and the brief's own example or number for it.\n"
             "- Bullets are full thoughts that add something. Never restate the headline or "
             "an earlier slide, and explain a technical term where it first appears.\n"
             "- Pick the slide type by the material: a process is \"flow\", old way against "
@@ -861,10 +862,14 @@ async def compose(item: Item, llm, settings=None) -> dict:
             "- Where the brief says \"as of\" a date, or words something as one view or an "
             "estimate, the slide and caption say so too. Never invent who holds a view "
             "(\"researchers say\").\n"
-            "- Put each screenshot on the slide whose idea it shows; its caption says what "
-            "the picture shows."
+            "- Put each screenshot on the slide whose idea it shows, as a \"photo\" slide or on "
+            f"a \"point\" with at most {PICTURE_MAX_BULLETS} bullets. Never on a table, flow or chart."
             + (f"\n- This is {part}. Say \"{part}\" in the hook slide's \"sub\", not in its "
                "headline. Cover only what this part's brief covers." if part else "")
+            + "\n- Every one of these points must be on a slide. There is room for "
+              f"{MAX_SLIDES - 3} slides between the hook and the takeaway: use them, and put "
+              "neighbouring points together when there are more points than slides.\n"
+            + "\n".join(f"{n}. {t['claim']}" for n, t in enumerate(topics, start=1))
         )
 
     if item.gaps:
@@ -938,22 +943,29 @@ async def compose(item: Item, llm, settings=None) -> dict:
         slides = normalise_slides(doc.get("slides") or [], images)
 
     if item.intent == "video":
-        about = source_mentions(_all_text(slides, doc))
-        if about:
-            log.info("item %s: %d line(s) talk about the video; recomposing", item.id, len(about))
-            again = parts + [
-                "REVISION REQUESTED — these lines talk about the source instead of the "
-                "subject. State the fact itself, or drop the line:\n"
-                + "\n".join(f"  - {t}" for t in about)
-                + override
-            ]
-            doc = await llm.good(
-                SYSTEM, "\n\n".join(again), **_deck_schemas(), temperature=0.4,
+        def faults(slides: list[dict], doc: dict) -> list[str]:
+            # A regenerated deck may lack a topic because the operator asked for that.
+            lost = [] if item.slides else missing_topics(topics, _all_text(slides, {}))
+            return [
+                *(f"  - talks about the source; state the fact itself or drop the line: {t}"
+                  for t in source_mentions(_all_text(slides, doc))),
+                *(f"  - this point is on no slide; add it, together with a neighbouring "
+                  f"point if the deck is full: {t}" for t in lost)]
+
+        wrong = faults(slides, doc)
+        if wrong:
+            log.info("item %s: rewriting the deck once for:\n%s", item.id, "\n".join(wrong))
+            again = await llm.good(
+                SYSTEM, "\n\n".join([*parts, "REVISION REQUESTED — the previous attempt had these "
+                                     "faults:\n" + "\n".join(wrong) + override]),
+                **_deck_schemas(), temperature=0.4,
             )
-            slides = normalise_slides(doc.get("slides") or [], images)
-            about = source_mentions(_all_text(slides, doc))
-            if about:
-                log.warning("item %s still talks about the video: %s", item.id, about)
+            redone = normalise_slides(again.get("slides") or [], images)
+            left = faults(redone, again)
+            if len(left) <= len(wrong) and len(redone) >= MIN_SLIDES:
+                slides, doc, wrong = redone, again, left
+            if wrong:
+                log.warning("item %s: still wrong after a rewrite:\n%s", item.id, "\n".join(wrong))
 
     # A prompt is a request; this is the check. Presenting our own failure to
     # find something as evidence it does not exist is the one error here that
@@ -1585,6 +1597,19 @@ def _split_overflow(slide: dict) -> list[dict]:
     return parts
 
 
+#: Slide types with little enough text to share the slide with a picture.
+PICTURE_TYPES = ("hook", "takeaway", "quote", "photo")
+PICTURE_MAX_BULLETS = 3
+
+
+def _has_room(slide: dict) -> bool:
+    """Can a picture go beside this text? The template shrinks the picture until the slide
+    "fits", so a full table under a sliver of screenshot never trips the overflow guard."""
+    return slide["type"] in PICTURE_TYPES or (
+        slide["type"] == "point" and not slide.get("stat")
+        and len(slide.get("bullets") or []) <= PICTURE_MAX_BULLETS)
+
+
 def normalise_slides(slides: list[dict], images: list[dict] | None = None) -> list[dict]:
     """Enforce structure the JSON schema cannot express.
 
@@ -1759,6 +1784,9 @@ def normalise_slides(slides: list[dict], images: list[dict] | None = None) -> li
                 entry["image_mode"] = mode
         entry = _point_if_misfit(entry)
         if entry is not None:
+            if (entry.get("image_mode") in ("hero", "inset") and not picked.get("operator")
+                    and not _has_room(entry)):
+                del entry["image"], entry["image_mode"]
             cleaned.append(entry)
 
     # Exactly one hook, first. Surplus hooks become points rather than being
@@ -2094,6 +2122,13 @@ def ensure_links_slide(slides: list[dict], notes: list[dict]) -> list[dict]:
     return body + [index] + tail
 
 
+def _tag(text: str) -> str:
+    """Letters, digits and "_" only: Instagram ends a tag at anything else, so
+    "#attention-mechanism" would be "#attention". Marks are Hindi vowel signs."""
+    return "".join(c for c in str(text).lower()
+                   if c.isalnum() or c == "_" or unicodedata.category(c).startswith("M"))
+
+
 def build_caption(
     caption: str, hashtags: list[str], credit: str = "",
     limit: int = MAX_HASHTAGS, lead: str = "",
@@ -2138,8 +2173,8 @@ def build_caption(
 
     seen: list[str] = []
     for tag in [*inline, *hashtags]:
-        cleaned = str(tag).lstrip("#").strip().lower().replace(" ", "")
-        if cleaned and cleaned not in seen:
+        cleaned = _tag(tag)
+        if any(c.isalpha() for c in cleaned) and cleaned not in seen:
             seen.append(cleaned)
         if len(seen) >= limit:
             break

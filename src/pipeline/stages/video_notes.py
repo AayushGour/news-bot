@@ -163,6 +163,8 @@ async def _add_web(out: dict, item: Item, llm: Any, http: Any, settings: Any) ->
         out["extracted"] = web["extracted"]
 
 
+#: A claim from a newer video than this needs no date.
+FRESH_DAYS = 30
 #: Words that tie a claim to the day it was said. The model tags only some of these.
 _AGEING = re.compile(r"\b(?:current(?:ly)?|today(?:'s)?|nowadays|right now|so far|as of now|"
                      r"no signs?|latest|newest|state of the art)\b", re.I)
@@ -175,7 +177,9 @@ def _caveat(point: dict, video: dict) -> str:
         return "(One view, not settled fact.) "
     ageing = point["kind"] == "dated" or _AGEING.search(f"{point['claim']} {point['detail']}")
     if ageing and video.get("published"):
-        return f"(As of {datetime.strptime(video['published'], '%Y%m%d'):%B %Y}.) "
+        said = datetime.strptime(video["published"], "%Y%m%d")
+        if (datetime.now() - said).days > FRESH_DAYS:
+            return f"(As of {said:%B %Y}.) "
     return ""
 
 
