@@ -309,7 +309,13 @@ async def render(item: Item, settings, db=None, out_dir: Path | None = None) -> 
     if db is not None and wanted in AUTO_THEME_SETTINGS:
         last = await db.last_published_theme(exclude_id=item.id)
         avoid = frozenset({last}) if last else avoid
-    chosen = resolve_theme(wanted, item_id=item.id, avoid=avoid)
+        # Parts of one video look alike (user 2026-12-28), even back to back.
+        sibling = await db.series_theme(item)
+        if sibling and (sibling[1] or sibling[0] != last) and sibling[0] in available_themes():
+            wanted = sibling[0]
+    # The series' id seeds the pick, so parts rendered at the same moment agree.
+    seed = item.series["parent"] if item.series else item.id
+    chosen = resolve_theme(wanted, item_id=seed, avoid=avoid)
     theme = chosen or load_theme(getattr(settings, "theme_path", None))
     # One handle, set once, wins over whatever each theme file carries.
     if getattr(settings, "handle", ""):

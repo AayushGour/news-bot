@@ -37,7 +37,8 @@ things, with a couple of screenshots. The post teaches the subject and does not 
 the video or its channel; the preview tells you which video it came from:
 
 - Up to 12 minutes: one carousel. Longer: a series of up to 6 parts of roughly
-  10-15 minutes each, cut at chapters or topic changes. Each part is previewed
+  10-15 minutes each, cut at chapters or topic changes. All parts use the same
+  slide theme. Each part is previewed
   and approved on its own; the preview warns if an earlier part is still
   unpublished.
 - Add words to the link to ask for something specific (*"the 3 pricing tips"*)

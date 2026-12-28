@@ -9,6 +9,9 @@ serialised publish flow (``publish_carousel`` holds the publish lock) where the
 An approved preview is never changed ahead of publishing. At publish time, and
 only then, a deck whose rendered theme equals the last post's is re-rendered
 with that theme avoided, re-uploaded, and the operator is told in one line.
+
+Parts of one video are the exception: they share a theme, even back to back, and a
+part that differs from one already published is re-rendered to match it.
 """
 
 from __future__ import annotations
@@ -36,6 +39,13 @@ RETHEMED_NOTE = (
 KEPT_NOTE = (
     "#{id} keeps the {old} theme, same as the last post: the text did not fit "
     "another theme."
+)
+
+#: A part of a video re-themed to look like the part already published.
+MATCHED_NOTE = "#{id} re-themed from {old} to {new} to match the other part of its video."
+UNMATCHED_NOTE = (
+    "#{id} keeps the {old} theme, unlike the other part of its video: the text did "
+    "not fit that part's theme."
 )
 
 #: Scratch dir (inside the item's media dir) for a publish-time re-render.
@@ -68,8 +78,13 @@ async def ensure_distinct_theme(
     if not is_auto_theme(item, settings):
         log.info("item %s: theme is pinned/named; not swapping to avoid a repeat", item.id)
         return None
-    last = await db.last_published_theme(exclude_id=item.id)
-    if not last or item.rendered_theme != last:
+    old = item.rendered_theme
+    sibling = await db.series_theme(item)
+    matching = bool(sibling and sibling[1])
+    if matching:
+        if not old or old == sibling[0]:
+            return None
+    elif not old or old != await db.last_published_theme(exclude_id=item.id):
         return None
 
     final_dir = item_media_dir(item.id, settings)
@@ -78,12 +93,12 @@ async def ensure_distinct_theme(
         try:
             fields = await render_fn(item, settings, db=db, out_dir=scratch)
         except Recompose:
-            log.warning("item %s: deck does not fit another theme; publishing %r", item.id, last)
-            await _say(notify, KEPT_NOTE.format(id=item.id, old=last))
+            log.warning("item %s: deck does not fit another theme; publishing %r", item.id, old)
+            await _say(notify, (UNMATCHED_NOTE if matching else KEPT_NOTE).format(id=item.id, old=old))
             return None
         new = fields.get("rendered_theme")
-        if not new or new == last:
-            log.warning("item %s: no other theme available; publishing %r", item.id, last)
+        if not new or new == old:
+            log.warning("item %s: no other theme available; publishing %r", item.id, old)
             return None
 
         # Upload from scratch (keys come from file names, identical to the final
@@ -102,6 +117,7 @@ async def ensure_distinct_theme(
         "rendered_theme": new,
         "media_urls": urls,
     })
-    log.info("item %s re-themed %r -> %r at publish time", item.id, last, new)
-    await _say(notify, RETHEMED_NOTE.format(id=item.id, old=last, new=new))
+    log.info("item %s re-themed %r -> %r at publish time", item.id, old, new)
+    note = MATCHED_NOTE if matching else RETHEMED_NOTE
+    await _say(notify, note.format(id=item.id, old=old, new=new))
     return urls

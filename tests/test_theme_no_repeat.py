@@ -430,3 +430,76 @@ async def test_registry_hands_render_the_db_and_publish_the_guard(db, settings, 
     await reg[Status.PUBLISHING][0](_item())
     assert await seen["hook"](_item()) == ["u"]
     assert bot.sent == [(settings.operator_user_id, "hello")]
+
+
+# ----------------------------------------------- one theme for a whole series
+
+
+async def _part(db, part, *, parent=500, theme=None, minutes_ago=None) -> Item:
+    i = await db.insert_item(source="dm", source_chat_id=-2, source_msg_id=900 + part, raw_text="v")
+    when = (datetime.now(timezone.utc) - timedelta(minutes=minutes_ago)).isoformat() \
+        if minutes_ago is not None else None
+    await db.update_fields(i, {
+        "series": {"parent": parent, "part": part, "of": 3, "start": 0, "end": 1, "title": ""},
+        "slides": HOOK, "rendered_theme": theme, "published_at": when})
+    return await db.get_item(i)
+
+
+async def test_parts_of_a_video_share_one_theme(db, settings, tmp_path, fake_worker):
+    """User 2026-12-28: part 2 looks like part 1."""
+    s = _s(settings, tmp_path, "random")
+    parts = [await _part(db, n) for n in (1, 2, 3)]
+    # Two parts can be rendered at the same moment, before either is stored.
+    first, second = [(await render(p, s, db=db))["rendered_theme"] for p in parts[:2]]
+    assert first == second
+
+    other = next(t for t in THEMES if t != first)
+    await db.update_fields(parts[0].id, {"rendered_theme": other})
+    assert (await render(parts[2], s, db=db))["rendered_theme"] == other
+
+
+async def test_a_part_follows_a_published_part_even_as_the_last_post(db, settings, tmp_path, fake_worker):
+    s = _s(settings, tmp_path, "random")
+    await _part(db, 1, theme=THEMES[1], minutes_ago=5)
+    second = await _part(db, 2)
+    assert (await render(second, s, db=db))["rendered_theme"] == THEMES[1]
+
+
+async def test_an_unpublished_part_does_not_force_a_repeat(db, settings, tmp_path, fake_worker):
+    """Part 1 re-themed at publish must not be pulled back to what part 2 shows."""
+    await _published(db, THEMES[1])
+    await _part(db, 2, theme=THEMES[1])
+    first = await _part(db, 1)
+    out = await render(first, _s(settings, tmp_path, "random"), db=db)
+    assert out["rendered_theme"] != THEMES[1]
+
+
+async def test_a_pin_on_one_part_still_wins(db, settings, tmp_path, fake_worker):
+    await _part(db, 1, theme=THEMES[1], minutes_ago=5)
+    second = await _part(db, 2)
+    second.theme_pin = THEMES[2]
+    out = await render(second, _s(settings, tmp_path, "random"), db=db)
+    assert out["rendered_theme"] == THEMES[2]
+
+
+async def _guard_part(db, settings, rec, *, theme):
+    await _part(db, 1, theme="signal", minutes_ago=5)
+    second = await _part(db, 2, theme=theme)
+    await db.update_fields(second.id, {"rendered_paths": [str(_orig(settings, second.id))]})
+    return second.id, await ensure_distinct_theme(
+        await db.get_item(second.id), db=db, settings=_gs(settings), notify=rec.notify,
+        render_fn=rec.render, upload_fn=rec.upload)
+
+
+async def test_guard_lets_a_part_repeat_its_own_series(db, settings):
+    rec = Rec()
+    _, out = await _guard_part(db, settings, rec, theme="signal")
+    assert out is None and rec.renders == []
+
+
+async def test_guard_matches_a_part_to_the_published_one(db, settings):
+    """Part 1 was re-themed at publish, so part 2's preview no longer matches it."""
+    rec = Rec(theme="signal")
+    i, out = await _guard_part(db, settings, rec, theme="tidal")
+    assert out and (await db.get_item(i)).rendered_theme == "signal"
+    assert rec.notes == [theme_guard.MATCHED_NOTE.format(id=i, old="tidal", new="signal")]

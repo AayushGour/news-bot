@@ -819,6 +819,19 @@ class Database:
         )
         return (rows[0]["rendered_theme"] or None) if rows else None
 
+    async def series_theme(self, item: Item) -> tuple[str, bool] | None:
+        """(theme, is it published) of the other parts of ``item``'s series, or None.
+        A published part decides, then the lowest one already rendered."""
+        if not item.series:
+            return None
+        rows = await self.conn.execute_fetchall(
+            """SELECT rendered_theme, published_at IS NOT NULL AS live FROM items
+                WHERE json_extract(series, '$.parent')=? AND id != ?
+                  AND rendered_theme IS NOT NULL
+                ORDER BY live DESC, json_extract(series, '$.part') LIMIT 1""",
+            (item.series["parent"], item.id))
+        return (rows[0]["rendered_theme"], bool(rows[0]["live"])) if rows else None
+
     async def last_published_at(self) -> datetime | None:
         """When the most recent item was published, or None if never."""
         rows = await self.conn.execute_fetchall(
