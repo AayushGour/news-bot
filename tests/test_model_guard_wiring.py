@@ -52,7 +52,8 @@ def _no_telegram_env(tmp_path, **over):
     env = {
         "LLM_PROVIDER": "openrouter",
         "OPENROUTER_API_KEY": "sk-or-x",
-        "OPENROUTER_MODEL_CHEAP": "openrouter/free",
+        # The list form: it wins over the single one, so a developer's own .env cannot hide it.
+        "OPENROUTER_MODELS_CHEAP": "openrouter/free",
         "DB_PATH": str(tmp_path / "wiring-check.db"),
     }
     env.update(over)
