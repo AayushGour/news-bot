@@ -39,6 +39,7 @@ src/pipeline/
   expand.py          widens a search plan into more queries before it runs
   search.py          SearXNG client, dedupe, engine-outage detection, page/image fetch
   safe_download.py   SSRF-guarded fetch_public + pinned transport for untrusted URLs
+  page_check.py      is this page about the subject: Google's free models, before `cheap`
   integrity.py       provenance checks: figures, URLs, repos must be backed by material
   quality.py         mechanical substance metrics for a composed deck (eval scoring)
   verify.py          advisory pre-render verifier (VERIFY)

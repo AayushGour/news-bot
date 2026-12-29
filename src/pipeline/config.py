@@ -411,6 +411,8 @@ class Settings:
     searxng_categories: str = "general,it,news"
     #: Optional OpenSERP fallback behind SearXNG; empty disables it.
     openserp_url: str = ""
+    #: Google AI Studio key for the page check (page_check.py). Empty: OpenRouter does it.
+    gemini_api_key: str = ""
     #: Reddit app-only OAuth (reddit.com/prefs/apps); empty = title from the link only.
     reddit_client_id: str = ""
     reddit_client_secret: str = ""
@@ -626,6 +628,7 @@ class Settings:
             searxng_url=e.get("SEARXNG_URL", "http://localhost:8080"),
             searxng_categories=e.get("SEARXNG_CATEGORIES", "general,it,news"),
             openserp_url=e.get("OPENSERP_URL", ""),
+            gemini_api_key=e.get("GEMINI_API_KEY", "").strip(),
             reddit_client_id=e.get("REDDIT_CLIENT_ID", "").strip(),
             reddit_client_secret=e.get("REDDIT_CLIENT_SECRET", "").strip(),
             whisper_bin=e.get("WHISPER_BIN", "").strip(),

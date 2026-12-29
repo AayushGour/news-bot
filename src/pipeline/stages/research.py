@@ -25,6 +25,7 @@ from ..errors import EnginesBlocked, Retryable, Retryforever
 from ..conversation import NeedsInput
 from ..coverage import unaddressed
 from ..models import Item, Status
+from ..page_check import ask_google
 from .enumerate_items import INTENT_EXPLAIN
 from pathlib import Path
 
@@ -946,14 +947,17 @@ async def _is_relevant(
     not fit is trimmed with a trace (D5/D32), never a silent, unmarked cut.
     """
     packed = pack([Source(id=url, text=body)], RELEVANCE_EXCERPT_CHARS)[0]
+    question = (
+        f"SUBJECT: {subject}\n\n"
+        + (f"REQUEST: {request[:REQUEST_CONTEXT_CHARS]}\n\n" if request else "")
+        + f"PAGE URL: {packed.id}\n\nPAGE EXCERPT:\n{packed.text}"
+    )
     try:
-        verdict = await llm.cheap(
-            RELEVANCE_SYSTEM,
-            f"SUBJECT: {subject}\n\n"
-            + (f"REQUEST: {request[:REQUEST_CONTEXT_CHARS]}\n\n" if request else "")
-            + f"PAGE URL: {packed.id}\n\nPAGE EXCERPT:\n{packed.text}",
-            schema=RELEVANCE_SCHEMA,
-        )
+        verdict = None
+        if key := getattr(settings, "gemini_api_key", ""):
+            verdict = await ask_google(llm.http, key, RELEVANCE_SYSTEM, question)
+        if verdict is None:
+            verdict = await llm.cheap(RELEVANCE_SYSTEM, question, schema=RELEVANCE_SCHEMA)
     except Retryforever:
         # Infrastructure is down. Let this propagate so the worker defers the
         # item without spending an attempt, rather than silently discarding

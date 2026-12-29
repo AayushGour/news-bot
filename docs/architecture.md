@@ -197,7 +197,7 @@ serves it: `LLM_PROVIDER`, unless a per-role `LLM_PROVIDER_CHEAP/GOOD/VISION`
 overrides it.
 
 ```
-llm.cheap(...)   triage · relevance gate · research notes · query expansion · coverage
+llm.cheap(...)   triage · relevance gate (without a Google key) · research notes · query expansion · coverage
 llm.good(...)    synthesize · compose · enumerate · revision planner and edits
 llm.vision(...)  extract
 llm.verify(...)  advisory pre-render check — always local Ollama, never routed
@@ -236,6 +236,11 @@ X work", "X vs Y", or a bare link) and **list** (a set to enumerate). News and
 explain take the research path above, with the classifier's plan passed in as
 hints; list takes the enumeration path. An explain item is stored as
 `intent = "news"`, because downstream only tells "list" from everything else.
+
+With `GEMINI_API_KEY` set, the relevance gate asks Google's own API first
+(`page_check.py`): Gemini Decision 2, which returns a probability (kept above 0.35), then
+3.5 Flash-Lite, then the `cheap` role as before. A model that refuses or fails rests for
+60 seconds.
 
 For a news item (not an explainer), each researcher also asks Bing News RSS
 (`search.news_search`) and reads those articles before SearXNG's results: from

@@ -477,6 +477,7 @@ Booleans accept `1/true/yes/on`; anything else is false.
 | Variable | Default | Notes |
 |---|---|---|
 | `SEARXNG_URL` | `http://localhost:8080` | |
+| `GEMINI_API_KEY` | _(unset)_ | Google AI Studio key. Google then checks whether a found page fits the story (Gemini Decision 2, then 3.5 Flash-Lite), about half of all model calls, and OpenRouter only when both are out. Free plan: 10,000 and about 500 checks a day, but Google may use and read what is sent. With billing on, calls are charged |
 | `OPENSERP_URL` | _(unset)_ | optional fallback search, used only when SearXNG fails or is thin |
 | `WHISPER_BIN` / `WHISPER_MODEL` | _(unset)_ | whisper.cpp program and model, for YouTube videos without captions |
 | `REDDIT_CLIENT_ID` / `REDDIT_CLIENT_SECRET` | _(unset)_ | optional Reddit app; reddit links are read through its API instead of only the title in the link |

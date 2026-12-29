@@ -30,6 +30,8 @@ PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"\bEAA[A-Za-z0-9]{20,}"), "<redacted-fb-token>"),
     # OpenRouter / OpenAI-style keys.
     (re.compile(r"\bsk-(?:or-)?[A-Za-z0-9-]{20,}"), "<redacted-api-key>"),
+    # Google API keys, older and newer style.
+    (re.compile(r"\b(?:AIza|AQ\.)[A-Za-z0-9_-]{20,}"), "<redacted-api-key>"),
     # Telegram bot token: numeric id, colon, 35-char secret.
     (re.compile(r"\b\d{8,12}:[A-Za-z0-9_-]{35}\b"), "<redacted-bot-token>"),
     # Authorization headers, if one is ever echoed into a message.
