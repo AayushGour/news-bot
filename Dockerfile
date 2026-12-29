@@ -52,6 +52,9 @@ COPY scripts ./scripts
 COPY config ./config
 COPY templates ./templates
 RUN pip install --no-cache-dir . && rm -rf /app/build /app/*.egg-info && playwright install --with-deps chromium
+# YouTube links: yt-dlp needs Node 22+ on the PATH and Debian's is older; use the one Playwright ships.
+RUN ln -s "$(python -c 'import pathlib, playwright; print(pathlib.Path(playwright.__file__).parent / "driver" / "node")')" /usr/local/bin/node \
+ && node --version
 
 ENV PYTHONPATH=/app/src PYTHONUNBUFFERED=1 PIPELINE_IN_CONTAINER=1
 CMD ["python", "-m", "pipeline"]

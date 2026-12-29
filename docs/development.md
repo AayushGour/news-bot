@@ -42,7 +42,7 @@ src/pipeline/
   integrity.py       provenance checks: figures, URLs, repos must be backed by material
   quality.py         mechanical substance metrics for a composed deck (eval scoring)
   verify.py          advisory pre-render verifier (VERIFY)
-  coverage.py        does the deck answer what was asked (also the revision judge)
+  coverage.py        does the deck answer what was asked (also the revision judge); video topics on slides
   conversation.py    NeedsInput: ask the operator, park, resume
   deck_shape.py      slide types and slide-count limits (a leaf module, no imports back)
   render_worker.py   headless-Chromium screenshot worker, run as its own process by render

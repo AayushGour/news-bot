@@ -6,7 +6,8 @@ and renders an Instagram carousel, and publishes it **only after you approve it*
 You can also DM the bot a link, some text, or an image, ask it a question
 ("what is next concept modeling?"), or ask it for a list ("top 5 github repos
 for AI interview prep") — and it runs the same pipeline. Every DM is its own
-post.
+post. DM a YouTube link and it becomes a carousel that teaches what the video covers, or a
+series of parts for a long one.
 Not happy with a preview? Press Regenerate and say what to change ("shorter
 slide 3, swap the photo on slide 2"): it edits just that, checks the edit did
 what you asked, and shows you a new preview with a list of the changes.

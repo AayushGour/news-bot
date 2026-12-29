@@ -132,18 +132,15 @@ _DEFAULT_OPENROUTER_MODELS = {
         "nvidia/nemotron-3-ultra-550b-a55b:free",
     ),
     "good": (
-        "nvidia/nemotron-3-ultra-550b-a55b:free",
+        "nvidia/nemotron-3.5-super-vl:free",
+        "prime-intellect/intellect-4:free",
         "nvidia/nemotron-3.5-lightning:free",
-        "scaledown/toolcall:free",
-        "recursive/flint-latest:free",
-        "recursive/flint-v1.1:free",
     ),
     "vision": (
+        "particle-ai/particle-1:free",
         "nvidia/nemotron-3.5-super-vl:free",
         "google/gemma-4-31b-it:free",
         "google/gemma-4-26b-a4b-it:free",
-        "meta/muse-ember-1.1:free",
-        "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
     ),
 }
 

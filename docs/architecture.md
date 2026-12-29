@@ -154,8 +154,8 @@ run_fast(interval=2s)   # approve → publish
 ```
 
 They were one loop until a 983-second compose blocked every approval behind it.
-`tick()` claims a batch and gathers it, so one slow item stalls the batch;
-splitting the stages that a human is waiting on into their own loop bounds that.
+The slow loop runs up to three items at once and fills a slot as soon as its item
+finishes; `running` keeps an item from being started twice. Splitting the stages that a human is waiting on into their own loop bounds that.
 
 A stage may return three reserved keys alongside its field updates: `_next`
 (override the default next status), `_detail` (a line for the `events`
@@ -252,7 +252,11 @@ reads captions, chapters and stills (`youtube.py`), or defers with
 which no requeue clears. `video_notes` replaces web research: the model picks
 points, and code drops any whose quote is not in the transcript and orders the
 rest by when they are spoken. `intent = "video"` selects the ordered prompts in
-synthesize and compose.
+synthesize and compose. Compose then checks the deck in code: every note must share
+enough words with some slide (`coverage.missing_topics`) and no line may name the video
+as a source (`integrity.source_mentions`). A fault buys one shared rewrite, kept only if
+it is better. For every kind of post, a hero or inset picture is dropped from a slide
+with more than three bullets, unless you supplied the picture.
 
 Any item reads the pages it linked (a DM's links or a `needs_input` answer;
 for a channel post, usually the article itself; at most two) as **primary
@@ -378,7 +382,8 @@ through recompose for hours (item 574: 288 times).
 
 Theme precedence at render time (`render.wanted_theme`): the item's
 `theme_pin` (set by a revision) → the `THEME` setting (a name, `rotate` or
-`random`) → the composer's pick in `items.theme`. Themes live in
+`random`) → the composer's pick in `items.theme`. Parts of one video share a theme
+(`Database.series_theme`). Themes live in
 `config/themes/`; see [themes](themes.md).
 
 ## Agentic Regenerate (revision)

@@ -34,7 +34,10 @@ Without one, only the post title from the link is used.
 
 **A YouTube link** becomes a post about the video, in the order the video explains
 things, with a couple of screenshots. The post teaches the subject and does not name
-the video or its channel; the preview tells you which video it came from:
+the video or its channel; the preview tells you which video it came from. The bot checks
+that every main topic of the video is on a slide and asks for one rewrite if not. It does
+not check wording, so read the preview for overstated claims.
+
 
 - Up to 12 minutes: one carousel. Longer: a series of up to 6 parts of roughly
   10-15 minutes each, cut at chapters or topic changes. All parts use the same
@@ -44,6 +47,8 @@ the video or its channel; the preview tells you which video it came from:
 - Add words to the link to ask for something specific (*"the 3 pricing tips"*)
   and you get one carousel answering that. Ask for a number of posts to get that
   many.
+- For a video more than 30 days old, claims that may have changed say "As of" with the
+  video's month. An opinion is worded as one view.
 - The web is not searched unless you ask for outside information (*"fact check
   this"*).
 - A video without captions is transcribed on the machine itself, which can take
@@ -81,6 +86,7 @@ reposts are dropped at triage, by text only.
 | `/templates` | lists the slide templates: preview, edit, hide or delete. See [managing templates](themes.md#managing-templates-from-chat) |
 | `/newtemplate` | makes a template from screenshots or a description. See [making one](themes.md#making-one) |
 | `/help` | what the bot does |
+| `/again` | followed by a link or text: make a post even if that source was used before |
 | `/post` | answers a question the bot asked: post with what it found |
 | `/drop` | answers a question the bot asked: drop the item |
 
@@ -336,6 +342,9 @@ Requeue targets are the nine worker-owned stages. Choosing the right one:
 | just the images | `composed` |
 | republish the same deck | `publishing` |
 
+For a YouTube post, `triaged` picks the topics again from the saved transcript, and a
+part of a series stays that part.
+
 A requeue resets the attempt counter — it is a fresh attempt, not the
 continuation of a failing one.
 
@@ -444,7 +453,7 @@ dashboard`. `config/` and `templates/` are mounted, so edits there need only
 | Limit | Value | Imposed by |
 |---|---|---|
 | slides per carousel | 10 | Instagram |
-| hashtags | 5 | project convention |
+| hashtags | 5, letters, digits and `_` only | project convention; Instagram ends a tag at any other character |
 | posts / 24h | 50 | Instagram (carousel) |
 | Telegram message | 4096 chars | Telegram |
 | Telegram caption | 1024 chars | Telegram |

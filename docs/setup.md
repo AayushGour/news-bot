@@ -14,9 +14,10 @@ Meta's app screens. Every variable is listed in the
 | Ollama | local models (the default provider, and the fallback for OpenRouter) | `curl localhost:11434/api/tags` |
 | `cloudflared` | public media host for local MinIO | `cloudflared --version` |
 | Chromium | slide rendering | installed by Playwright below |
+| Node 22+ and `ffmpeg` | YouTube links and stills from videos (both are in the Docker image) | `node --version`, `ffmpeg -version` |
 
 ```bash
-brew install uv ollama cloudflared
+brew install uv ollama cloudflared node ffmpeg
 uv sync
 ./.venv/bin/python -m playwright install chromium
 ```
@@ -98,11 +99,16 @@ Hosted, with local fallback:
 ```
 LLM_PROVIDER=openrouter
 OPENROUTER_API_KEY=sk-or-v1-...
-OPENROUTER_MODEL_CHEAP=nvidia/nemotron-3.5-super-vl:free
-OPENROUTER_MODEL_GOOD=nvidia/nemotron-3-ultra-550b-a55b:free
-OPENROUTER_MODEL_VISION=google/gemma-4-31b-it:free
+OPENROUTER_MODELS_CHEAP=nvidia/nemotron-3.5-super-vl:free,nvidia/nemotron-3.5-lightning:free
+OPENROUTER_MODELS_GOOD=nvidia/nemotron-3.5-super-vl:free,prime-intellect/intellect-4:free,nvidia/nemotron-3.5-lightning:free
+OPENROUTER_MODELS_VISION=particle-ai/particle-1:free,nvidia/nemotron-3.5-super-vl:free,google/gemma-4-31b-it:free
 FALLBACK_TO_LOCAL=true
 ```
+
+Each list is tried in order. Free models come and go: if posts slow down or a model
+is reported missing, check it at `https://openrouter.ai/models?max_price=0` and swap
+in another `:free` one. The limits (20 requests a minute; 1,000 a day once the account
+has bought 10 credits, 50 before that) are per account, so more keys do not raise them.
 
 Mixed — any one role can run elsewhere, e.g. the `good` model local while
 `cheap` and `vision` stay hosted:
@@ -117,9 +123,9 @@ Startup refuses three mistakes for every role that resolves to OpenRouter: no
 auto-router slug (`openrouter/free`, `openrouter/auto`). `openrouter/free` is
 a router, not a model: it re-picks per call, so quality is not reproducible.
 
-The three default slugs are the ones live-tested against this pipeline's own
+These slugs were live-tested against this pipeline's own
 schemas, not picked off advertised capabilities (`.claude/project-context.md`
-D9/D11 has the matrix):
+D9/D11 has the matrix). `nemotron-3-ultra` has been unavailable since 2026-12-26:
 
 | Role | Slug | Tested against | Result |
 |---|---|---|---|
@@ -185,8 +191,8 @@ comments, create an app at <https://www.reddit.com/prefs/apps> (type
 the app name) and secret in `.env` as `REDDIT_CLIENT_ID` and
 `REDDIT_CLIENT_SECRET` and run `docker compose up -d app`.
 
-YouTube links need `ffmpeg` and Node on the PATH (yt-dlp itself is a pinned
-Python dependency). If every video starts failing with "yt-dlp failed (it may
+YouTube links need `ffmpeg` and Node 22 or newer on the PATH (yt-dlp itself is a
+pinned Python dependency). The Docker image has both; it does not have Whisper. If every video starts failing with "yt-dlp failed (it may
 need updating)", raise the `yt-dlp` and `yt-dlp-ejs` pins together, run
 `uv lock`, and deploy. Videos without captions also need
 [whisper.cpp](https://github.com/ggml-org/whisper.cpp): point `WHISPER_BIN` at
