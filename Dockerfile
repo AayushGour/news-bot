@@ -2,7 +2,7 @@
 # arm64 and Chromium renders real decks. Base is python:3.13-slim (Debian trixie)
 # because pyproject.toml needs Python >=3.13 and Microsoft's playwright images
 # bundle an older one; `playwright install --with-deps` does the apt work.
-FROM python:3.13-slim
+FROM python:3.15-slim
 
 ARG TARGETARCH
 # Pinned cloudflared release; sha256 from the GitHub release asset digests.
