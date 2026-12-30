@@ -40,6 +40,7 @@ from typing import Any
 
 from ..config import REVISE_ENGINES_BLOCKED_RETRY_S
 from ..conversation import NeedsInput
+from ..coverage import OFF_STORY_KEY
 from ..db import Database, now_iso
 from ..errors import EnginesBlocked, Retryforever
 from ..models import Item, Status
@@ -552,6 +553,8 @@ async def _persist(
         fields["verification"] = await run_advisory(
             replace(item, research=research, slides=slides, caption=caption), slides, caption, llm, settings,
         )
+        if (item.integrity or {}).get(OFF_STORY_KEY):  # the operator has now shaped this deck
+            fields["integrity"] = {k: v for k, v in item.integrity.items() if k != OFF_STORY_KEY} or None
     return fields
 
 

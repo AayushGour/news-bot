@@ -230,6 +230,13 @@ OFF_STORY_NOTE = "May not match the original story"
 STORY_MIN_WORDS = 3
 #: Editorial: a headline longer than this is a paragraph; the judge needs the claim, not the post.
 STORY_MAX_CHARS = 200
+#: A picture post has no headline: the judge gets what the picture says, capped here, and only if
+#: it is at least this many words (a banner such as "TECH NEWS & TRICKS" is not a story). Editorial.
+PICTURE_STORY_CHARS = 600
+PICTURE_MIN_WORDS = 10
+#: The longest post text any stage reads: Telegram's own message limit, the ceiling
+#: ``synthesize.SYNTHESIZE_RESERVED_TOKENS`` is sized for.
+POST_TEXT_CHARS = 4096
 
 _MD_LINK = re.compile(r"\[([^\]]*)\]\([^)]*\)")
 _BARE_URL = re.compile(r"(?:https?://|t\.me/|www\.)\S+", re.IGNORECASE)
@@ -237,37 +244,61 @@ _MD_MARKS = re.compile(r"[*_~`#>|]+")
 #: Emoji are symbols (So), skin-tone modifiers (Sk); the joiner and variation selector
 #: that glue them are format/mark characters.
 _EMOJI_CATEGORIES = {"So", "Sk", "Cf"}
+#: ``extract`` records "no text" as a transcript too.
+_NO_TEXT = re.compile(
+    r"^\W*(?:transcribed text:?\s*)?(?:none|n/?a|nothing)\b|\bno (?:visible |legible |readable )?text\b"
+    r"|\bnone visible\b|\bno text\b", re.IGNORECASE)
+
+
+def _plain(line: str) -> str:
+    """One line without emoji, markdown and links."""
+    line = _MD_LINK.sub(r"\1", line)
+    line = _BARE_URL.sub(" ", line)
+    line = _MD_MARKS.sub(" ", line)
+    line = "".join(
+        c for c in line if unicodedata.category(c) not in _EMOJI_CATEGORIES and c != "\ufe0f"
+    )
+    return " ".join(line.split())
 
 
 def story_headline(raw_text: str | None) -> str | None:
     """The post's own headline: its first line with at least ``STORY_MIN_WORDS`` words once
-    emoji, markdown and links are gone. ``None`` for a post that is only a link, only
-    a picture (no text) or only noise, so there is nothing to hold a deck to."""
+    emoji, markdown and links are gone. ``None`` for a post with no such line (only a link,
+    only a picture, only noise)."""
     for line in (raw_text or "").splitlines():
-        line = _MD_LINK.sub(r"\1", line)
-        line = _BARE_URL.sub(" ", line)
-        line = _MD_MARKS.sub(" ", line)
-        line = "".join(
-            c for c in line
-            if unicodedata.category(c) not in _EMOJI_CATEGORIES and c != "\ufe0f"
-        )
-        line = " ".join(line.split())
+        line = _plain(line)
         if len(re.findall(r"\w+", line)) >= STORY_MIN_WORDS:
             return line[:STORY_MAX_CHARS].rstrip()
     return None
 
 
-def post_text(item) -> str:
-    """The text of the story a post tells. Its own text; for a post whose text has no
-    headline (a picture alone, or a bare link) the text read off its image is added. Only
-    a transcript counts: ``extract`` stores "<transcript>\n\n<one-sentence description>",
-    so an entry without that blank line is a description alone, and a failed or generic
-    one must never become a headline."""
-    raw = (item.raw_text or "").strip()
-    if story_headline(raw):
-        return raw
+def _transcripts(item) -> list[str]:
+    """The text read off the post's pictures. ``extract`` stores "<transcript>\n\n<one-sentence
+    description>", so an entry without that blank line is a description alone; an entry whose
+    transcript says there is no text is empty. Neither is the story."""
+    out = []
     for image in (item.extracted or {}).get("image_descriptions", []):
-        transcript = str(image.get("description") or "").rpartition("\n\n")[0]  # "" without a blank line
-        if story_headline(transcript):
-            return f"{raw}\n\n{transcript}".strip()
-    return raw
+        transcript = str(image.get("description") or "").rpartition("\n\n")[0].strip()
+        if transcript and not _NO_TEXT.search(transcript):
+            out.append(transcript)
+    return out
+
+
+def post_text(item) -> str:
+    """What the post says, for the writers: its own text, plus the text of its pictures when
+    its own text has no headline. Capped at ``POST_TEXT_CHARS``."""
+    raw = (item.raw_text or "").strip()
+    if not story_headline(raw):
+        raw = "\n\n".join([raw, *_transcripts(item)]).strip()
+    return raw[:POST_TEXT_CHARS]
+
+
+def story_of(item) -> str | None:
+    """What a finished deck is held to: the post's headline, or for a picture post the
+    capped text of its pictures. ``None`` when there is nothing story-like to check."""
+    if headline := story_headline(item.raw_text):
+        return headline
+    text = _plain(" ".join(_transcripts(item)))
+    if len(re.findall(r"\w+", text)) < PICTURE_MIN_WORDS:
+        return None
+    return text[:PICTURE_STORY_CHARS].rstrip()
