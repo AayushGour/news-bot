@@ -30,6 +30,3 @@ LEGACY_SLIDE_TYPES = ("code",)
 #: The tail of every deck, in the order they must appear. A deck ending on a
 #: body slide has no attribution, so one of these is guaranteed, not requested.
 CLOSING_TYPES = ("links", "sources", "follow")
-
-#: A list's slides that are not one of its things.
-NOT_LIST_ITEM = ("hook", "takeaway", "photo", *CLOSING_TYPES)

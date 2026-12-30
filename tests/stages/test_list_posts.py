@@ -584,7 +584,7 @@ async def test_the_sources_spelling_of_a_link_is_returned_not_the_models(
 
 async def test_an_item_dropped_as_a_call_to_action_still_counts_against_the_floor(
         fake_llm, settings):
-    deck = _deck(3)
+    deck = _deck(3, hook="3 tools")
     deck["slides"][1]["sub"] = "Subscribe to feeds in the terminal"
     fake_llm.queue(deck)
     with pytest.raises(Retryable):
@@ -723,7 +723,7 @@ async def test_a_cover_that_claims_the_whole_source_is_asked_again_and_of_the_to
     fake_llm.queue(_deck(7, hook="7 of the 18 top AI startups", caption="7 of the 18."))
     out = await compose(_list_item(7, research=notes), fake_llm, settings)
     assert out["slides"][0]["headline"] == "7 of the 18 top AI startups"
-    assert '"7 of the 18"' in fake_llm.calls[1].user.split("REVISION REQUESTED")[-1]
+    assert "say 7 of the 18" in fake_llm.calls[1].user.split("REVISION REQUESTED")[-1]
 
     fake_llm.calls.clear()
     fake_llm.queue(_deck(7, hook="7 of the 18 top AI startups", caption="7 of the 18."))

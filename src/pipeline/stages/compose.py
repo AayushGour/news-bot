@@ -31,7 +31,7 @@ from ..budget import (
 from ..conversation import NeedsInput
 from ..elements import BG_KEY, ELEMENTS, IMAGE_MODES, MIN_ITEMS, PRESETS
 from ..deck_shape import (  # noqa: F401  (re-exported)
-    CLOSING_TYPES, MAX_SLIDES, MIN_LIST_ITEMS, MIN_SLIDES, NOT_LIST_ITEM, SLIDE_TYPES,
+    CLOSING_TYPES, MAX_LIST_ITEMS, MAX_SLIDES, MIN_LIST_ITEMS, MIN_SLIDES, SLIDE_TYPES,
 )
 from ..rich_text import (
     BODY_MAX_CHARS,
@@ -950,8 +950,10 @@ async def compose(item: Item, llm, settings=None) -> dict:
         )
         slides = normalise_slides(doc.get("slides") or [], images)
 
-    if item.intent == "video":
+    if item.intent in ("video", "list"):
         def faults(slides: list[dict], doc: dict) -> list[str]:
+            if item.intent == "list":
+                return _cover_count_faults(slides, _source_total(item))
             # A regenerated deck may lack a topic because the operator asked for that.
             lost = [] if item.slides else missing_topics(topics, _all_text(slides, {}))
             return [
@@ -1004,49 +1006,28 @@ async def compose(item: Item, llm, settings=None) -> dict:
                 resume_status=Status.RESEARCHED,
             )
 
-    def finish(slides: list[dict]) -> list[dict]:
-        if item.intent == "list":
-            slides = _restore_repo_facts(slides, deck_notes(item))
-            # The index is built from the notes, never the model's: its links can be invented
-            # and its title can state a count. A sources slide beside it would cost an item.
-            slides = [s for s in slides if s.get("type") not in ("links", "sources")]
-            slides = ensure_links_slide(slides, deck_notes(item))
-        # Size is judged on what the composer actually produced. Checking after the
-        # closing slides were added would let two generated slides pad a deck with
-        # one real slide up to the minimum and ship it.
-        if len(slides) < MIN_SLIDES:
-            raise Retryable(f"composer produced only {len(slides)} usable slides")
-        slides = drop_duplicate_ctas(slides)
-        # A list has no channel-free closing: without a links index it still names its sources.
-        return ensure_closing_slide(slides, item.source == "dm" and item.intent != "list",
-                                    source_urls)
+    if item.intent == "list":
+        slides = _restore_repo_facts(slides, deck_notes(item))
+        # The index is built from the notes, never the model's: its links can be invented
+        # and its title can state a count. A sources slide beside it would cost an item.
+        slides = [s for s in slides if s.get("type") not in ("links", "sources")]
+        slides = ensure_links_slide(slides, deck_notes(item))
+    # Size is judged on what the composer actually produced. Checking after the
+    # closing slides were added would let two generated slides pad a deck with
+    # one real slide up to the minimum and ship it.
+    if len(slides) < MIN_SLIDES:
+        raise Retryable(f"composer produced only {len(slides)} usable slides")
+    slides = drop_duplicate_ctas(slides)
+    # A list has no channel-free closing: without a links index it still names its sources.
+    slides = ensure_closing_slide(slides, item.source == "dm" and item.intent != "list",
+                                  source_urls)
 
-    slides = finish(slides)
     if item.intent == "list":
         # Judged after every cut, on the items that really ship.
-        shown = len(list_items(slides))
-        if shown < MIN_LIST_ITEMS:
-            raise Retryable(f"list deck has {shown} item slides, needs {MIN_LIST_ITEMS}")
-        cover = str(next((s for s in slides if s.get("type") == "hook"), {}).get("headline", ""))
-        if headline_counts(cover) and shown not in map(int, re.findall(r"\d+", cover)):
-            # The cover counts items, and not the ones the deck holds. No number here is
-            # safe to rewrite by pattern ("Windows 11 tools"), so the composer is asked
-            # once, as the video path does, and whatever it returns ships.
-            log.info("item %s: cover count is not %d; rewriting the deck once", item.id, shown)
-            total = _source_total(item)
-            again = await llm.good(
-                SYSTEM, "\n\n".join([*parts, (
-                    f"REVISION REQUESTED — the cover states a number of items that is not the "
-                    f"{shown} the deck holds. Say {shown} in the hook and the caption"
-                    + (f' ("{shown} of the {total}")' if total > shown else "")
-                    + ", and change nothing else." + override)]),
-                **_deck_schemas(), temperature=0.4,
-            )
-            redone = finish(normalise_slides(again.get("slides") or [], images))
-            if len(list_items(redone)) >= MIN_LIST_ITEMS:
-                slides, doc = redone, again
+        found = len(list_items(slides))
+        if found < MIN_LIST_ITEMS:
+            raise Retryable(f"list deck has {found} item slides, needs {MIN_LIST_ITEMS}")
         credit = _credit_unseen_page(item, slides, credit)
-
     caption = build_caption(str(doc.get("caption", "")), doc.get("hashtags") or [], credit,
                             lead=series.part_label(item))
 
@@ -1408,14 +1389,10 @@ MIN_INDEX_LINKS = 2
 
 def _distinct(raw: list) -> list:
     """The items of a links/sources list with each link once: "a/b/" is "a/b"."""
-    seen: set[str] = set()
-    out = []
+    seen: dict[str, object] = {}
     for value in raw:
-        key = (_clean_text_item(value) or "").rstrip("/").casefold()
-        if key and key not in seen:
-            seen.add(key)
-            out.append(value)
-    return out
+        seen.setdefault((_clean_text_item(value) or "").rstrip("/").casefold(), value)
+    return [value for key, value in seen.items() if key]
 
 
 def _clean_row(row) -> list | None:
@@ -2054,7 +2031,7 @@ REPO_FACT_FIELDS = ("owner", "name", "url", "stars", "language", "logo")
 
 
 def _note_for(slide: dict, notes: list[dict]) -> dict | None:
-    """The researched note a repo slide is about: by name (and owner when names repeat), else by url."""
+    """The note a repo slide is about: its name (and owner if names repeat), else its url."""
     name = str(slide.get("name", "")).lower()
     same = [n for n in notes if n.get("name") and n["name"].lower() == name]
     if len(same) > 1:  # same-named repositories keep their own facts
@@ -2183,7 +2160,7 @@ def ensure_links_slide(slides: list[dict], notes: list[dict]) -> list[dict]:
 
 def list_items(slides: list[dict]) -> list[dict]:
     """The list's own things: every slide but the hook, the takeaway, a photo and the tail."""
-    return [s for s in slides if s.get("type") not in NOT_LIST_ITEM]
+    return [s for s in slides if s.get("type") not in ("hook", "takeaway", "photo", *CLOSING_TYPES)]
 
 
 def _source_total(item: Item) -> int:
@@ -2191,12 +2168,22 @@ def _source_total(item: Item) -> int:
     return max((int(n.get("total") or 0) for n in deck_notes(item)), default=0)
 
 
-def _credit_unseen_page(item: Item, slides: list[dict], credit: str) -> str:
-    """Add the page the items were read from to the credit, unless a slide already shows it.
+def _cover_count_faults(slides: list[dict], total: int) -> list[str]:
+    """A cover that counts items, and not the ones the deck holds, is asked for again.
 
-    An item with its own link is shown by that link, so the article that listed it is
-    otherwise named nowhere.
+    No number is safe to rewrite by pattern ("Windows 11 tools"), so the composer does it.
     """
+    cover = str(next((s for s in slides if s.get("type") == "hook"), {}).get("headline", ""))
+    shown = min(len(list_items(slides)), MAX_LIST_ITEMS)
+    if (shown < MIN_LIST_ITEMS or not headline_counts(cover)
+            or shown in map(int, re.findall(r"\d+", cover))):
+        return []  # too few items is refused later, whatever the cover says
+    return [f"  - the cover states a number of items that is not the {shown} the deck holds; "
+            f"say {shown}{f' of the {total}' if total > shown else ''} in the hook and the caption"]
+
+
+def _credit_unseen_page(item: Item, slides: list[dict], credit: str) -> str:
+    """Credit the page the items were read from, unless a slide shows it (their own links hide it)."""
     shown = {str(u).rstrip("/").casefold() for s in slides
              for u in [s.get("url"), *(s.get("links") or []), *(s.get("urls") or [])] if u}
     for note in deck_notes(item):

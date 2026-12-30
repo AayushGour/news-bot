@@ -630,19 +630,14 @@ async def _search_items(
         len(kept), confidence, subject,
     )
 
+    def ask(found: list[dict]) -> NeedsInput:
+        # Carries what was found, so /post can send it on, which it is not offered below a deck.
+        return NeedsInput(_question(found, plan, len(seen)), resume_status=Status.TRIAGED,
+                          confidence=confidence, fields={"research": found})
+
     if confidence < MIN_SET_CONFIDENCE:
-        # Carry whatever was kept, even though it did not clear the bar. /post
-        # sends what we have on for approval, and an item parked here with
-        # nothing stored has nothing to send — the operator would be offered
-        # an option that cannot work. These are the cheap notes deliberately:
-        # extraction and logo fetching cost calls, and the set may never be
-        # asked for. Fewer than a deck needs cannot be posted, so /post is not offered.
-        raise NeedsInput(
-            _question(kept, plan, len(seen)),
-            resume_status=Status.TRIAGED,
-            confidence=confidence,
-            fields={"research": [_note(c, subject, repos) for c in kept]},
-        )
+        # Cheap notes deliberately: extraction costs calls, and the set may never be asked for.
+        raise ask([_note(c, subject, repos) for c in kept])
 
     if repos:
         notes = [_note(c, subject, repos) for c in kept]
@@ -658,12 +653,7 @@ async def _search_items(
             notes = [_note(c, subject, repos) for c in kept]
     if len(notes) < MIN_LIST_ITEMS:
         # Counted in items, not pages: two pages can hold five things, and one can hold one.
-        raise NeedsInput(
-            _question(notes, plan, len(seen)),
-            resume_status=Status.TRIAGED,
-            confidence=confidence,
-            fields={"research": notes},
-        )
+        raise ask(notes)
     await _attach_logos(notes, item, http, settings)  # only a repository has an avatar
     return notes, confidence
 
@@ -805,7 +795,6 @@ it gives none."""
 #: GitHub owner and repository names: letters, digits, "-", "_", "." and nothing else.
 _GITHUB_OWNER = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}")
 _GITHUB_REPO = re.compile(r"[\w.-]{1,100}")
-_GITHUB_HOSTS = ("github.com", "www.github.com")
 #: github.com paths that look like owner/name and are not a repository.
 _GITHUB_RESERVED = frozenset({
     "features", "topics", "orgs", "marketplace", "sponsors", "collections", "trending",
@@ -814,8 +803,7 @@ _GITHUB_RESERVED = frozenset({
 })
 #: Marks a post puts around a link: markdown emphasis, code, brackets, quotes.
 _LINK_MARKS = "*_`<>()[]\"'.,;:!?"
-_LINK = re.compile(r"https?://[^\s<>\"'\[\]]+")
-_BARE_GITHUB = re.compile(r"(?<![/\w.])(?:www\.)?github\.com/[\w.-]+/[\w.-]+")
+_LINK = re.compile(r"https?://[^\s<>\"'\[\]]+|(?<![/\w.])(?:www\.)?github\.com/[\w.-]+/[\w.-]+")
 
 
 def _clean(url: str) -> str:
@@ -837,10 +825,9 @@ def _key(url: str) -> str:
 
 def _links_in(text: str) -> dict[str, str]:
     """Every link the text holds, by ``_key``, in the text's own spelling."""
-    found = _LINK.findall(text) + ["https://" + m for m in _BARE_GITHUB.findall(text)]
     links: dict[str, str] = {}
-    for url in map(_clean, found):
-        links.setdefault(_key(url), url)
+    for url in map(_clean, _LINK.findall(text)):
+        links.setdefault(_key(url), url if url.startswith("http") else "https://" + url)
     return links
 
 
@@ -858,7 +845,7 @@ def _github_repo(url: str) -> tuple[str, str] | None:
     """(owner, name) when the link is exactly github.com/owner/name, else None."""
     parts = urlparse(url)
     segments = [s for s in parts.path.split("/") if s]
-    if (parts.hostname or "").lower() not in _GITHUB_HOSTS or len(segments) != 2:
+    if (parts.hostname or "").lower() not in ("github.com", "www.github.com") or len(segments) != 2:
         return None
     owner, name = segments[0], segments[1].removesuffix(".git")
     if (_GITHUB_OWNER.fullmatch(owner) and owner.lower() not in _GITHUB_RESERVED
