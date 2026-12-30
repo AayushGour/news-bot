@@ -11,6 +11,8 @@ and prompt, so change them only deliberately.
 
 from __future__ import annotations
 
+from typing import NamedTuple
+
 #: How a reusable image may be placed on a slide.
 IMAGE_MODES = ["hero", "inset", "background"]
 #: The mode whose image is drawn as the slide's backdrop (legacy: before ``bg.image``).
@@ -83,3 +85,83 @@ PRESETS: dict[str, tuple[str, ...]] = {
     "sources": ("urls",),
     "follow": ("sub",),
 }
+
+
+# ---------------------------------------------------------------- component slide types (T429)
+#
+# Twelve slide types drawn from structured fields (templates/slides/<type>.html.j2) with
+# no element macros. They are deliberately NOT in PRESETS: PRESETS derives the composer's
+# SLIDE_TYPE_FIELDS, and these types are renderable before the composer may choose them.
+# COMPONENT_LIMITS is the one place their shapes and caps live; the renderer, the tests
+# and the (later) composer contract all read it.
+
+#: The cap every component headline shares unless COMPONENT_LIMITS gives it its own.
+HEADLINE_MAX = 45
+STEP_OF_MIN, STEP_OF_MAX = 2, 8
+CYCLE_MIN = 3
+CYCLE_BOXES_MAX = 4  # 3-4 steps are drawn as boxes, 5-8 as a polygon, more as a `flow`
+CYCLE_POLYGON_MAX = 8
+#: Per node count: (up to this many nodes, name cap, detail cap).
+CYCLE_NODE_CAPS = ((CYCLE_BOXES_MAX, 22, 60), (6, 12, 36), (CYCLE_POLYGON_MAX, 12, 24))
+ROADMAP_KEYS = ("now", "next", "later")
+BETTER_VALUES = ("higher", "lower")
+
+
+class Range(NamedTuple):
+    """A whole number from ``min`` to ``max`` inclusive."""
+
+    min: int
+    max: int
+
+
+class Items(NamedTuple):
+    """A list of ``min``..``max`` items; ``item`` is a plain string's cap, or a spec."""
+
+    min: int
+    max: int
+    item: int | dict
+
+
+#: field -> int (text, at most this many characters), None (text, no stated cap), float
+#: (any number), a tuple (one of these strings), Range, Items, or a dict (a nested object
+#: of the same). A name ending "?" is optional: absent, it draws nothing. ``headline`` is
+#: on every slide and is listed only where it has its own cap (step).
+COMPONENT_LIMITS: dict[str, dict] = {
+    "step": {
+        "step_no": Range(1, STEP_OF_MAX), "step_of": Range(STEP_OF_MIN, STEP_OF_MAX),
+        "headline": 28, "instruction": 80, "path?": Items(1, 3, 14), "tip?": 50,
+        "prev?": 40, "next?": 40, "cmd?": 60,
+    },
+    "timeline": {"events": Items(3, 5, {"when": 30, "what": 70})},
+    "readout": {
+        "tag?": 24,
+        "reading": {"label": 28, "value?": float, "max?": float, "unit?": 8,
+                    "better?": BETTER_VALUES, "word?": 14, "by?": 24},
+        "rows": Items(1, 4, {"k": 16, "v": 40}),
+        "note?": {"label": 20, "text": 90},
+    },
+    "mythbust": {"pairs": Items(2, 3, {"myth": 50, "fact": 70})},
+    "changes": {"changes": Items(2, 4, {"item": 28, "before": 40, "after": 40})},
+    "howto": {
+        "needs?": Items(1, 3, 16), "steps": Items(3, 5, {"do": 40, "cmd?": 48}), "done?": 60,
+    },
+    "ifthen": {"rules": Items(2, 4, {"if": 55, "then": 45})},
+    "stairs": {"stages": Items(3, 5, {"name": 20, "detail": 36})},
+    "cycle": {
+        "nodes": Items(CYCLE_MIN, CYCLE_POLYGON_MAX, {"name": 22, "detail?": 60}),
+        "center?": 12,
+    },
+    "picks": {"picks": Items(3, 5, {"name": 22, "what": 40, "tag?": 14})},
+    "qa": {"pairs": Items(2, 3, {"q": 60, "a": 110})},
+    "roadmap": {"lanes": Items(2, 3, {"key": ROADMAP_KEYS, "label": None,
+                                       "items": Items(1, 2, 40)})},
+}
+COMPONENT_TYPES: tuple[str, ...] = tuple(COMPONENT_LIMITS)
+
+
+def cycle_caps(count: int) -> tuple[int, int]:
+    """(name cap, detail cap) for a cycle of ``count`` nodes, 3 to 8."""
+    for most, name, detail in CYCLE_NODE_CAPS:
+        if count <= most:
+            return name, detail
+    raise ValueError(f"a cycle of {count} nodes is drawn as a flow, not a cycle")
