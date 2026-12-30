@@ -285,6 +285,8 @@ async def test_strict_mode_text_inside_markers_wins_over_a_wrong_id():
 async def test_strict_mode_id_must_be_the_whole_entry():
     assert await _strict(["2nd slide"]) is None
     assert await _strict(["ask-2 please"]) is None
+    assert await _strict(["ask-1 and ask-2"]) is None, "naming two must not pass one of them"
+    assert await _strict(["ask-2: covered"]) is None
 
 
 async def test_strict_mode_case_variant_duplicate_asks_resolve_to_the_first():

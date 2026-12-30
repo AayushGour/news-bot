@@ -75,8 +75,7 @@ def _clean_clauses(clauses: list[str] | None) -> list[str]:
 
 _LEAD_NOISE = re.compile(r"^(?:[\s\-*+\u2022\u2013\u2014>]+|\d+[.)]\s+)+")
 _QUOTES = " \t\"'`\u201c\u201d\u2018\u2019"
-#: "ask-1", "1", and an id with a remark behind it: "ask-1: not addressed".
-_ASK_ID = re.compile(r"^(?:(?:id=)?ask[-_ ]?(?=\d+\b)|(?=\d+$))(\d+)\b")
+_ASK_ID = re.compile(r"^(?:ask[-_ ]?)?(\d+)$")
 
 
 def _fold(text: str) -> str:
@@ -107,6 +106,9 @@ def _resolve_echo(entry: object, clauses: list[str], nonce: str) -> str | None:
         m = _ASK_ID.match(_fold(candidate))
         if m and 1 <= int(m.group(1)) <= len(clauses):
             return clauses[int(m.group(1)) - 1]
+    # "ask-1: not addressed": with one ask a remark behind the id is no ambiguity.
+    if len(clauses) == 1 and re.match(r"(?:id=)?ask[-_ ]?1\b", _fold(body)):
+        return clauses[0]
     return None
 
 
