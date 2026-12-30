@@ -27,6 +27,15 @@ BACKFILL_LIMIT = 20
 VIDEO_SUFFIXES = (".mp4", ".mov", ".webm", ".mkv")
 FRAME_TIMEOUT_S = 60
 
+#: A channel appends its sponsor line to normal posts (129 of them); it is cut at intake
+#: so it never reaches a prompt. Markdown link syntax around the name is tolerated.
+SPONSOR_FOOTER = re.compile(
+    r"^[^\w\n]*\[?Rainbet\.com\]?(?:\([^)\n]*\))? the #1 Non-KYC Crypto Casino & Sportsbook[^\n]*\n?",
+    re.IGNORECASE | re.MULTILINE,
+)
+#: A post that opens as the casino's own promo is an advert, not news (item 1912).
+ADVERT_OPENING = re.compile(r"\W*Rainbet is the #1 Non-KYC crypto casino", re.IGNORECASE)
+
 UNNAMED = "(name unavailable: not joined, or a wrong id?)"
 
 #: /addchannel input (length is bounded by the patterns): strictly @name, a t.me/name link (a /123 post suffix is dropped), or an id.
@@ -76,7 +85,7 @@ def message_fields(message: Any) -> dict:
     return {
         "source_chat_id": chat_id,
         "source_msg_id": getattr(message, "id", None),
-        "raw_text": (getattr(message, "text", None) or "").strip(),
+        "raw_text": SPONSOR_FOOTER.sub("", getattr(message, "text", None) or "").strip(),
     }
 
 
@@ -97,7 +106,11 @@ class ChannelListener:
         if not is_usable(message):
             return None
 
+        if ADVERT_OPENING.match(getattr(message, "text", None) or ""):
+            return None
         fields = message_fields(message)
+        if not fields["raw_text"] and getattr(message, "media", None) is None:
+            return None  # nothing was left but the sponsor line
         media_paths: list[str] = []
 
         if getattr(message, "media", None) is not None:

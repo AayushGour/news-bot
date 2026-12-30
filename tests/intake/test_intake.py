@@ -215,6 +215,40 @@ async def test_ingest_skips_messages_with_neither_text_nor_media(db, settings):
                                                  chat_id=-100)) is None
 
 
+SPONSOR = "💧 Rainbet.com the #1 Non-KYC Crypto Casino & Sportsbook"
+ADVERT = (
+    "Rainbet is the #1 Non-KYC crypto casino & sportsbook.\n"
+    "Sign up with our affiliate link or code NEWS for a bonus.\n"
+    "Daily Race: top players share a prize pool."
+)
+
+
+def _post(text, msg_id=1, media=None):
+    return SimpleNamespace(id=msg_id, text=text, media=media, chat_id=-100)
+
+
+async def test_the_sponsor_footer_is_stripped_and_the_story_kept(db, settings):
+    listener = ChannelListener(db, FakeTelethon([]), settings)
+    item_id = await listener.ingest(_post(f"{STORY}\n\n{SPONSOR}"))
+    assert (await db.get_item(item_id)).raw_text == STORY
+
+
+async def test_a_post_that_is_only_the_advert_is_not_stored(db, settings):
+    listener = ChannelListener(db, FakeTelethon([]), settings)
+    assert await listener.ingest(_post(ADVERT, 1)) is None
+    assert await listener.ingest(_post(ADVERT, 2, media=object())) is None
+    assert await listener.ingest(_post(SPONSOR, 3)) is None
+
+
+async def test_news_that_mentions_the_casino_is_kept_whole(db, settings):
+    story = ("Regulators fined Rainbet, a non-KYC crypto casino & sportsbook, "
+             "over missing licence checks. Its ads say Rainbet is the #1 Non-KYC "
+             "crypto casino, officials noted on Monday.")
+    listener = ChannelListener(db, FakeTelethon([]), settings)
+    item_id = await listener.ingest(_post(story))
+    assert (await db.get_item(item_id)).raw_text == story
+
+
 # ------------------------------------------------- commands and thin input
 
 
