@@ -27,14 +27,15 @@ BACKFILL_LIMIT = 20
 VIDEO_SUFFIXES = (".mp4", ".mov", ".webm", ".mkv")
 FRAME_TIMEOUT_S = 60
 
-#: A channel appends its sponsor line to normal posts (129 of them); it is cut at intake
-#: so it never reaches a prompt. Markdown link syntax around the name is tolerated.
-SPONSOR_FOOTER = re.compile(
-    r"^[^\w\n]*\[?Rainbet\.com\]?(?:\([^)\n]*\))? the #1 Non-KYC Crypto Casino & Sportsbook[^\n]*\n?",
-    re.IGNORECASE | re.MULTILINE,
+#: A channel appends its sponsor line to normal posts (129 of them); it is cut so it
+#: never reaches a prompt. Matched on the text with bold/italic marks and links removed.
+SPONSOR_LINE = re.compile(
+    r"\W*Rainbet\.com\s+the\s+#1\s+Non-KYC\s+Crypto\s+Casino\s+&\s+Sportsbook", re.IGNORECASE
 )
 #: A post that opens as the casino's own promo is an advert, not news (item 1912).
-ADVERT_OPENING = re.compile(r"\W*Rainbet is the #1 Non-KYC crypto casino", re.IGNORECASE)
+ADVERT_OPENING = re.compile(r"\W*Rainbet\s+is\s+the\s+#1\s+Non-KYC\s+crypto\s+casino", re.IGNORECASE)
+#: Markdown Telethon renders: ** __ ` marks, and [label](url) reduced to label.
+_MARKUP = re.compile(r"[*_`\[]|\]\([^)\n]*\)|\]")
 
 UNNAMED = "(name unavailable: not joined, or a wrong id?)"
 
@@ -76,6 +77,20 @@ async def video_frame(video: Path) -> Path | None:
     return frame
 
 
+def plain(text: str) -> str:
+    """``text`` without markdown marks and link targets, for matching only."""
+    return _MARKUP.sub("", text)
+
+
+def strip_sponsor(text: str | None) -> str:
+    """``text`` without the channel's sponsor line, for channel posts and operator messages alike,
+    so a forwarded post still hashes the same as the channel's copy."""
+    text = text or ""
+    lines = text.splitlines()
+    kept = [ln for ln in lines if not SPONSOR_LINE.match(plain(ln))]
+    return "\n".join(kept).strip() if len(kept) < len(lines) else text.strip()
+
+
 def message_fields(message: Any) -> dict:
     """Extract the parts of a Telethon message the pipeline cares about."""
     chat_id = getattr(message, "chat_id", None)
@@ -85,7 +100,7 @@ def message_fields(message: Any) -> dict:
     return {
         "source_chat_id": chat_id,
         "source_msg_id": getattr(message, "id", None),
-        "raw_text": SPONSOR_FOOTER.sub("", getattr(message, "text", None) or "").strip(),
+        "raw_text": strip_sponsor(getattr(message, "text", None)),
     }
 
 
@@ -106,9 +121,11 @@ class ChannelListener:
         if not is_usable(message):
             return None
 
-        if ADVERT_OPENING.match(getattr(message, "text", None) or ""):
-            return None
         fields = message_fields(message)
+        if ADVERT_OPENING.match(plain(getattr(message, "text", None) or "")):
+            log.info("skipped advert from %s, message %s",
+                     fields["source_chat_id"], fields["source_msg_id"])
+            return None
         if not fields["raw_text"] and getattr(message, "media", None) is None:
             return None  # nothing was left but the sponsor line
         media_paths: list[str] = []

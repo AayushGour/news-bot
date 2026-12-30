@@ -249,6 +249,56 @@ async def test_news_that_mentions_the_casino_is_kept_whole(db, settings):
     assert (await db.get_item(item_id)).raw_text == story
 
 
+@pytest.mark.parametrize("footer", [
+    SPONSOR,
+    "**Rainbet.com** the #1 Non-KYC Crypto Casino & Sportsbook",
+    "💧 [**Rainbet.com**](https://example.com/r) the #1 Non-KYC Crypto Casino & Sportsbook",
+    "**💧 Rainbet.com the #1 Non-KYC Crypto Casino & Sportsbook**",
+    "[Rainbet.com the #1 Non-KYC Crypto Casino & Sportsbook](https://example.com/r)",
+    "💧 Rainbet.com   the #1  Non-KYC Crypto Casino & Sportsbook @rainbetcom",
+])
+async def test_sponsor_footer_variants_are_stripped(db, settings, footer):
+    listener = ChannelListener(db, FakeTelethon([]), settings)
+    item_id = await listener.ingest(_post(f"{STORY}\n\n{footer}\nSecond paragraph."))
+    assert (await db.get_item(item_id)).raw_text == f"{STORY}\n\nSecond paragraph."
+
+
+@pytest.mark.parametrize("opening", [
+    "**Rainbet** is the #1 Non-KYC crypto casino & sportsbook.",
+    "[Rainbet](https://example.com/r) is the #1 Non-KYC crypto casino & sportsbook.",
+    "🎰 **Rainbet is the #1 Non-KYC crypto casino**",
+    "Rainbet  is the #1 Non-KYC crypto casino",
+])
+async def test_advert_opening_variants_are_skipped_and_logged(db, settings, caplog, opening):
+    listener = ChannelListener(db, FakeTelethon([]), settings)
+    with caplog.at_level("INFO"):
+        assert await listener.ingest(_post(opening + "\nUse our affiliate link.", 7)) is None
+    assert "skipped advert from -100, message 7" in caplog.text
+    assert "affiliate" not in caplog.text
+
+
+async def test_a_forwarded_post_still_matches_the_channel_copy(db, settings):
+    """#790/#791: the forward carries the footer too; both must hash the same."""
+    listener = ChannelListener(db, FakeTelethon([]), settings)
+    await listener.ingest(_post(f"{STORY}\n\n{SPONSOR}"))
+    replies = []
+    out = await handle_dm(_message(text=f"{STORY}\n\n{SPONSOR}", message_id=9), db, settings,
+                          reply=lambda t: _collect(replies, t))
+    assert out is None and replies
+
+
+async def test_a_forwarded_post_loses_the_sponsor_line(db, settings):
+    got = await handle_dm(_message(text=f"{STORY}\n\n{SPONSOR}", message_id=9), db, settings)
+    assert (await db.get_item(got)).raw_text == STORY
+
+
+async def test_a_hand_queued_request_loses_the_sponsor_line(db, settings):
+    from pipeline.intake.manual import queue_request
+
+    i = await queue_request(db, settings, f"{STORY}\n{SPONSOR}")
+    assert (await db.get_item(i)).raw_text == STORY
+
+
 # ------------------------------------------------- commands and thin input
 
 

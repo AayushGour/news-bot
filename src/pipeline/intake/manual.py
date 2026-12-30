@@ -12,6 +12,7 @@ import logging
 
 from ..db import Database
 from ..models import Item
+from .channel import strip_sponsor
 
 log = logging.getLogger(__name__)
 
@@ -49,7 +50,7 @@ async def queue_request(
     on (chat, message) is what makes backfill safe to re-run, and a collision
     would silently drop either this request or a real message.
     """
-    text = (text or "").strip()
+    text = strip_sponsor(text)
     if len(text) < MIN_REQUEST_CHARS:
         raise TooThin(TOO_THIN)
 
