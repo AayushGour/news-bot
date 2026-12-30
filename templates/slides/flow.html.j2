@@ -1,9 +1,3 @@
 {% import 'elements.html.j2' as el %}
-{% import 'icons.html.j2' as ic %}
-{#- `repeat` marks a loop too long to draw as a cycle (9+ steps): the steps are drawn
-    compact and the last one leads back to the first. Only then is the slide wrapped in the
-    component frame; a plain flow renders exactly as before. -#}
-{% if s.repeat %}<div class="cx">{% endif %}
 <h2>{{ s.headline }}</h2>
 {{ el.steps(s) }}
-{% if s.repeat %}<div class="fr-rep">{{ ic.icon('repeat') }}Then repeat from step 1</div></div>{% endif %}

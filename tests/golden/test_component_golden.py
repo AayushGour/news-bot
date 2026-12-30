@@ -1,6 +1,7 @@
 """T429: fit + golden pixel baseline of the component slide types (opt-in: ``-m golden``).
 
-One deck holds every component at its fewest and most items and at its text caps, every
+One deck holds every component at its fewest and most items and at its text caps (the
+fewest items with full-length text too: fewer items draw larger, so that is their worst case), every
 loop size, a whole step sequence, and the score colours. It goes through the REAL render
 path on EVERY theme, so the overflow guard is the fit test: ``render`` raises ``Recompose``
 for a slide that still overflows after the shrink step. The three themes the owner
@@ -42,7 +43,10 @@ def deck() -> list[dict]:
     for kind in E.COMPONENT_TYPES:
         if kind == "cycle":
             continue
-        slides += [D.min_slide(kind), D.max_slide(kind)]
+        slides += [D.min_slide(kind), D.max_slide(kind), D.max_slide(kind, few=True)]
+    four = D.max_slide("howto")  # sizing changes at 3, 4 and 5 steps
+    four["steps"] = four["steps"][:4]
+    slides.append(four)
     slides += [D.cycle_slide(n, high=True) for n in range(E.CYCLE_MIN, E.CYCLE_POLYGON_MAX + 1)]
     slides += [D.cycle_slide(E.CYCLE_MIN, high=False), D.cycle_slide(E.CYCLE_POLYGON_MAX, high=False)]
     slides += D.step_sequence()

@@ -27,15 +27,16 @@ def fill(length: int, offset: int = 0) -> str:
     return text[:length].rstrip().ljust(length, "x")
 
 
-def _value(spec, *, high: bool, n: int = 0):
-    """A value for one field spec, at its cap (``high``) or its floor."""
+def _value(spec, *, high: bool, n: int = 0, few: bool = False):
+    """A value for one field spec, at its cap (``high``) or its floor; ``few`` keeps lists at
+    their fewest items while the text stays at its cap."""
     if isinstance(spec, E.Range):
         return spec.max if high else spec.min
     if isinstance(spec, E.Items):
-        count = spec.max if high else spec.min
-        return [_value(spec.item, high=high, n=i + n) for i in range(count)]
+        count = spec.max if high and not few else spec.min
+        return [_value(spec.item, high=high, n=i + n, few=few) for i in range(count)]
     if isinstance(spec, dict):
-        return _object(spec, high=high, n=n)
+        return _object(spec, high=high, n=n, few=few)
     if isinstance(spec, tuple):
         return spec[n % len(spec)]
     if spec is float:
@@ -43,26 +44,27 @@ def _value(spec, *, high: bool, n: int = 0):
     return fill(spec if high else SHORT, n) if spec else fill(20 if high else SHORT, n)
 
 
-def _object(fields: dict, *, high: bool, n: int = 0) -> dict:
+def _object(fields: dict, *, high: bool, n: int = 0, few: bool = False) -> dict:
     out = {}
     for name, spec in fields.items():
         optional = name.endswith("?")
         if optional and not high:
             continue
-        out[name.rstrip("?")] = _value(spec, high=high, n=n)
+        out[name.rstrip("?")] = _value(spec, high=high, n=n, few=few)
     return out
 
 
-def _slide(kind: str, *, high: bool) -> dict:
+def _slide(kind: str, *, high: bool, few: bool = False) -> dict:
     fields = dict(E.COMPONENT_LIMITS[kind])
     slide = {"type": kind, "headline": fill(fields.pop("headline", E.HEADLINE_MAX) if high else SHORT)}
-    slide.update(_object(fields, high=high))
+    slide.update(_object(fields, high=high, few=few))
     return slide
 
 
-def max_slide(kind: str) -> dict:
-    """``kind`` with every field present, at its cap and its most items."""
-    slide = _slide(kind, high=True)
+def max_slide(kind: str, *, few: bool = False) -> dict:
+    """``kind`` with every field present at its cap and its most items (``few``: its fewest
+    items, which draw larger and so are their own worst case)."""
+    slide = _slide(kind, high=True, few=few)
     if kind == "step":
         slide.update(step_no=3, step_of=E.STEP_OF_MAX)
     elif kind == "cycle":

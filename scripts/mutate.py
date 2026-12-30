@@ -763,7 +763,7 @@ MUTATIONS: list[Mutation] = [
         "T429: component text is autoescaped; no |safe on content",
     ),
     Mutation(
-        "flow-repeat-always", "templates/slides/flow.html.j2",
+        "flow-repeat-always", "templates/elements.html.j2",
         "{% if s.repeat %}<div class=\"fr-rep\">", "{% if true %}<div class=\"fr-rep\">",
         "tests/test_components.py",
         "T429: a plain flow must not say 'repeat from step 1'",

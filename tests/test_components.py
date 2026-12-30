@@ -219,6 +219,8 @@ def test_decks_honour_the_table():
     assert (len(step["instruction"]), len(step["cmd"]), len(step["tip"])) == (80, 60, 50)
     assert len(step["path"]) == 3 and all(len(p) == 14 for p in step["path"])
     assert "tip" not in D.min_slide("step") and "path" not in D.min_slide("step")
+    few = D.max_slide("mythbust", few=True)
+    assert len(few["pairs"]) == 2 and len(few["pairs"][0]["fact"]) == 70
     for n in range(3, 9):
         node = D.cycle_slide(n, high=True)["nodes"][0]
         assert (len(node["name"]), len(node["detail"])) == E.cycle_caps(n)

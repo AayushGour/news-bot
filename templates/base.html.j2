@@ -784,109 +784,6 @@
   .slide[data-shrink="1"] .tval{font-size:58px}
   .slide[data-shrink="1"] .kpis{gap:18px}
   .slide[data-shrink="1"] .tile{padding:26px 24px}
-  /* doodle shrink step (~15%). This block MUST stay after the generic
-     `.slide[data-shrink="1"]` rules above (same specificity, so source order
-     decides) or those rules win and the doodle sizes are dead. */
-  .style-doodle[data-shrink="1"] h1{font-size:96px}
-  .style-doodle[data-shrink="1"] h2{font-size:58px}
-  .style-doodle[data-shrink="1"] .sub{font-size:44px}
-  .style-doodle[data-shrink="1"] li,.style-doodle[data-shrink="1"] .repobullets li{font-size:44px;line-height:1.24}
-  .style-doodle[data-shrink="1"] ul,.style-doodle[data-shrink="1"] .repobullets{gap:22px}
-  .style-doodle[data-shrink="1"] .body{gap:30px}
-  .style-doodle[data-shrink="1"] ol.flow{gap:16px}
-  .style-doodle[data-shrink="1"] ol.flow b{font-size:44px}
-  .style-doodle[data-shrink="1"] ol.flow i{font-size:36px}
-  .style-doodle[data-shrink="1"] ol.flow li{padding-bottom:0}
-  .style-doodle[data-shrink="1"] ol.linklist .lu{font-size:30px}
-  .style-doodle[data-shrink="1"] ol.linklist .ln{font-size:38px}
-  .style-doodle[data-shrink="1"] ol.linklist{gap:18px}
-  .style-doodle[data-shrink="1"] .tval{font-size:56px}
-  .style-doodle[data-shrink="1"] .clabel{font-size:34px}
-  .style-doodle[data-shrink="1"] .codeblock pre{font-size:28px}
-  .style-doodle[data-shrink="1"] .vs .cell{font-size:36px}
-  .style-doodle[data-shrink="1"] .mxc{font-size:28px}
-  .style-doodle[data-shrink="1"] .mx-4 .mxc{font-size:24px}
-  .style-doodle[data-shrink="1"] .tli{font-size:32px}
-  .style-doodle[data-shrink="1"] blockquote{font-size:48px}
-  .style-doodle[data-shrink="1"] td{padding:0}
-  .style-doodle[data-shrink="1"] table{font-size:inherit}
-  .style-doodle[data-shrink="1"] tr{margin-bottom:18px}
-  .style-doodle[data-shrink="1"] td:first-child{font-size:36px}
-  .style-doodle[data-shrink="1"] td:last-child{font-size:46px}
-  .style-doodle[data-shrink="1"] .tile{padding:0}
-  .style-doodle[data-shrink="1"] .kpis{gap:30px 24px}
-  .style-doodle[data-shrink="1"] .tlabel{font-size:34px}
-  .style-doodle[data-shrink="1"] .tdelta{font-size:36px}
-  .style-doodle[data-shrink="1"] .chart{grid-template-columns:240px minmax(120px,1fr) fit-content(330px);column-gap:18px}
-  .style-doodle[data-shrink="1"] .cval{min-width:140px;font-size:40px}
-  .style-doodle[data-shrink="1"] .ctrack{height:34px}
-  .style-doodle[data-shrink="1"] .stat .v{font-size:92px}
-  .style-doodle[data-shrink="1"] .stat .l{font-size:40px}
-  .style-doodle[data-shrink="1"] .srcs div{font-size:32px}
-  .style-doodle[data-shrink="1"] .reponame{font-size:60px}
-  .style-doodle[data-shrink="1"] .repourl{font-size:28px}
-  .style-doodle[data-shrink="1"] .repodesc{font-size:40px}
-
-  /* per-theme treatment of the new types */
-  .style-newsprint .codeblock{background:#E4E6EA;border-left:6px solid var(--accent);
-                              border-radius:0}
-  .style-newsprint .codeblock .lang{background:var(--accent2);color:#fff;border-radius:0}
-  .style-newsprint ol.flow .n{border-radius:0;background:var(--accent)}
-  .style-newsprint blockquote{font-family:var(--font);font-weight:700}
-
-  .style-blockprint .codeblock{background:var(--card);border:5px solid var(--fg);
-                               border-radius:0;box-shadow:8px 8px 0 var(--fg)}
-  .style-blockprint .codeblock .lang{background:var(--fg);color:var(--card);border-radius:0}
-  .style-blockprint ol.flow .n{border-radius:0;background:var(--fg);color:var(--card)}
-  .style-blockprint ol.flow li::after{background:var(--fg);width:4px}
-  .style-blockprint .vs .colhead,.style-blockprint .mxh,.style-blockprint .tlhead{border-color:var(--fg)}
-  .style-blockprint .vs .cell.strong{border-left:4px solid var(--fg)}
-  .style-blockprint .mxc{border-bottom:3px solid var(--fg)}
-  .style-blockprint .tli::before{border-radius:0;background:var(--fg);width:18px;height:18px}
-  .style-blockprint blockquote{text-transform:uppercase;letter-spacing:-.03em}
-
-  .style-aurora .codeblock{background:rgba(0,0,0,.28);border:1px solid var(--rule);
-                           border-radius:22px}
-  .style-aurora ol.flow .n{background:linear-gradient(135deg,var(--accent),var(--accent2));
-                           color:#1A1033}
-
-  .style-newsprint .mdbody ol>li::before,.style-blockprint .mdbody ol>li::before{border-radius:0}
-  .style-blockprint .mdbody ol>li::before{background:var(--fg);color:var(--card)}
-  .style-blockprint .mdbody th{color:var(--fg);border-bottom-color:var(--fg)}
-  .style-blockprint .mdbody blockquote{border-left-color:var(--fg);text-transform:none}
-  .style-blockprint .mdbody td{border-bottom:3px solid var(--fg)}
-  .style-aurora .mdbody ol>li::before{background:linear-gradient(135deg,var(--accent),var(--accent2));color:#1A1033}
-  .style-sketchbook .mdbody ol>li::before{border-radius:50% 46% 54% 48%/48% 54% 46% 52%;top:4px}
-
-  /* doodle: centred hand-lettered text; its table rules turn cells into stacked
-     blocks (made for 2-column facts), so a Markdown table gets a real grid back. */
-  .style-doodle .mdbody{align-items:center;text-align:center}
-  .style-doodle .mdbody p{font-size:46px;line-height:1.28}
-  .style-doodle .mdbody p.mdh{font-size:52px}
-  .style-doodle .mdbody li,.style-doodle .mdbody li li{font-size:44px;line-height:1.26;padding-left:0;text-align:center}
-  .style-doodle .mdbody ul,.style-doodle .mdbody ol{align-items:center;gap:20px}
-  .style-doodle .mdbody ol>li{padding-left:0}
-  .style-doodle .mdbody ol>li::before{display:inline-block;position:static;width:auto;height:auto;
-    background:none;color:var(--accent);font-size:inherit;line-height:inherit;margin-right:12px}
-  .style-doodle .mdbody ol>li::before{content:counter(md) "."}
-  .style-doodle .mdbody blockquote{font-size:50px;border-left:0;padding:0}
-  .style-doodle .mdbody table{display:table;width:100%;font-size:38px}
-  .style-doodle .mdbody thead{display:table-header-group}
-  .style-doodle .mdbody tbody{display:table-row-group}
-  .style-doodle .mdbody tr{display:table-row;margin:0}
-  .style-doodle .mdbody th{display:table-cell;font-size:34px;letter-spacing:0;text-transform:none;
-                           border-bottom:4px solid var(--accent);text-align:center;padding:14px 18px}
-  .style-doodle .mdbody td,.style-doodle .mdbody td:first-child,.style-doodle .mdbody td:last-child{
-    display:table-cell;font-size:38px;color:var(--fg);font-weight:400;text-align:center;
-    padding:14px 12px;border:0}
-  .style-doodle[data-shrink="1"] .mdbody p{font-size:38px}
-  .style-doodle[data-shrink="1"] .mdbody li,.style-doodle[data-shrink="1"] .mdbody li li{font-size:36px}
-  .style-doodle[data-shrink="1"] .mdbody table{font-size:32px}
-  .style-doodle[data-shrink="1"] .mdbody th{font-size:28px}
-  .style-doodle[data-shrink="1"] .mdbody td,.style-doodle[data-shrink="1"] .mdbody td:first-child,
-  .style-doodle[data-shrink="1"] .mdbody td:last-child{font-size:32px;padding:8px 10px}
-  .style-doodle[data-shrink="1"] .hero{flex-basis:280px}
-
   /* ---- component slides (T429): step, timeline, readout, mythbust, changes, howto,
          ifthen, stairs, cycle, picks, qa, roadmap, and `flow` with `repeat`.
          Everything below lives inside a `.cx` wrapper. Per-theme looks are variables set
@@ -1145,15 +1042,17 @@
   .style-doodle .cx{--cx-hi:var(--accent);--cx-line:color-mix(in srgb,var(--muted) 45%,transparent)}
 
   /* ---- dense variants: the most items at their full caps still have to fit ---- */
-  .cx:has(.it.n4,.ht-steps.n5,.ch.n4){gap:30px}
+  .cx:has(.it.n4,.ht-steps:is(.n3,.n4,.n5),.ch.n4){gap:30px}
   .mf.n3{gap:20px}.mf.n3 .mf-m,.mf.n3 .mf-f{padding:18px 30px}
   .mf.n3 .mf-m .tx{font-size:30px}.mf.n3 .mf-f .tx{font-size:36px}
   .ch.n4 .ch-row{padding:18px 0;gap:8px}.ch.n4 .ch-item{font-size:22px}.ch.n4 .ch-from{font-size:28px}
   .ch.n4 .ch-to{font-size:32px}
-  .ht-steps.n5{gap:12px}.ht-steps.n5 .ht-step{padding:9px 26px}.ht-steps.n5 .ht-t{font-size:33px;gap:5px}
-  .ht-steps.n5 .ht-t code{font-size:22px}.ht-steps.n5 .ht-n{width:56px;height:56px;font-size:32px}
-  .cx:has(.ht-steps.n5) .ht-done{padding:20px 30px;font-size:32px}
-  .cx:has(.ht-steps.n5) .ht-done em{font-size:22px}
+  .ht-steps.n3{gap:16px}.ht-steps.n3 .ht-step{padding:16px 28px}.ht-steps.n3 .ht-t{font-size:38px;gap:6px}
+  .ht-steps.n3 .ht-t code{font-size:24px}
+  .ht-steps:is(.n4,.n5){gap:12px}.ht-steps:is(.n4,.n5) .ht-step{padding:9px 26px}.ht-steps:is(.n4,.n5) .ht-t{font-size:33px;gap:5px}
+  .ht-steps:is(.n4,.n5) .ht-t code{font-size:22px}.ht-steps:is(.n4,.n5) .ht-n{width:56px;height:56px;font-size:32px}
+  .cx:has(.ht-steps:is(.n3,.n4,.n5)) .ht-done{padding:20px 30px;font-size:32px}
+  .cx:has(.ht-steps:is(.n3,.n4,.n5)) .ht-done em{font-size:22px}
   .it.n3{gap:16px}.it.n3 .it-row{padding:22px 32px}.it.n3 .it-if{font-size:32px}.it.n3 .it-then{font-size:38px}
   .it.n4{gap:14px}.it.n4 .it-row{padding:18px 30px}.it.n4 .it-if{font-size:28px}.it.n4 .it-then{font-size:32px}
   .it.n4 .it-row{row-gap:8px}
@@ -1165,6 +1064,7 @@
   .ro.n4 .ro-top h2{font-size:52px}.ro.n4{gap:30px}
 
   /* ---- flow with `repeat` (a loop of 9+ steps): the same list, drawn compact ---- */
+  .cx.flow-repeat{gap:20px}
   ol.flow.long li{gap:20px;padding-bottom:11px}
   ol.flow.long li::after{left:20px;top:46px;bottom:2px}
   ol.flow.long .n{width:44px;height:44px;font-size:24px}
@@ -1172,6 +1072,7 @@
   ol.flow.long b{font-size:30px;line-height:1.15}
   ol.flow.long i{font-size:22px;line-height:1.3}
   ol.flow.long li:last-child{padding-bottom:0}
+  .style-sketchbook ol.flow.long .n{color:var(--cx-on-mark);border:var(--cx-mark-border)}  /* the plain flow's cream-on-orange numerals are 2.5:1 */
   .style-doodle ol.flow.long{align-items:stretch;gap:0}
   .style-doodle ol.flow.long li{flex-direction:row;align-items:center;gap:18px;padding-bottom:4px}
   .style-doodle ol.flow.long .n{font-size:36px;width:44px}
@@ -1233,6 +1134,114 @@
   .slide[data-shrink="1"] ol.flow.long li{padding-bottom:8px}.slide[data-shrink="1"] ol.flow.long b{font-size:26px}
   .slide[data-shrink="1"] ol.flow.long i{font-size:19px}.slide[data-shrink="1"] ol.flow.long .n{width:38px;height:38px;font-size:21px}
   .slide[data-shrink="1"] ol.flow.long li::after{left:17px;top:40px}
+  /* doodle's own shrink block comes after this one and is more specific for plain flows */
+  .slide[data-shrink="1"].style-doodle ol.flow.long{gap:0}
+  .slide[data-shrink="1"].style-doodle ol.flow.long li{padding-bottom:2px}
+  .slide[data-shrink="1"].style-doodle ol.flow.long b{font-size:28px}.slide[data-shrink="1"].style-doodle ol.flow.long i{font-size:22px}
+  .slide[data-shrink="1"].style-doodle ol.flow.long .n{font-size:30px}
+
+  /* doodle shrink step (~15%). This block MUST stay after the generic
+     `.slide[data-shrink="1"]` rules above (same specificity, so source order
+     decides) or those rules win and the doodle sizes are dead. */
+  .style-doodle[data-shrink="1"] h1{font-size:96px}
+  .style-doodle[data-shrink="1"] h2{font-size:58px}
+  .style-doodle[data-shrink="1"] .sub{font-size:44px}
+  .style-doodle[data-shrink="1"] li,.style-doodle[data-shrink="1"] .repobullets li{font-size:44px;line-height:1.24}
+  .style-doodle[data-shrink="1"] ul,.style-doodle[data-shrink="1"] .repobullets{gap:22px}
+  .style-doodle[data-shrink="1"] .body{gap:30px}
+  .style-doodle[data-shrink="1"] ol.flow{gap:16px}
+  .style-doodle[data-shrink="1"] ol.flow b{font-size:44px}
+  .style-doodle[data-shrink="1"] ol.flow i{font-size:36px}
+  .style-doodle[data-shrink="1"] ol.flow li{padding-bottom:0}
+  .style-doodle[data-shrink="1"] ol.linklist .lu{font-size:30px}
+  .style-doodle[data-shrink="1"] ol.linklist .ln{font-size:38px}
+  .style-doodle[data-shrink="1"] ol.linklist{gap:18px}
+  .style-doodle[data-shrink="1"] .tval{font-size:56px}
+  .style-doodle[data-shrink="1"] .clabel{font-size:34px}
+  .style-doodle[data-shrink="1"] .codeblock pre{font-size:28px}
+  .style-doodle[data-shrink="1"] .vs .cell{font-size:36px}
+  .style-doodle[data-shrink="1"] .mxc{font-size:28px}
+  .style-doodle[data-shrink="1"] .mx-4 .mxc{font-size:24px}
+  .style-doodle[data-shrink="1"] .tli{font-size:32px}
+  .style-doodle[data-shrink="1"] blockquote{font-size:48px}
+  .style-doodle[data-shrink="1"] td{padding:0}
+  .style-doodle[data-shrink="1"] table{font-size:inherit}
+  .style-doodle[data-shrink="1"] tr{margin-bottom:18px}
+  .style-doodle[data-shrink="1"] td:first-child{font-size:36px}
+  .style-doodle[data-shrink="1"] td:last-child{font-size:46px}
+  .style-doodle[data-shrink="1"] .tile{padding:0}
+  .style-doodle[data-shrink="1"] .kpis{gap:30px 24px}
+  .style-doodle[data-shrink="1"] .tlabel{font-size:34px}
+  .style-doodle[data-shrink="1"] .tdelta{font-size:36px}
+  .style-doodle[data-shrink="1"] .chart{grid-template-columns:240px minmax(120px,1fr) fit-content(330px);column-gap:18px}
+  .style-doodle[data-shrink="1"] .cval{min-width:140px;font-size:40px}
+  .style-doodle[data-shrink="1"] .ctrack{height:34px}
+  .style-doodle[data-shrink="1"] .stat .v{font-size:92px}
+  .style-doodle[data-shrink="1"] .stat .l{font-size:40px}
+  .style-doodle[data-shrink="1"] .srcs div{font-size:32px}
+  .style-doodle[data-shrink="1"] .reponame{font-size:60px}
+  .style-doodle[data-shrink="1"] .repourl{font-size:28px}
+  .style-doodle[data-shrink="1"] .repodesc{font-size:40px}
+
+  /* per-theme treatment of the new types */
+  .style-newsprint .codeblock{background:#E4E6EA;border-left:6px solid var(--accent);
+                              border-radius:0}
+  .style-newsprint .codeblock .lang{background:var(--accent2);color:#fff;border-radius:0}
+  .style-newsprint ol.flow .n{border-radius:0;background:var(--accent)}
+  .style-newsprint blockquote{font-family:var(--font);font-weight:700}
+
+  .style-blockprint .codeblock{background:var(--card);border:5px solid var(--fg);
+                               border-radius:0;box-shadow:8px 8px 0 var(--fg)}
+  .style-blockprint .codeblock .lang{background:var(--fg);color:var(--card);border-radius:0}
+  .style-blockprint ol.flow .n{border-radius:0;background:var(--fg);color:var(--card)}
+  .style-blockprint ol.flow li::after{background:var(--fg);width:4px}
+  .style-blockprint .vs .colhead,.style-blockprint .mxh,.style-blockprint .tlhead{border-color:var(--fg)}
+  .style-blockprint .vs .cell.strong{border-left:4px solid var(--fg)}
+  .style-blockprint .mxc{border-bottom:3px solid var(--fg)}
+  .style-blockprint .tli::before{border-radius:0;background:var(--fg);width:18px;height:18px}
+  .style-blockprint blockquote{text-transform:uppercase;letter-spacing:-.03em}
+
+  .style-aurora .codeblock{background:rgba(0,0,0,.28);border:1px solid var(--rule);
+                           border-radius:22px}
+  .style-aurora ol.flow .n{background:linear-gradient(135deg,var(--accent),var(--accent2));
+                           color:#1A1033}
+
+  .style-newsprint .mdbody ol>li::before,.style-blockprint .mdbody ol>li::before{border-radius:0}
+  .style-blockprint .mdbody ol>li::before{background:var(--fg);color:var(--card)}
+  .style-blockprint .mdbody th{color:var(--fg);border-bottom-color:var(--fg)}
+  .style-blockprint .mdbody blockquote{border-left-color:var(--fg);text-transform:none}
+  .style-blockprint .mdbody td{border-bottom:3px solid var(--fg)}
+  .style-aurora .mdbody ol>li::before{background:linear-gradient(135deg,var(--accent),var(--accent2));color:#1A1033}
+  .style-sketchbook .mdbody ol>li::before{border-radius:50% 46% 54% 48%/48% 54% 46% 52%;top:4px}
+
+  /* doodle: centred hand-lettered text; its table rules turn cells into stacked
+     blocks (made for 2-column facts), so a Markdown table gets a real grid back. */
+  .style-doodle .mdbody{align-items:center;text-align:center}
+  .style-doodle .mdbody p{font-size:46px;line-height:1.28}
+  .style-doodle .mdbody p.mdh{font-size:52px}
+  .style-doodle .mdbody li,.style-doodle .mdbody li li{font-size:44px;line-height:1.26;padding-left:0;text-align:center}
+  .style-doodle .mdbody ul,.style-doodle .mdbody ol{align-items:center;gap:20px}
+  .style-doodle .mdbody ol>li{padding-left:0}
+  .style-doodle .mdbody ol>li::before{display:inline-block;position:static;width:auto;height:auto;
+    background:none;color:var(--accent);font-size:inherit;line-height:inherit;margin-right:12px}
+  .style-doodle .mdbody ol>li::before{content:counter(md) "."}
+  .style-doodle .mdbody blockquote{font-size:50px;border-left:0;padding:0}
+  .style-doodle .mdbody table{display:table;width:100%;font-size:38px}
+  .style-doodle .mdbody thead{display:table-header-group}
+  .style-doodle .mdbody tbody{display:table-row-group}
+  .style-doodle .mdbody tr{display:table-row;margin:0}
+  .style-doodle .mdbody th{display:table-cell;font-size:34px;letter-spacing:0;text-transform:none;
+                           border-bottom:4px solid var(--accent);text-align:center;padding:14px 18px}
+  .style-doodle .mdbody td,.style-doodle .mdbody td:first-child,.style-doodle .mdbody td:last-child{
+    display:table-cell;font-size:38px;color:var(--fg);font-weight:400;text-align:center;
+    padding:14px 12px;border:0}
+  .style-doodle[data-shrink="1"] .mdbody p{font-size:38px}
+  .style-doodle[data-shrink="1"] .mdbody li,.style-doodle[data-shrink="1"] .mdbody li li{font-size:36px}
+  .style-doodle[data-shrink="1"] .mdbody table{font-size:32px}
+  .style-doodle[data-shrink="1"] .mdbody th{font-size:28px}
+  .style-doodle[data-shrink="1"] .mdbody td,.style-doodle[data-shrink="1"] .mdbody td:first-child,
+  .style-doodle[data-shrink="1"] .mdbody td:last-child{font-size:32px;padding:8px 10px}
+  .style-doodle[data-shrink="1"] .hero{flex-basis:280px}
 
   /* ---- T388 knob layer (chat-made templates). Every selector needs a .k-* class
          on .slide, which only an edited or custom template carries, so built-ins
