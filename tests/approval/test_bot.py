@@ -6,6 +6,7 @@ from pipeline.approval.auth import operator_only
 from pipeline.approval.bot import (
     APPROVE,
     CAPTION,
+    MOVED,
     REGEN,
     REJECT,
     Pending,
@@ -249,6 +250,22 @@ async def test_caption_edit_updates_text_without_re_rendering(db, settings):
     assert item.caption == "A better caption"
     assert item.status == Status.AWAITING_APPROVAL
     assert item.rendered_paths == before, "caption edits must not re-render"
+
+
+@pytest.mark.parametrize("status", [Status.APPROVED, Status.PUBLISHING, Status.PUBLISHED])
+async def test_a_late_caption_reply_cannot_pull_an_item_back_to_approval(db, settings, status):
+    """Approved while the caption prompt was open: pulling it back risks a double post."""
+    i = await _seed_awaiting(db)
+    pending, bot = Pending(), FakeBot()
+    await handle_callback(_callback(f"caption:{i}"), db, settings, pending)
+    await db.transition(i, status)
+
+    out = await handle_pending_reply(_message("Too late caption"), db, settings, pending, bot)
+
+    item = await db.get_item(i)
+    assert out == MOVED
+    assert item.status == status and item.caption == "A caption about the story"
+    assert "moved on" in bot.messages[-1].text
 
 
 async def test_empty_caption_reply_asks_again(db, settings):

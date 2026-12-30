@@ -583,7 +583,19 @@ async def handle_pending_reply(
                     user_id, "That was empty. " + CAPTION_PROMPT.format(id=item_id)
                 )
             return None
-        await db.transition(item_id, Status.AWAITING_APPROVAL, {"caption": text})
+        # Guarded like the Regenerate path: the item may have been approved or published
+        # while the prompt was open, and pulling it back could post it twice.
+        item = await db.get_item(item_id)
+        if not (
+            item is not None
+            and await db.transition_if(
+                item_id, Status.AWAITING_APPROVAL, item.status_updated_at,
+                Status.AWAITING_APPROVAL, {"caption": text},
+            )
+        ):
+            if bot:
+                await bot.send_message(user_id, rcopy.ITEM_MOVED.format(id=item_id))
+            return MOVED
         if bot:
             refreshed = await db.get_item(item_id)
             await bot.send_message(
