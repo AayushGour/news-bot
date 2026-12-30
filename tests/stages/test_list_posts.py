@@ -749,3 +749,17 @@ async def test_a_page_one_item_links_to_is_not_credited_again(fake_llm, settings
     fake_llm.queue(_deck(4, hook="4 tools"))
     out = await compose(_list_item(4, research=notes), fake_llm, settings)
     assert page not in out["caption"], "the links slide already shows it"
+
+
+async def test_two_pages_holding_three_or_more_things_are_enough(fake_llm, fake_http, settings):
+    """N4 the other way: the minimum counts items, so two pages with four things go on."""
+    fake_llm.queue(_plan(listed=False, catalogue="web", count=3))
+    fake_http.respond(200, {"results": [
+        {"url": f"https://site{i}.example/dev/tools-article",
+         "title": "The dev tools everyone should know about",
+         "content": "dev tools " * 30} for i in range(2)]})
+    fake_llm.queue({"queries": []})
+    fake_llm.queue(_things(*[(f"Item {i}", "") for i in range(4)]))
+    out = await enumerate_items(_item("dev tools worth using", pages=[]),
+                                fake_llm, fake_http, settings)
+    assert len(out["research"]) == MIN_LIST_ITEMS
