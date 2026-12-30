@@ -16,7 +16,6 @@ from pipeline import search
 from pipeline.conversation import NeedsInput, ask, handle_answer
 from pipeline.errors import Retryable, Retryforever
 from pipeline.models import Item, Status
-from pipeline.stages.enumerate_items import MAX_ITEMS
 from pipeline.revision import text_edit as te
 from pipeline.revision.model import OutcomeCode
 from pipeline.stages import research as R
@@ -173,7 +172,7 @@ async def test_the_shortfall_names_a_count_only_if_the_operator_gave_one(fake_ll
 
 async def test_the_shortfall_still_names_a_requested_count(fake_llm, fake_http, settings):
     q = await _thin_list_question(fake_llm, fake_http, settings, "8 repos for interview preparation")
-    assert f"not the {MAX_ITEMS} you asked for" in q
+    assert "not the 8 you asked for" in q
 
 
 # --------------------------------------------------------------- query shaping

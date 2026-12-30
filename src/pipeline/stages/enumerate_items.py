@@ -45,6 +45,8 @@ SOURCE_ITEM_SCORE = 100
 #: search results) and how much of each linked page. Editorial: one model call
 #: has to hold all of them.
 MAX_SOURCES = 6
+#: The most things read out of a source, so a deck can say "7 of the 38".
+MAX_SOURCE_THINGS = 40
 SOURCE_PAGE_CHARS = 12_000
 
 #: The three jobs a request can be. "explain" is a single-subject explainer or
@@ -120,9 +122,10 @@ For "list" also give:
     warning signs of burnout" is a real enumeration whose things are signs, not
     repositories. Ask yourself whether a reader could clone the answer.
 
-"listed": true when the REQUEST or its LINKED PAGES already name or list the
-things (a post naming tools, a link to an article listing them), false when it
-only asks for things to be found ("10 repos for interview prep").
+"listed": true when the REQUEST already names or links the things, or is a post
+whose list is on its LINKED PAGE (a title such as "The 18 top startups" plus an
+article link). False when it only asks for things to be found: "10 repos for
+interview prep", "find 10 repos similar to <link>".
 
 "clauses": the distinct things the request asks for, in the requester's own
 words. One ask is one clause. A request joining several with commas or "and"
@@ -188,12 +191,15 @@ async def classify(item: Item, llm) -> dict:
     intent = str(verdict.get("intent", INTENT_NEWS)).lower()
     if intent not in INTENTS:
         intent = INTENT_NEWS
-    if intent == INTENT_LIST and is_link_share(text):
-        # A link is one subject to explain, whatever the model made of it.
+    if (intent == INTENT_LIST and is_link_share(text)
+            and len(extract_urls(text)) < MIN_LIST_ITEMS):
+        # One or two links are a subject to explain, whatever the model made of
+        # them; a short post of several links is a list ("AI agent tools:" + six).
         intent = INTENT_EXPLAIN
     return {
         "intent": intent,
         "count_stated": count_stated(text),
+        "asked": int(verdict.get("count") or MAX_ITEMS),
         "count": max(MIN_LIST_ITEMS, min(int(verdict.get("count") or MAX_ITEMS), MAX_ITEMS)),
         "listed": verdict.get("listed") is True,
         "subject": str(verdict.get("subject", "")).strip(),
@@ -528,7 +534,7 @@ async def enumerate_items(item: Item, llm, http, settings) -> dict:
         raise NeedsInput(
             "I found items for this, but nothing that answers:\n"
             + "\n".join(f"  · {c}" for c in uncovered)
-            + "\n\nReply with a better angle or a source, /post to send what "
+            + "\n\nReply with a better angle, /post to send what "
               "I have for approval, or /drop.",
             resume_status=Status.TRIAGED,
             confidence=confidence,
@@ -624,13 +630,13 @@ async def _search_items(
         len(kept), confidence, subject,
     )
 
-    if confidence < MIN_SET_CONFIDENCE:
+    if confidence < MIN_SET_CONFIDENCE or len(kept) < MIN_LIST_ITEMS:
         # Carry whatever was kept, even though it did not clear the bar. /post
         # sends what we have on for approval, and an item parked here with
         # nothing stored has nothing to send — the operator would be offered
         # an option that cannot work. These are the cheap notes deliberately:
         # extraction and logo fetching cost calls, and the set may never be
-        # asked for.
+        # asked for. Fewer than a deck needs cannot be posted, so /post is not offered.
         raise NeedsInput(
             _question(kept, plan, len(seen)),
             resume_status=Status.TRIAGED,
@@ -662,10 +668,10 @@ async def _listed_in_source(item: Item, plan: dict, llm, http, settings) -> list
     a link share is usually the article that holds the list (T425). Empty when the
     source is no list, or names fewer than a deck needs; the caller then searches.
     """
+    if not plan["listed"]:
+        return []
     pages = [p for p in ((item.extracted or {}).get("url_texts") or [])
              if p.get("text") and p.get("url")][:MAX_SOURCES - 1]
-    if not (plan["listed"] or pages):
-        return []
     sources = [
         {"url": "", "title": "The post", "text": (item.raw_text or "").strip(),
          "score": SOURCE_ITEM_SCORE},
@@ -673,10 +679,15 @@ async def _listed_in_source(item: Item, plan: dict, llm, http, settings) -> list
            "score": SOURCE_ITEM_SCORE} for p in pages),
     ]
     wanted = plan["count"] if plan["count_stated"] else MAX_ITEMS
-    notes = await _extract_things(sources, {**plan, "count": wanted}, item, llm, http,
-                                  own_links=True)
+    # Read the whole list, so a source with more than fits can be said to have more.
+    notes = await _extract_things(sources, {**plan, "count": MAX_SOURCE_THINGS}, item, llm,
+                                  http, own_links=True)
     if len(notes) < MIN_LIST_ITEMS:
         return []
+    if len(notes) > wanted and not plan["count_stated"]:
+        for note in notes:
+            note["total"] = len(notes)
+    notes = notes[:wanted]
     await _attach_logos(notes, item, http, settings)
     return notes
 
@@ -783,26 +794,51 @@ it gives none."""
 _GITHUB_OWNER = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}")
 _GITHUB_REPO = re.compile(r"[\w.-]{1,100}")
 _GITHUB_HOSTS = ("github.com", "www.github.com")
+#: github.com paths that look like owner/name and are not a repository.
+_GITHUB_RESERVED = frozenset({
+    "features", "topics", "orgs", "marketplace", "sponsors", "collections", "trending",
+    "settings", "about", "pricing", "login", "explore", "apps", "enterprise", "search",
+    "notifications", "issues", "pulls", "codespaces", "new", "readme", "security",
+})
+#: Marks a post puts around a link: markdown emphasis, code, brackets, quotes.
+_LINK_MARKS = "*_`<>()[]\"'.,;:!?"
+_BARE_GITHUB = re.compile(r"(?<![/\w.])(?:www\.)?github\.com/[\w.-]+/[\w.-]+")
 
 
-def _own_link(entry: dict, known: set[str]) -> str:
-    """The thing's own link, only if a source really contains it and it is usable.
+def _key(url: str) -> str:
+    """One spelling for "the same link": no scheme, www, query, fragment, slash or marks."""
+    url = re.sub(r"^https?://(?:www\.)?", "", url.strip().strip(_LINK_MARKS), flags=re.I)
+    return re.split(r"[?#]", url)[0].rstrip("/").casefold()
+
+
+def _links_in(text: str) -> dict[str, str]:
+    """Every link the text holds, by ``_key``, in the text's own spelling."""
+    found = extract_urls(text) + ["https://" + m for m in _BARE_GITHUB.findall(text)]
+    links: dict[str, str] = {}
+    for url in found:
+        links.setdefault(_key(url), url.strip(_LINK_MARKS))
+    return links
+
+
+def _own_link(entry: dict, known: dict[str, str]) -> str:
+    """The thing's own link as the source spells it, only if a source really holds it.
 
     The model is reading untrusted text, so what it returns is checked against the
     links that text actually holds before it can reach a slide.
     """
-    url = str(entry.get("url") or "").strip()
-    return url if url in known and not is_blocked(url) else ""
+    url = known.get(_key(str(entry.get("url") or "")), "")
+    return "" if is_blocked(url) else url
 
 
 def _github_repo(url: str) -> tuple[str, str] | None:
-    """(owner, name) of a github.com repository link, else None."""
+    """(owner, name) when the link is exactly github.com/owner/name, else None."""
     parts = urlparse(url)
     segments = [s for s in parts.path.split("/") if s]
-    if (parts.hostname or "").lower() not in _GITHUB_HOSTS or len(segments) < 2:
+    if (parts.hostname or "").lower() not in _GITHUB_HOSTS or len(segments) != 2:
         return None
-    owner, name = segments[0], segments[1]
-    if _GITHUB_OWNER.fullmatch(owner) and _GITHUB_REPO.fullmatch(name) and name not in (".", ".."):
+    owner, name = segments[0], segments[1].removesuffix(".git")
+    if (_GITHUB_OWNER.fullmatch(owner) and owner.lower() not in _GITHUB_RESERVED
+            and _GITHUB_REPO.fullmatch(name) and name not in (".", "..")):
         return owner, name
     return None
 
@@ -852,10 +888,12 @@ async def _extract_things(
         log.warning("item %s thing-extraction failed: %s", item.id, exc)
         return []
 
-    known = set(extract_urls("\n".join(corpus)))
+    known = _links_in("\n".join(corpus))
+    entries = (result.get("things") or [])[: plan["count"]]
+    own = [_own_link(e, known) if own_links else "" for e in entries]
     notes: list[dict] = []
     seen: set[str] = set()
-    for entry in (result.get("things") or [])[: plan["count"]]:
+    for entry, link in zip(entries, own):
         name = str(entry.get("name", "")).strip()
         if not name or name.lower() in seen:
             continue
@@ -864,25 +902,29 @@ async def _extract_things(
             source = cited[int(str(entry.get("source", "1")).strip()) - 1]
         except (ValueError, IndexError):
             source = cited[0]
-        link = (_own_link(entry, known) if own_links else "") or source["url"]
         note = {
             "question": subject,
             "claim": name,
+            # Every note is named, so compose strips any fact the note does not carry.
+            "name": name,
             "detail": str(entry.get("detail", "")).strip(),
             "confidence": "high",
-            "sources": [link] if link else [],
+            # The item's own link and the page that listed it: attribution keeps both.
+            "sources": [u for u in dict.fromkeys([link, source["url"]]) if u],
             "score": source.get("score", 0),
             "kind": "web",
-            "url": link,
+            "url": link or source["url"],
         }
-        if own_links and (repo := _github_repo(link)):
-            # Rebuilt from the validated parts, so only a plain repository URL survives.
+        # A repository note only from the item's OWN link, one repository to one item.
+        repo = _github_repo(link) if [_key(o) for o in own].count(_key(link)) == 1 else None
+        if repo:
             owner, repo_name = repo
             path = f"{owner}/{repo_name}"
-            link = f"https://github.com/{path}"
+            url = f"https://github.com/{path}"
             note.update(
-                claim=path, sources=[link], url=link, kind="repo", repo=path, owner=owner,
-                name=repo_name, stars=None, language="")
+                claim=path, sources=[u for u in dict.fromkeys([url, source["url"]]) if u],
+                url=url, kind="repo", repo=path, owner=owner, name=repo_name,
+                stars=None, language="")
         notes.append(note)
     return notes
 
@@ -917,17 +959,19 @@ def _question(kept: list[dict], plan: dict, seen: int) -> str:
         return (
             f"I searched for “{plan['subject']}” and found nothing worth posting "
             f"({seen} candidates, none above the quality bar).\n\n"
-            "Reply with a better search term, a specific source to look at, "
-            "or /drop."
+            "Reply with a better search term, or /drop."
         )
     names = ", ".join(
         urlparse(c["url"]).path.strip("/") for c in kept[:3]
     )
-    shortfall = (f", not the {plan['count']} you asked for"
+    shortfall = (f", not the {plan.get('asked', plan['count'])} you asked for"
                  if plan.get("count_stated") else "")
+    postable = len(kept) >= MIN_LIST_ITEMS
     return (
         f"I only found {len(kept)} solid item(s) for “{plan['subject']}”"
-        f"{shortfall}.\n\nBest so far: {names}\n\n"
-        "Reply with a better search term to widen it, /post to send what I "
-        "have for approval, or /drop."
+        f"{shortfall}{'' if postable else ', too few for a post'}.\n\n"
+        f"Best so far: {names}\n\n"
+        "Reply with a better search term to widen it, "
+        + ("/post to send what I have for approval, " if postable else "")
+        + "or /drop."
     )

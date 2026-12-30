@@ -3237,7 +3237,7 @@ def test_deck_notes_drops_revision_notes_for_list_items_only():
 
 
 async def test_a_revision_note_cannot_overwrite_a_repo_slides_facts(fake_llm, settings):
-    base = _list_notes(2)
+    base = _list_notes(3)
     clash = {**base[0], "stars": 999999, "origin": "revision"}
     doc = _doc(slides=[
         {"type": "hook", "headline": "Two repos", "sub": "s"},
@@ -3245,6 +3245,8 @@ async def test_a_revision_note_cannot_overwrite_a_repo_slides_facts(fake_llm, se
          "url": "https://github.com/owner0/repo0", "stars": 5},
         {"type": "repo", "headline": "r1", "owner": "owner1", "name": "repo1", "sub": "x", "bullets": ["a", "b"],
          "url": "https://github.com/owner1/repo1", "stars": 5},
+        {"type": "repo", "headline": "r2", "owner": "owner2", "name": "repo2", "sub": "x", "bullets": ["a", "b"],
+         "url": "https://github.com/owner2/repo2", "stars": 5},
         {"type": "takeaway", "headline": "So what", "sub": "Pick one."},
     ])
     fake_llm.queue(doc)
