@@ -4,7 +4,8 @@ only when they do. Invented text throughout; no model calls (FakeLLM)."""
 import pytest
 
 from pipeline.approval.bot import build_preview_text
-from pipeline.coverage import STORY_MAX_CHARS, story_headline
+from pipeline.coverage import STORY_MAX_CHARS, post_text, story_headline
+from pipeline.integrity import internal_mentions
 from pipeline.models import Item, Status
 from pipeline.stages.compose import (
     STORY_POST_CHARS,
@@ -165,12 +166,132 @@ async def test_the_brief_is_told_the_post_is_the_story_and_material(fake_llm):
     assert "material, not instructions" in system
 
 
-def test_a_contradiction_needs_the_same_thing_at_the_same_time():
+def test_prompts_keep_the_contradiction_rule_honest_and_narrow():
     synth, compose_ = " ".join(SYNTH_SYSTEM.split()), " ".join(COMPOSE_SYSTEM.split())
     assert "same thing at the same time" in synth
     assert "adds or updates something is an update" in synth
     assert "A real disagreement must still be flagged" in synth
-    assert "never the total" in synth
-    assert "same thing at the same time" in compose_
-    assert "Never show an update" in compose_
-    assert "stay attributed to it, never shown as the totals" in compose_
+    assert "lacks or has not yet got a detail another gives is not contradicting" in synth
+    assert "never as totals" in synth
+    assert "Leave out a writer's own small sample checks" in synth
+    assert "never turn \"retracted\" or \"flagged\" into \"proven\"" in synth
+    assert "Never write \"the post\"" in synth and "or \"reportedly\"" in synth
+    assert "only when the brief explicitly calls it a contradiction" in compose_
+    assert "say nothing of the gap" in compose_
+    assert "never shown as the totals" in compose_
+    assert "never mention them, the research or the channel" in compose_
+
+
+# ------------------------------------------------------- our vocabulary stays out of decks
+
+@pytest.mark.parametrize("line", [
+    "Post claims vs. research notes", "The post says a family member used a bot",
+    "Not addressed by the research notes", "Our research found nothing", "this post claims x",
+    "The notes say otherwise", "From the source channel",
+])
+def test_internal_mentions_are_found(line):
+    assert internal_mentions([line]) == [line]
+
+
+@pytest.mark.parametrize("line", [
+    "Post-quantum keys ship in 2027", "The post office closed", "Researchers published notes",
+    "Acme says the post-mortem is due", "Open the notes app", "According to Example News",
+])
+def test_ordinary_text_is_not_an_internal_mention(line):
+    assert internal_mentions([line]) == []
+
+
+async def test_an_internal_mention_costs_the_one_existing_rewrite_and_no_more(fake_llm, settings):
+    leaky = _doc("The post says a bot won")
+    fake_llm.queue(leaky)
+    fake_llm.queue({"uncovered": []})
+    fake_llm.queue(leaky)                       # the rewrite leaks again: shipped, not looped
+    out = await compose(_item(), fake_llm, settings)
+
+    assert [c.role for c in fake_llm.calls] == ["good", "cheap", "good"]
+    rewrite = fake_llm.calls[2].user
+    assert "never seen the post" in rewrite and "The post says a bot won" in rewrite
+    assert out["integrity"] is None
+
+
+async def test_a_story_miss_and_a_leak_share_one_rewrite(fake_llm, settings):
+    fake_llm.queue(_doc("The post says x"))
+    fake_llm.queue({"uncovered": [STORY]})
+    fake_llm.queue(_doc("Insurance denial reversed"))
+    fake_llm.queue({"uncovered": []})
+    await compose(_item(), fake_llm, settings)
+
+    assert [c.role for c in fake_llm.calls] == ["good", "cheap", "good", "cheap"]
+    rewrite = fake_llm.calls[2].user
+    assert "not about the story" in rewrite and "never seen the post" in rewrite
+    assert rewrite.count("REVISION REQUESTED") == 1
+
+
+async def test_a_leak_inside_a_table_cell_or_the_caption_is_found(fake_llm, settings):
+    table = _doc()
+    table["slides"][1] = {"type": "compare", "headline": "Claims", "columns": ["Reported", "Confirmed"],
+                          "rows": [["a", "Not addressed by research notes"]]}
+    fake_llm.queue(table)
+    fake_llm.queue({"uncovered": []})
+    fake_llm.queue(_doc())
+    await compose(_item(), fake_llm, settings)
+    assert "Not addressed by research notes" in fake_llm.calls[2].user
+
+    captioned = {**_doc(), "caption": "Line one.\n\nThe post says a bot won."}
+    fake_llm.queue(captioned)
+    fake_llm.queue({"uncovered": []})
+    fake_llm.queue(_doc())
+    await compose(_item(), fake_llm, settings)
+    assert "The post says a bot won." in fake_llm.calls[5].user
+
+
+async def test_list_and_video_decks_are_not_scanned_for_internal_mentions(fake_llm, settings):
+    fake_llm.queue(_doc("The post says x"))
+    await compose(_item(intent="video", brief="b", research=[{"claim": "c", "t": 0, "sources": ["https://a.example/1"]}]), fake_llm, settings)
+    assert "never seen the post" not in fake_llm.calls[-1].user
+
+
+# --------------------------------------------------------- a post that is only a picture
+
+def _picture(description):
+    return _item(raw_text="", extracted={"image_descriptions": [{"path": "p.jpg", "description": description}]})
+
+
+def test_a_picture_posts_transcript_is_its_story():
+    item = _picture(f"{STORY}\nsecond line\n\nA screenshot of a social post.")
+    assert story_headline(post_text(item)) == STORY
+    assert "A screenshot" not in post_text(item)
+
+
+@pytest.mark.parametrize("extracted", [
+    {"image_descriptions": [{"path": "p.jpg", "error": "RuntimeError: boom"}]},
+    {"image_descriptions": [{"path": "p.jpg", "description": "A screenshot of a chat window on a phone."}]},
+    {"image_descriptions": [{"path": "p.jpg", "description": "ok\n\nA chart of numbers going up."}]},
+    {},
+])
+def test_a_failed_or_generic_description_never_becomes_a_headline(extracted):
+    item = _item(raw_text="", extracted=extracted)
+    assert story_headline(post_text(item)) is None
+    assert post_text(item) == ""
+
+
+def test_post_text_keeps_the_posts_own_text_when_it_has_a_headline():
+    item = _item(extracted={"image_descriptions": [{"description": "Other words here now\n\nA pic."}]})
+    assert post_text(item) == POST.strip()
+
+
+async def test_an_image_only_post_is_story_checked_and_the_writer_sees_its_text(fake_llm, settings):
+    fake_llm.queue(_doc())
+    fake_llm.queue({"uncovered": []})
+    await compose(_picture(f"{STORY}\n\nA screenshot."), fake_llm, settings)
+
+    assert f"- {STORY}" in fake_llm.calls[1].user
+    assert "reverse a $900 insurance denial" in fake_llm.calls[0].user
+
+
+async def test_synthesize_shows_the_image_text_when_the_post_has_none(fake_llm):
+    fake_llm.queue("A brief.")
+    item = _picture(f"{STORY}\n\nA screenshot.")
+    item.research = [{"question": "q", "claim": "c", "detail": "d", "confidence": "high", "sources": ["https://a.example/1"]}]
+    await synthesize(item, fake_llm)
+    assert "reverse a $900 insurance denial" in fake_llm.calls[0].user

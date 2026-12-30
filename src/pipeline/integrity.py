@@ -110,6 +110,20 @@ def source_mentions(texts: list[str]) -> list[str]:
     return [t for t in texts if _SOURCE_MENTION.search(t)]
 
 
+#: Our own working vocabulary in a reader's deck: readers never saw the post, the brief or the
+#: notes (T427). "the post" alone is a noun a story can be about, so a verb must follow.
+_INTERNAL_MENTION = re.compile(
+    r"\bresearch notes?\b|\b(?:the|our) (?:brief|notes)\b(?! app)|\bour research\b|\bsource channel\b"
+    r"|\b(?:the|this) (?:original )?post(?:'s| (?:says?|said|claims?|states?|mentions?|reports?"
+    r"|describes?|alleges?|is))\b",
+    re.I)
+
+
+def internal_mentions(texts: list[str]) -> list[str]:
+    """The lines that talk about the post, brief or research notes instead of the story."""
+    return [t for t in texts if _INTERNAL_MENTION.search(t)]
+
+
 def unsupported_absence(deck_text: str, notes: list[dict]) -> list[str]:
     """Absence claims the research does not actually support.
 

@@ -255,3 +255,19 @@ def story_headline(raw_text: str | None) -> str | None:
         if len(re.findall(r"\w+", line)) >= STORY_MIN_WORDS:
             return line[:STORY_MAX_CHARS].rstrip()
     return None
+
+
+def post_text(item) -> str:
+    """The text of the story a post tells. Its own text; for a post whose text has no
+    headline (a picture alone, or a bare link) the text read off its image is added. Only
+    a transcript counts: ``extract`` stores "<transcript>\n\n<one-sentence description>",
+    so an entry without that blank line is a description alone, and a failed or generic
+    one must never become a headline."""
+    raw = (item.raw_text or "").strip()
+    if story_headline(raw):
+        return raw
+    for image in (item.extracted or {}).get("image_descriptions", []):
+        transcript = str(image.get("description") or "").rpartition("\n\n")[0]  # "" without a blank line
+        if story_headline(transcript):
+            return f"{raw}\n\n{transcript}".strip()
+    return raw
