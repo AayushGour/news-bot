@@ -822,31 +822,34 @@
   .pg-d.next{border-style:dashed;border-color:var(--muted);color:var(--muted)}
   .pg-l{flex:1;height:5px;min-width:8px;background:color-mix(in srgb,var(--muted) 70%,transparent)}
   .pg-l.done{background:var(--cx-mark)}
-  .stp-prev,.stp-next{flex:none;height:60px;display:flex;align-items:center;gap:20px;font-size:34px;
+  .stp-prev,.stp-next{flex:none;height:60px;display:flex;align-items:center;gap:20px;font-size:28px;
                       line-height:1.2;color:var(--muted);overflow:hidden}
-  .stp-next em{font-style:normal;font-weight:800;letter-spacing:.08em;text-transform:uppercase;font-size:26px;
+  .stp-next em{font-style:normal;font-weight:800;letter-spacing:.08em;text-transform:uppercase;font-size:22px;
                margin-right:12px;color:var(--fg)}
   .stp-ck{flex:none;width:52px;height:52px;border-radius:var(--cx-round);background:var(--cx-mark);
           color:var(--cx-on-mark);border:var(--cx-mark-border);display:flex;align-items:center;justify-content:center}
   .stp-ck svg{width:30px;height:30px;stroke-width:3}
   .stp-ck.nx{background:transparent;border:3px dashed var(--muted);color:var(--muted)}
-  .stp-card{flex:none;height:680px;background:var(--card);border:5px solid var(--cx-edge);border-radius:var(--cx-radius-lg);
-            padding:36px 42px;display:flex;flex-direction:column;gap:18px;overflow:hidden}
-  .stp-main{flex:1;min-height:0;display:flex;flex-direction:column;justify-content:center;gap:18px}
-  .stp-tag{font-size:28px;letter-spacing:.12em;text-transform:uppercase;font-weight:800;color:var(--cx-hi)}
+  .stp-card{flex:none;height:700px;background:var(--card);border:5px solid var(--cx-edge);border-radius:var(--cx-radius-lg);
+            padding:36px 42px;display:flex;flex-direction:column;gap:12px;overflow:hidden}
+  /* centred by auto margins (not justify-content): when the text is too tall they collapse to
+     zero and it starts at the top instead of spilling out above. hidden: so the guard sees it. */
+  .stp-main{flex:1;min-height:0;display:flex;flex-direction:column;gap:18px;overflow:hidden}
+  .stp-main>:first-child{margin-top:auto}.stp-main>:last-child{margin-bottom:auto}
+  .stp-tag{font-size:26px;letter-spacing:.12em;text-transform:uppercase;font-weight:800;color:var(--cx-hi)}
   /* text sizes by how full the card is: base holds every optional part at its cap */
-  .stp-card h2{font-size:56px;line-height:1.06}
-  .stp-do{font-size:40px;line-height:1.28}
+  .stp-card h2{font-size:52px;line-height:1.06}
+  .stp-do{font-size:36px;line-height:1.28}
   .stp-card.mid h2{font-size:68px}.stp-card.mid .stp-do{font-size:54px}
-  .stp-card.big h2{font-size:88px}.stp-card.big .stp-do{font-size:72px}
+  .stp-card.big h2{font-size:80px}.stp-card.big .stp-do{font-size:64px}
   .stp-path{display:flex;flex-wrap:wrap;align-items:center;gap:14px 12px}
   .stp-grp{display:inline-flex;align-items:center;gap:12px;white-space:nowrap}
   .stp-sep{color:var(--cx-hi)}.stp-sep svg{width:26px;height:26px;stroke-width:3.4}
-  .stp-chip{font-size:28px;font-weight:700;line-height:1.15;padding:8px 18px;border:3px solid var(--cx-edge);
+  .stp-chip{font-size:25px;font-weight:700;line-height:1.15;padding:6px 16px;border:3px solid var(--cx-edge);
             border-radius:var(--cx-radius-sm)}
   .stp-cmd,.stp-tip{background:color-mix(in srgb,var(--fg) 8%,transparent);border-radius:var(--cx-radius-sm)}
-  .stp-cmd{font-family:var(--mono);font-size:24px;line-height:1.35;padding:12px 20px;overflow-wrap:anywhere}
-  .stp-tip{display:flex;gap:22px;align-items:flex-start;padding:16px 22px;font-size:28px;line-height:1.3}
+  .stp-cmd{font-family:var(--mono);font-size:22px;line-height:1.35;padding:10px 16px;overflow-wrap:anywhere}
+  .stp-tip{display:flex;gap:22px;align-items:flex-start;padding:12px 18px;font-size:25px;line-height:1.3}
   .stp-card.mid .stp-chip,.stp-card.big .stp-chip{font-size:34px}
   .stp-card.mid .stp-tip,.stp-card.big .stp-tip{font-size:33px;padding:20px 26px}
   .stp-card.mid .stp-cmd,.stp-card.big .stp-cmd{font-size:28px}
@@ -955,13 +958,13 @@
   .st.n5 .st-step .no{font-size:22px}
 
   /* ---- cycle: 3-4 steps as boxes, 5-8 as a polygon with a numbered key ---- */
-  .cy{display:grid;grid-template-columns:minmax(0,1fr) 84px minmax(0,1fr);width:100%;flex:1 1 auto;max-height:800px;min-height:0}
-  .cy-node{display:flex;align-items:center;gap:14px;padding:22px 22px;border-left:8px solid var(--cx-mark);overflow:hidden}  /* hidden: a box that is too full trips the guard */
+  .cy{display:grid;grid-template-columns:minmax(0,1fr) 64px minmax(0,1fr);width:100%;flex:1 1 auto;max-height:800px;min-height:0}
+  .cy-node{display:flex;align-items:center;gap:12px;padding:22px 18px;border-left:8px solid var(--cx-mark);overflow:hidden}  /* hidden: a box that is too full trips the guard */
   .cy-node .no{flex:none;width:48px;height:48px;border-radius:var(--cx-round);background:var(--cx-mark);color:var(--cx-on-mark);
                border:var(--cx-mark-border);font-size:32px;font-weight:800;display:flex;align-items:center;justify-content:center}
   .cy-node .tx{display:flex;flex-direction:column;gap:6px;min-width:0}
-  .cy-node b{font-size:33px;line-height:1.15;overflow-wrap:break-word}
-  .cy-node i{font-style:normal;font-size:27px;line-height:1.28;color:var(--muted);overflow-wrap:break-word}
+  .cy-node b{font-size:38px;line-height:1.15;overflow-wrap:break-word}
+  .cy-node i{font-style:normal;font-size:30px;line-height:1.28;color:var(--muted);overflow-wrap:break-word}
   .cy-arrow{display:flex;align-items:center;justify-content:center;color:var(--cx-hi)}
   .cy-arrow svg{width:56px;height:56px;stroke-width:3.2}
   .cy-arrow.down svg{transform:rotate(90deg)}.cy-arrow.back svg{transform:rotate(180deg)}.cy-arrow.up svg{transform:rotate(-90deg)}
@@ -1014,9 +1017,9 @@
   
   /* ---- roadmap: the lane's key (now|next|later) styles it, its label is the source's ---- */
   .rm{display:flex;flex-direction:column;gap:26px}
-  .rm-lane{display:grid;grid-template-columns:260px 1fr;overflow:hidden}
-  .rm-lab{background:color-mix(in srgb,var(--fg) 12%,var(--card));border-right:var(--cx-border);padding:30px 24px;font-size:30px;letter-spacing:.06em;text-transform:uppercase;
-          font-weight:800;display:flex;align-items:center;line-height:1.2;overflow-wrap:break-word}
+  .rm-lane{display:grid;grid-template-columns:280px 1fr;overflow:hidden}
+  .rm-lab{background:color-mix(in srgb,var(--fg) 12%,var(--card));border-right:var(--cx-border);padding:30px 24px;font-size:25px;letter-spacing:.03em;text-transform:uppercase;
+          font-weight:800;display:flex;align-items:center;line-height:1.2;overflow-wrap:anywhere}
   .rm-lane.now .rm-lab{background:var(--cx-mark);color:var(--cx-on-mark)}
   .rm-items{padding:48px 40px;display:flex;flex-direction:column;gap:20px;justify-content:center}
   .rm-items div{position:relative;padding-left:30px;font-size:44px;line-height:1.28;font-weight:600}  /* hanging indent */
@@ -1084,14 +1087,15 @@
 
   /* ---- shrink step (the overflow guard's first resort, ~12% down) ---- */
   .slide[data-shrink="1"] .cx{gap:30px}
-  .slide[data-shrink="1"] .stp-card{padding:30px 36px;gap:14px}
-  .slide[data-shrink="1"] .stp-main{gap:14px}
-  .slide[data-shrink="1"] .stp-card h2{font-size:48px}.slide[data-shrink="1"] .stp-do{font-size:35px}
+  .slide[data-shrink="1"] .stp-card{padding:24px 32px;gap:10px}
+  .slide[data-shrink="1"] .stp-main{gap:10px}
+  .slide[data-shrink="1"] .stp-card h2{font-size:44px}.slide[data-shrink="1"] .stp-do{font-size:31px}
   .slide[data-shrink="1"] .stp-card.mid h2{font-size:58px}.slide[data-shrink="1"] .stp-card.mid .stp-do{font-size:46px}
-  .slide[data-shrink="1"] .stp-card.big h2{font-size:76px}.slide[data-shrink="1"] .stp-card.big .stp-do{font-size:62px}
-  .slide[data-shrink="1"] .stp-chip{font-size:24px;padding:6px 14px}.slide[data-shrink="1"] .stp-tip{font-size:24px;padding:12px 18px}
-  .slide[data-shrink="1"] .stp-cmd{font-size:21px;padding:8px 16px}
+  .slide[data-shrink="1"] .stp-card.big h2{font-size:68px}.slide[data-shrink="1"] .stp-card.big .stp-do{font-size:54px}
+  .slide[data-shrink="1"] .stp-chip{font-size:22px;padding:5px 12px}.slide[data-shrink="1"] .stp-tip{font-size:22px;padding:10px 14px}
+  .slide[data-shrink="1"] .stp-cmd{font-size:20px;padding:6px 12px}
   .slide[data-shrink="1"] .stp-tag{font-size:24px}
+  .slide[data-shrink="1"] :is(.stp-prev,.stp-next){font-size:24px}
   .slide[data-shrink="1"] .tm{--gap:26px}.slide[data-shrink="1"] .tm.n5{--gap:18px}
   .slide[data-shrink="1"] .tm-what{font-size:35px}.slide[data-shrink="1"] .tm-when{font-size:27px}
   .slide[data-shrink="1"] .ro-top h2{font-size:50px}.slide[data-shrink="1"] .ro-v{font-size:76px}
@@ -1128,9 +1132,9 @@
   .slide[data-shrink="1"] .qa-q{grid-template-columns:48px 1fr;gap:16px}.slide[data-shrink="1"] .qa-q::before{width:48px;height:48px;font-size:28px}
   .slide[data-shrink="1"] .qa-a{margin-left:64px;padding:14px 22px;font-size:25px}
   .slide[data-shrink="1"] .rm{gap:12px}.slide[data-shrink="1"] .rm-items{padding:16px 26px;gap:8px}
-  .slide[data-shrink="1"] .rm-items div{font-size:32px}.slide[data-shrink="1"] .rm-lab{font-size:24px;padding:14px 18px}
-  .slide[data-shrink="1"] .rm-lane{grid-template-columns:210px 1fr}
-  .slide[data-shrink="1"] .cy-node b{font-size:34px}.slide[data-shrink="1"] .cy-node i{font-size:26px}
+  .slide[data-shrink="1"] .rm-items div{font-size:32px}.slide[data-shrink="1"] .rm-lab{font-size:22px;padding:14px 18px}
+  .slide[data-shrink="1"] .rm-lane{grid-template-columns:240px 1fr}
+  .slide[data-shrink="1"] .cy-node b{font-size:33px}.slide[data-shrink="1"] .cy-node i{font-size:26px}  /* shrinking never enlarges */
   .slide[data-shrink="1"] .cy-node{padding:18px 22px}
   .slide[data-shrink="1"] .lp-h{font-size:50px}.slide[data-shrink="1"] .lp-name{font-size:30px}.slide[data-shrink="1"] .lp-kt{font-size:27px}
   .slide[data-shrink="1"] .lp-key{gap:10px 24px}

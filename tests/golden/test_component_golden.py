@@ -62,6 +62,7 @@ def deck() -> tuple[list[dict], list[int]]:
     add(D.cycle_slide(E.CYCLE_POLYGON_MAX, high=False))
     for slide in D.step_sequence():
         add(slide)
+    add(D.step_wide())
     for reading in (
         {"label": "Accuracy", "value": 41, "unit": "%", "better": "higher"},
         {"label": "Reliability", "value": 6.2, "max": 10, "better": "higher"},

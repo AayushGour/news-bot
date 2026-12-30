@@ -148,6 +148,15 @@ def test_odd_optional_fields_come_out_absent_never_as_an_exception():
     assert view["direction"] == "" and view["tone"] == "none"
 
 
+def test_the_direction_is_not_shown_when_a_fixed_word_decided_the_colour():
+    for word in ("Critical", "Severe", "Poor", "Bad", "Fair", "Average", "Good", "Excellent"):
+        assert C.score_view({"word": word, "better": "higher"})["direction"] == ""
+    assert C.score_view({"word": "High", "better": "higher"})["direction"] == "Higher is better"  # a level word
+    assert C.score_view({"value": 5, "max": 10, "better": "lower"})["direction"] == "Lower is better"
+    out = body({"type": "readout", "headline": "h", "rows": [], "reading": {"label": "S", "word": "Critical", "better": "higher"}})
+    assert "ro-panel bad" in out and "Higher is better" not in out
+
+
 def test_every_tone_has_a_distinct_chip_word_and_icon():
     assert len({C.TONE_CHIP[t] for t in C.TONE_CHIP}) == 4
     assert len({icon for _, icon in C.TONE_CHIP.values()}) == 4
@@ -468,6 +477,17 @@ def test_step_text_gets_larger_when_the_whole_sequence_is_short():
     short = {"type": "step", "step_no": 1, "step_of": 3, "headline": "Open it", "instruction": "Tap it."}
     assert 'class="stp-card big"' in body(short)
     assert 'class="stp-card "' in body(D.max_slide("step"))  # everything at its cap: the base size
+
+
+def test_the_step_card_text_clips_so_the_guard_sees_it_and_centres_without_spilling():
+    css = (TEMPLATES / "base.html.j2").read_text()
+    main = re.search(r"\.stp-main\{([^}]*)\}", css).group(1)
+    assert "overflow:hidden" in main and "justify-content" not in main  # auto margins centre; none spill up
+    assert ".stp-main>:first-child{margin-top:auto}" in css
+
+
+def test_a_full_step_of_wide_words_renders():
+    assert 'class="stp-card "' in body(D.step_wide())
 
 
 def test_progress_is_a_straight_line_of_circles_always():

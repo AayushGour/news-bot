@@ -145,7 +145,9 @@ def score_view(reading: object) -> dict:
         "tone": tone,
         "chip": chip,
         "icon": icon,
-        "direction": DIRECTION_TEXT.get(_better(r), ""),
+        # "Critical, Bad, Higher is better" says nothing: a fixed word decided the colour, so the
+        # direction (which only matters to a number or a level word) is not shown
+        "direction": "" if _word(r) in FIXED_WORDS else DIRECTION_TEXT.get(_better(r), ""),
         "value": number_text(value) if value is not None else "",
         "max": number_text(top) if top is not None else "",
         "word": word,

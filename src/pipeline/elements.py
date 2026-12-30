@@ -162,7 +162,7 @@ COMPONENT_TYPES: tuple[str, ...] = tuple(COMPONENT_LIMITS)
 #: `repeat: true`, drawn with LABELS ONLY (a detail at that size is unreadable on a phone).
 #: `detail` is dropped from the page, not shrunk, so whatever produces such a flow must
 #: split the loop or move its details elsewhere rather than lose them silently. 12 label-only
-#: steps fit unshrunk in every theme.
+#: steps fit in every theme, both unshrunk and shrunk.
 FLOW_REPEAT_LIMITS = {"steps": Items(CYCLE_POLYGON_MAX + 1, 12, 26)}
 
 

@@ -46,7 +46,7 @@ otherwise it is no word); (3) any other word decides nothing and never overrides
 `max` is ignored); otherwise a `max` is needed; no maximum or a value outside 0..max is neutral;
 (5) goodness = value/max (1 - value/max if lower is better): >= 0.75 green, >= 0.50 yellow,
 else red. The panel always also shows a word chip (Good/Fair/Bad), an icon of a different shape
-per verdict, and the source's own word as "Rated <word>". With no verdict the chip says "No
+per verdict, and the source's own word as "Rated <word>" (with "Higher/Lower is better" only when a number or a level word decided, not a fixed word). With no verdict the chip says "No
 verdict" if a word or value is shown, "Not rated" and "No rating given" if neither is. Ink on the
 three fills is `#0B0D12` (contrast >= 4.5:1, tested). Any `tone` key on the slide is ignored.
 The `score` template global is `score_view`. Odd values (null, wrong type, a 400-digit
@@ -66,7 +66,7 @@ the slide edge unseen; a clipped box is seen. Caps by count: 3-4 name 20 / detai
 9 or more is not a cycle: use `{"type": "flow", "repeat": true}` (`elements.FLOW_REPEAT_LIMITS`:
 9-12 steps, label up to 26). It draws LABELS ONLY, compact, plus "Then repeat from step 1";
 a `detail` is not drawn (unreadable at that size), so whatever builds such a flow must split
-the loop or move the details, not lose them silently. 12 labels fit unshrunk in every theme.
+the loop or move the details, not lose them silently. 12 labels fit in every theme, unshrunk and shrunk.
 
 ## Example
 
