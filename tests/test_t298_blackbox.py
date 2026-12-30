@@ -423,6 +423,10 @@ def test_ac6_refactors_byte_identical_on_all_real_decks(rows):
         for s in slides:
             assert compose.is_body_cta(s) == (len(old_drop([s])) == 0)
         for variant in (copy.deepcopy(slides), _tamper_repos(slides)):
+            # T425 S1: a repo slide matching no note now loses its facts instead of keeping them.
+            named = {str(n["name"]).lower() for n in r["research"] if n.get("name")}
+            variant = [s for s in variant
+                       if s.get("type") != "repo" or str(s.get("name", "")).lower() in named]
             x = old_restore(copy.deepcopy(variant), copy.deepcopy(r["research"]))
             y = compose._restore_repo_facts(copy.deepcopy(variant), copy.deepcopy(r["research"]))
             assert json.dumps(x, sort_keys=True) == json.dumps(y, sort_keys=True), r["id"]

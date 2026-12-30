@@ -3,6 +3,7 @@
 import pytest
 
 from pipeline.conversation import NeedsInput
+from pipeline.deck_shape import MIN_LIST_ITEMS
 from pipeline.models import Item, Status
 from pipeline.stages.enumerate_items import (
     MAX_ITEMS,
@@ -124,12 +125,13 @@ async def test_nothing_found_asks_the_operator(fake_llm, fake_http, settings):
 async def test_a_thin_set_asks_and_names_what_it_found(fake_llm, fake_http, settings):
     fake_llm.queue({"intent": "list", "count": 8, "subject": "vector databases",
                     "queries": ["vector databases"], "why": "list", "catalogue": "repos"})
-    fake_http.respond(200, {"results": [_repo("pgvector/pgvector", 900)]})
+    fake_http.respond(200, {"results": [_repo(f"o{i}/vector-databases-{i}", 0)
+                                        for i in range(MIN_LIST_ITEMS)]})
 
     with pytest.raises(NeedsInput) as exc:
         await enumerate_items(_item(), fake_llm, fake_http, settings)
 
-    assert "pgvector/pgvector" in exc.value.question, "say what was actually found"
+    assert "o0/vector-databases-0" in exc.value.question, "say what was actually found"
     # The exact command matters: the operator has to type it, and a
     # question that offers prose the handler does not accept is how
     # "post what you have" ended up being searched for as a subject.
@@ -139,9 +141,22 @@ async def test_a_thin_set_asks_and_names_what_it_found(fake_llm, fake_http, sett
 
     # The question offers /post, so the parked item must be holding something
     # to send. Parked empty, the operator is offered an option that refuses.
-    assert exc.value.fields.get("research"), \
-        "a gate that offers /post must carry what it kept"
-    assert len(exc.value.fields["research"]) == 1
+    assert len(exc.value.fields["research"]) == MIN_LIST_ITEMS
+
+
+async def test_fewer_items_than_a_deck_needs_never_offers_post(fake_llm, fake_http, settings):
+    """Two good repositories used to sail past the gate and meet a refusing composer."""
+    fake_llm.queue({"intent": "list", "count": 3, "subject": "vector databases",
+                    "queries": ["vector databases"], "why": "list", "catalogue": "repos"})
+    fake_http.respond(200, {"results": [_repo(f"o{i}/vector-databases-{i}", 5000)
+                                        for i in range(MIN_LIST_ITEMS - 1)]})
+
+    with pytest.raises(NeedsInput) as exc:
+        await enumerate_items(_item(), fake_llm, fake_http, settings)
+
+    from pipeline.conversation import POST
+    assert POST not in exc.value.question and "/drop" in exc.value.question
+    assert "source to look at" not in exc.value.question
 
 
 async def test_a_full_set_proceeds_without_asking(fake_llm, fake_http, settings):
@@ -154,7 +169,7 @@ async def test_a_full_set_proceeds_without_asking(fake_llm, fake_http, settings)
     out = await enumerate_items(_item(), fake_llm, fake_http, settings)
 
     assert out["intent"] == "list"
-    assert len(out["research"]) == 8
+    assert len(out["research"]) == MAX_ITEMS
     assert out["confidence"] >= 45
     assert all(n["sources"] for n in out["research"]), "every item cites its repo"
 
@@ -722,6 +737,7 @@ async def test_duplicate_things_across_sources_are_merged(
         {"name": "Exhaustion", "detail": "d", "source": "1"},
         {"name": "exhaustion", "detail": "d", "source": "2"},
         {"name": "Cynicism", "detail": "d", "source": "1"},
+        {"name": "Insomnia", "detail": "d", "source": "2"},
     ]})
     fake_http.respond(200, {"results": [
         _page(f"https://h{i}.example/s", f"Signs {i}", "d" * 90) for i in range(4)]})

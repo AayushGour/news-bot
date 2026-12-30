@@ -59,6 +59,16 @@ def _doc(slides=None, caption="A caption.", hashtags=None):
     }
 
 
+def _list_doc(items=3):
+    """A list deck: a hook, ``items`` repo slides and a follow (T425 refuses fewer than 3)."""
+    return _doc(slides=[
+        {"type": "hook", "headline": "Tools worth trying", "sub": "s"},
+        *({"type": "repo", "headline": f"r{i}", "name": f"r{i}", "sub": "s"}
+          for i in range(items)),
+        {"type": "follow", "headline": "Follow for more", "sub": "s"},
+    ])
+
+
 # ----------------------------------------------------------------- synthesize
 
 
@@ -1762,7 +1772,7 @@ def test_a_caption_of_only_hashtags_still_yields_a_capped_set():
 
 async def _prompt_for(fake_llm, settings, mode, intent):
     from dataclasses import replace as _replace
-    fake_llm.queue(_doc())
+    fake_llm.queue(_list_doc() if intent == "list" else _doc())
     await compose(_item(intent=intent), fake_llm,
                   _replace(settings, few_shot_examples=mode))
     return fake_llm.calls[-1].user
@@ -2244,7 +2254,7 @@ async def test_deck_shape_field_names_match_notes_block_field_names(fake_llm, se
     """
     import re
 
-    fake_llm.queue(_doc())
+    fake_llm.queue(_list_doc())
     await compose(_item(intent="list", research=_list_notes(3), clauses=[]),
                   fake_llm, settings)
 
@@ -2263,7 +2273,7 @@ async def test_deck_shape_links_promise_cites_the_real_cap(fake_llm, settings):
     rendered prompt (not a hardcoded literal) so a future change to
     MAX_BODY_ITEMS[("links", "links")] cannot leave this sentence stale
     again without failing here."""
-    fake_llm.queue(_doc())
+    fake_llm.queue(_list_doc())
     await compose(_item(intent="list", research=_list_notes(3), clauses=[]),
                   fake_llm, settings)
 
@@ -2277,7 +2287,7 @@ async def test_compose_prompt_for_a_list_carries_every_notes_name_and_url(
     """AC1: a composed prompt for a 12-note list contains all 12 names and
     all 12 URLs."""
     notes = _list_notes(12)
-    fake_llm.queue(_doc())
+    fake_llm.queue(_list_doc())
     await compose(_item(intent="list", research=notes, clauses=[]),
                   fake_llm, settings)
 
@@ -2292,7 +2302,7 @@ async def test_list_prompt_drops_the_separate_truncated_source_url_list(
         fake_llm, settings):
     """AC4: source_urls[:8] is now redundant for the list path -- every
     note's own url already travels in RESEARCHED ITEMS, uncapped."""
-    fake_llm.queue(_doc())
+    fake_llm.queue(_list_doc())
     await compose(_item(intent="list", research=_list_notes(3), clauses=[]),
                   fake_llm, settings)
 
@@ -2321,7 +2331,7 @@ async def test_notes_block_adds_zero_model_calls(fake_llm, settings):
     test_an_item_with_no_clauses_skips_the_critique proves this invariant
     for the general case; this proves the notes block did not add a second
     one for the path it actually touches."""
-    fake_llm.queue(_doc())
+    fake_llm.queue(_list_doc())
     await compose(_item(intent="list", research=_list_notes(12), clauses=[]),
                   fake_llm, settings)
     assert len(fake_llm.calls) == 1
@@ -2346,6 +2356,8 @@ async def test_restore_repo_facts_actually_matches_the_researched_note(
          # Fabricated -- not what the note says, and must not survive.
          "owner": "made-up-owner", "url": "https://example.invalid/wrong",
          "stars": 1, "language": "Cobol", "sub": "invented summary"},
+        {"type": "repo", "headline": "f1", "name": "f1", "sub": "s"},
+        {"type": "repo", "headline": "f2", "name": "f2", "sub": "s"},
         {"type": "follow", "headline": "Follow for more", "sub": "s"},
     ]))
 
@@ -2381,6 +2393,8 @@ async def test_compose_strips_facts_the_note_never_researched(fake_llm, settings
          "stars": 4200,        # fabricated -- the note said 0
          "language": "Cobol",  # fabricated -- the note has no language
          "sub": "invented summary"},
+        {"type": "repo", "headline": "f1", "name": "f1", "sub": "s"},
+        {"type": "repo", "headline": "f2", "name": "f2", "sub": "s"},
         {"type": "follow", "headline": "Follow for more", "sub": "s"},
     ]))
 
@@ -2429,7 +2443,7 @@ async def test_compose_budgets_the_notes_block_against_the_good_role_not_cheap(
         "fixture must actually straddle the two budgets"
     )
 
-    fake_llm.queue(_doc())
+    fake_llm.queue(_list_doc())
     await compose(_item(intent="list", research=notes, clauses=[]),
                   fake_llm, settings)
 
@@ -3036,7 +3050,7 @@ async def test_regen_prompt_fits_num_ctx_good(fake_llm, settings, note_chars):
               "owner": "o", "url": f"https://github.com/o/r{i}"} for i in range(15)]
     deck = [{"type": "repo", "owner": "o", "name": f"r{i}", "sub": "s" * 100,
              "bullets": ["b" * 60] * 4} for i in range(10)]
-    fake_llm.queue(_doc())
+    fake_llm.queue(_list_doc())
     await compose(
         _item(intent="list", research=notes, slides=deck, caption="c" * 2000,
               brief="B" * 3000,
@@ -3130,7 +3144,7 @@ async def test_regen_prompt_with_max_images_fits_num_ctx_good(fake_llm, settings
               "owner": "o", "url": f"https://github.com/o/r{i}"} for i in range(15)]
     deck = [{"type": "repo", "owner": "o", "name": f"r{i}", "sub": "s" * 100,
              "bullets": ["b" * 60] * 4} for i in range(10)]
-    fake_llm.queue(_doc())
+    fake_llm.queue(_list_doc())
     await compose(
         _regen_item(intent="list", research=notes, slides=deck, brief="B" * 3000,
                     regen_note="shorten slide 3",
@@ -3145,7 +3159,7 @@ async def test_regen_prompt_with_max_images_fits_num_ctx_good(fake_llm, settings
 async def test_first_compose_list_notes_budget_is_unchanged(fake_llm, settings):
     """No slides -> the notes get the original full good-role budget."""
     notes = [{"name": "r", "claim": "c", "detail": "d" * 40000, "sources": ["https://a/1"]}]
-    fake_llm.queue(_doc())
+    fake_llm.queue(_list_doc())
     await compose(_item(intent="list", research=notes), fake_llm, settings)
     kept = fake_llm.calls[-1].user
     assert len(kept) > budget_chars_for_role(settings, role="good") * 0.9
@@ -3187,12 +3201,12 @@ async def test_a_revision_note_is_not_a_list_item(fake_llm, settings):
     base = _list_notes(3)
     extra = {"claim": "owner9/repo9", "name": "repo9", "owner": "owner9", "origin": "revision",
              "url": "https://github.com/owner9/repo9", "sources": ["https://github.com/owner9/repo9"]}
-    fake_llm.queue(_doc())
+    fake_llm.queue(_list_doc())
     plain = await compose(_item(intent="list", research=base, clauses=[]), fake_llm, settings)
     from tests.conftest import FakeLLM
 
     other = FakeLLM()
-    other.queue(_doc())
+    other.queue(_list_doc())
     mixed = await compose(_item(intent="list", research=[*base, extra], clauses=[]), other, settings)
     assert prompt_and_deck(other) == prompt_and_deck(fake_llm)
     assert "repo9" not in prompt_and_deck(other)
@@ -3223,7 +3237,7 @@ def test_deck_notes_drops_revision_notes_for_list_items_only():
 
 
 async def test_a_revision_note_cannot_overwrite_a_repo_slides_facts(fake_llm, settings):
-    base = _list_notes(2)
+    base = _list_notes(3)
     clash = {**base[0], "stars": 999999, "origin": "revision"}
     doc = _doc(slides=[
         {"type": "hook", "headline": "Two repos", "sub": "s"},
@@ -3231,6 +3245,8 @@ async def test_a_revision_note_cannot_overwrite_a_repo_slides_facts(fake_llm, se
          "url": "https://github.com/owner0/repo0", "stars": 5},
         {"type": "repo", "headline": "r1", "owner": "owner1", "name": "repo1", "sub": "x", "bullets": ["a", "b"],
          "url": "https://github.com/owner1/repo1", "stars": 5},
+        {"type": "repo", "headline": "r2", "owner": "owner2", "name": "repo2", "sub": "x", "bullets": ["a", "b"],
+         "url": "https://github.com/owner2/repo2", "stars": 5},
         {"type": "takeaway", "headline": "So what", "sub": "Pick one."},
     ])
     fake_llm.queue(doc)

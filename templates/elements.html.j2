@@ -88,7 +88,7 @@
 {% macro repo_card(s, theme) %}<div class="repohead">
   {% if s.logo_uri and theme.style != 'doodle' %}<img class="repologo" src="{{ s.logo_uri }}" alt="">{% endif %}
   <div class="repoid">
-    <div class="repoowner">{{ s.owner }}/</div>
+    {% if s.owner %}<div class="repoowner">{{ s.owner }}/</div>{% endif %}
     <div class="reponame">{{ s.name }}</div>
   </div>
 </div>

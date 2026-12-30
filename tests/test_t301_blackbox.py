@@ -18,6 +18,7 @@ import hashlib
 import itertools
 import json
 import os
+import re
 import time
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -811,7 +812,7 @@ async def test_ac5_revision_note_never_becomes_a_list_item(env, monkeypatch):
     assert len(compose_mod.deck_notes(item)) == n_notes  # the one helper compose consumers use
     # requeue to synthesized (as /regen on a legacy path or a retention requeue would) and compose
     await env.db.transition(i, Status.SYNTHESIZED)
-    env.llm.q["compose"].append({"slides": copy.deepcopy(d["slides"]), "caption": "c", "hashtags": ["ai"]})
+    env.llm.q["compose"].append({"slides": _replayed(d), "caption": "c", "hashtags": ["ai"]})
     await env.tick(only={Status.SYNTHESIZED})
     item = await env.db.get_item(i)
     prompt = env.llm.calls[-1][2]
@@ -822,6 +823,15 @@ async def test_ac5_revision_note_never_becomes_a_list_item(env, monkeypatch):
 
 
 # ================================================================== AC6
+def _replayed(d):
+    """The stored deck as a composer reply. Its real cover says 8 over 7 cards, which compose
+    now asks to be rewritten (T425), so the cover is made to match."""
+    slides = copy.deepcopy(d["slides"])
+    shown = sum(s["type"] == "repo" for s in slides)
+    slides[0]["headline"] = re.sub(r"^\d+", str(shown), slides[0]["headline"])
+    return slides
+
+
 def _fat(research, n=3000):
     out = copy.deepcopy(research)
     for r in out:
@@ -858,10 +868,10 @@ async def test_ac6_long_note_stays_inside_num_ctx_good(env, path):
         assert (await env.db.get_item(i)).status is Status.SYNTHESIZED
         regen = (await env.db.get_item(i)).regen_note
         assert regen and len(regen) <= MAX_NOTE_CHARS
-        env.llm.q["compose"].append({"slides": copy.deepcopy(d["slides"]), "caption": "c", "hashtags": ["ai"]})
+        env.llm.q["compose"].append({"slides": _replayed(d), "caption": "c", "hashtags": ["ai"]})
         await env.tick(cfg=cfg, only={Status.SYNTHESIZED})
     else:
-        env.llm.q["compose"].append({"slides": copy.deepcopy(d["slides"]), "caption": "c", "hashtags": ["ai"]})
+        env.llm.q["compose"].append({"slides": _replayed(d), "caption": "c", "hashtags": ["ai"]})
         await env.tick(cfg=cfg)
     composes = [c for c in env.llm.calls if c[0] == "compose"]
     if path == "plan_failed":  # D289: asks the operator, no compose; the planner calls still fit
