@@ -887,6 +887,353 @@
   .style-doodle[data-shrink="1"] .mdbody td:last-child{font-size:32px;padding:8px 10px}
   .style-doodle[data-shrink="1"] .hero{flex-basis:280px}
 
+  /* ---- component slides (T429): step, timeline, readout, mythbust, changes, howto,
+         ifthen, stairs, cycle, picks, qa, roadmap, and `flow` with `repeat`.
+         Everything below lives inside a `.cx` wrapper. Per-theme looks are variables set
+         on `.cx` by style (right after this block), not per-component overrides:
+           --cx-mark / --cx-on-mark   fill of dots, badges, bars and the text on it
+           --cx-hi                    accent-coloured text on the surface
+           --cx-edge                  border of the emphasised boxes
+           --cx-border / --cx-mark-border   box and badge outline (none on most themes)
+           --cx-line                  hairlines and connectors
+           --cx-radius-sm/-md/-lg, --cx-round, --cx-pill   corner shapes
+         Score colours are fixed: dark ink on each fill passes 4.5:1 (tested). ---- */
+  :root{--good:#4ADE80;--fair:#FACC15;--bad:#F87171;--ink:#0B0D12}
+  .cx{
+    --cx-mark:var(--accent);--cx-on-mark:var(--bg);--cx-hi:var(--accent);--cx-edge:var(--accent);
+    --cx-surface:var(--card);--cx-border:0;--cx-mark-border:0;--cx-line:var(--rule);
+    --cx-radius-sm:10px;--cx-radius-md:20px;--cx-radius-lg:28px;--cx-round:50%;--cx-pill:999px;
+    display:flex;flex-direction:column;gap:44px;flex:none;width:100%;align-self:stretch;text-align:left;
+  }
+  .cx-label{font-size:26px;letter-spacing:.14em;text-transform:uppercase;font-weight:700;color:var(--muted)}
+  .cx svg{display:block}
+  /* surfaces: a filled card, outlined where the theme draws outlines */
+  .mf-pair,.st-step,.it-row,.pk-row,.cy-node,.ht-step,.qa-a,.rm-lane{
+    background:var(--cx-surface);border:var(--cx-border);border-radius:var(--cx-radius-md)}
+
+  /* ---- step: progress line / done row / NOW card / next row ---- */
+  .stp{gap:18px;justify-content:flex-start}
+  .stp-prog{flex:none;height:130px;display:flex;align-items:center;padding:0 3px}
+  .pg{display:flex;align-items:center;width:100%}
+  .pg-d{flex:none;width:64px;height:64px;border-radius:50%;display:flex;align-items:center;justify-content:center;
+        font-size:30px;font-weight:800;border:4px solid var(--cx-mark);color:var(--fg)}
+  .pg-d svg{width:34px;height:34px;stroke-width:3}
+  .pg-d.done{background:var(--cx-mark);color:var(--cx-on-mark)}
+  /* the ring is an outline, so the line stops at it and nothing clips it at the left edge */
+  .pg-d.now{width:84px;height:84px;margin:0 12px;font-size:42px;background:var(--cx-mark);color:var(--cx-on-mark);
+            outline:4px solid var(--cx-mark);outline-offset:8px}
+  .pg-d.next{border-style:dashed;border-color:var(--muted);color:var(--muted)}
+  .pg-l{flex:1;height:5px;min-width:8px;background:color-mix(in srgb,var(--muted) 70%,transparent)}
+  .pg-l.done{background:var(--cx-mark)}
+  .stp-prev,.stp-next{flex:none;height:60px;display:flex;align-items:center;gap:20px;font-size:34px;
+                      line-height:1.2;color:var(--muted);overflow:hidden}
+  .stp-next em{font-style:normal;font-weight:800;letter-spacing:.08em;text-transform:uppercase;font-size:26px;
+               margin-right:12px;color:var(--fg)}
+  .stp-ck{flex:none;width:52px;height:52px;border-radius:var(--cx-round);background:var(--cx-mark);
+          color:var(--cx-on-mark);border:var(--cx-mark-border);display:flex;align-items:center;justify-content:center}
+  .stp-ck svg{width:30px;height:30px;stroke-width:3}
+  .stp-ck.nx{background:transparent;border:3px dashed var(--muted);color:var(--muted)}
+  .stp-card{flex:none;height:680px;background:var(--card);border:5px solid var(--cx-edge);border-radius:var(--cx-radius-lg);
+            padding:36px 42px;display:flex;flex-direction:column;gap:18px;overflow:hidden}
+  .stp-tag{font-size:28px;letter-spacing:.12em;text-transform:uppercase;font-weight:800;color:var(--cx-hi)}
+  /* text sizes by how full the card is: base holds every optional part at its cap */
+  .stp-card h2{font-size:56px;line-height:1.06}
+  .stp-do{font-size:40px;line-height:1.28}
+  .stp-card.mid h2{font-size:68px}.stp-card.mid .stp-do{font-size:54px}
+  .stp-card.big h2{font-size:88px}.stp-card.big .stp-do{font-size:72px}
+  .stp-path{display:flex;flex-wrap:wrap;align-items:center;gap:14px 12px}
+  .stp-grp{display:inline-flex;align-items:center;gap:12px;white-space:nowrap}
+  .stp-sep{color:var(--cx-hi)}.stp-sep svg{width:26px;height:26px;stroke-width:3.4}
+  .stp-chip{font-size:28px;font-weight:700;line-height:1.15;padding:8px 18px;border:3px solid var(--cx-edge);
+            border-radius:var(--cx-radius-sm)}
+  .stp-cmd,.stp-tip{background:color-mix(in srgb,var(--fg) 8%,transparent);border-radius:var(--cx-radius-sm)}
+  .stp-cmd{font-family:var(--mono);font-size:24px;line-height:1.35;padding:12px 20px;overflow-wrap:anywhere}
+  .stp-tip{margin-top:auto;display:flex;gap:22px;align-items:flex-start;padding:16px 22px;font-size:28px;line-height:1.3}
+  .stp-card.mid .stp-chip,.stp-card.big .stp-chip{font-size:34px}
+  .stp-card.mid .stp-tip,.stp-card.big .stp-tip{font-size:33px;padding:20px 26px}
+  .stp-card.mid .stp-cmd,.stp-card.big .stp-cmd{font-size:28px}
+  .stp-tipi{flex:none;width:40px;height:40px;margin-top:2px;border-radius:var(--cx-round);background:var(--cx-mark);
+            color:var(--cx-on-mark);border:var(--cx-mark-border);font-weight:800;font-size:26px;
+            display:flex;align-items:center;justify-content:center}
+
+  /* ---- timeline: one left edge, date above text ---- */
+  .tm{--gap:44px;display:flex;flex-direction:column}
+  .tm.n5{--gap:28px}
+  .tm-row{display:grid;grid-template-columns:44px 1fr;column-gap:26px;padding-bottom:var(--gap)}
+  .tm-row:last-child{padding-bottom:0}
+  .tm-dot{position:relative}
+  .tm-dot::before{content:"";position:absolute;left:5px;top:9px;width:26px;height:26px;border-radius:var(--cx-round);
+                  background:var(--cx-mark);border:var(--cx-mark-border)}
+  .tm-dot::after{content:"";position:absolute;left:16px;top:43px;bottom:calc(-1px - var(--gap));width:4px;background:var(--cx-line)}
+  .tm-row:last-child .tm-dot::after{display:none}
+  .tm-when{font-size:32px;font-weight:800;line-height:1.2;letter-spacing:.01em;color:var(--cx-hi)}
+  .tm-what{font-size:42px;line-height:1.24;font-weight:600;margin-top:8px;overflow-wrap:anywhere}
+  .tm.n5 .tm-what{font-size:40px}
+
+  /* ---- readout: one reading, coloured by pipeline.components.score_view ---- */
+  .ro{gap:34px}
+  .ro-top{display:flex;flex-direction:column;align-items:flex-start;gap:16px}
+  .ro-top h2{font-size:58px}
+  .ro-tag{font-family:var(--mono);font-size:30px;padding:8px 20px;background:var(--cx-surface);border:var(--cx-border);
+          border-radius:var(--cx-radius-sm)}
+  .ro-panel{border-radius:var(--cx-radius-md);padding:30px 38px 32px;display:flex;flex-direction:column;gap:6px;
+            color:var(--ink);border:var(--cx-border)}
+  .ro-panel.good{background:var(--good)}.ro-panel.fair{background:var(--fair)}.ro-panel.bad{background:var(--bad)}
+  .ro-panel.none{background:var(--card);color:var(--fg);border:4px dashed var(--muted)}
+  .ro-l{font-size:28px;letter-spacing:.12em;text-transform:uppercase;font-weight:800}
+  .ro-main{display:flex;align-items:center;justify-content:space-between;gap:20px}
+  .ro-v{font-size:92px;font-weight:800;letter-spacing:-.03em;line-height:1.05}
+  .ro-v small{font-size:44px;font-weight:700;letter-spacing:0}
+  .ro-nr{font-size:46px;font-weight:700;letter-spacing:0;color:var(--muted)}
+  .ro-chip{flex:none;display:flex;gap:12px;align-items:center;font-size:34px;font-weight:800;padding:10px 26px;
+           border:4px solid currentColor;border-radius:var(--cx-pill)}
+  .ro-ic svg{width:34px;height:34px;stroke-width:3}
+  .ro-dir{font-size:28px;font-weight:600}
+  .ro-rows{display:flex;flex-direction:column}
+  .ro-r{display:grid;grid-template-columns:230px 1fr;gap:20px;padding:16px 4px;border-bottom:1px solid var(--cx-line);
+        font-size:34px;line-height:1.28;align-items:baseline}
+  .ro-r .k,.ro-note .k{font-size:26px;letter-spacing:.12em;text-transform:uppercase;font-weight:700;color:var(--muted)}
+  .ro-r .val{font-weight:600}
+  .ro-note{border:4px solid var(--cx-edge);border-radius:var(--cx-radius-md);padding:22px 32px}
+  .ro-note .k{color:var(--fg);margin-bottom:8px}
+  .ro-note .t{font-size:40px;line-height:1.26;font-weight:700}
+
+  /* ---- mythbust ---- */
+  .mf{display:flex;flex-direction:column;gap:30px}
+  .mf-pair{display:flex;flex-direction:column;overflow:hidden}
+  .mf-m,.mf-f{display:grid;grid-template-columns:150px 1fr;gap:20px;padding:28px 34px;align-items:baseline}
+  .mf-m .tag,.mf-f .tag{font-size:26px;letter-spacing:.14em;font-weight:800;text-transform:uppercase}
+  .mf-m .tag{color:var(--muted)}.mf-f .tag{color:var(--cx-hi)}
+  .mf-m .tx{font-size:36px;line-height:1.28;color:var(--muted);text-decoration:line-through;text-decoration-thickness:3px}
+  .mf-f{border-top:3px solid var(--cx-line)}
+  .mf-f .tx{font-size:42px;line-height:1.27;font-weight:700}
+
+  /* ---- changes: old value at the left edge, arrow dead centre, new value at the right edge ---- */
+  .ch{display:flex;flex-direction:column}
+  .ch-row{padding:30px 0;border-bottom:1px solid var(--cx-line);display:flex;flex-direction:column;gap:14px}
+  .ch-item{font-size:26px;letter-spacing:.12em;text-transform:uppercase;font-weight:700;color:var(--muted)}
+  .ch-grid{display:grid;grid-template-columns:minmax(0,1fr) 72px minmax(0,1fr);align-items:center}
+  .ch-from{font-size:36px;line-height:1.22;color:var(--muted);text-align:left;text-decoration:line-through;
+           text-decoration-thickness:3px;overflow-wrap:anywhere}
+  .ch-arr{color:var(--cx-hi)}.ch-arr svg{width:54px;height:54px;margin:0 auto;stroke-width:3}
+  .ch-to{font-size:42px;line-height:1.18;font-weight:800;text-align:right;overflow-wrap:anywhere}
+
+  /* ---- howto ---- */
+  .ht-need{display:flex;flex-wrap:wrap;gap:14px;align-items:center}
+  .ht-chip{font-size:32px;padding:10px 26px;background:var(--cx-surface);border:2px solid var(--cx-line);
+           border-radius:var(--cx-pill)}
+  .ht-steps{list-style:none;display:flex;flex-direction:column;gap:22px}
+  .ht-step{display:flex;align-items:center;gap:28px;padding:26px 32px}
+  .ht-step::before{display:none}  /* the shared li bullet */
+  .ht-n{flex:none;width:76px;height:76px;border-radius:var(--cx-round);background:var(--cx-mark);color:var(--cx-on-mark);
+        border:var(--cx-mark-border);font-size:42px;font-weight:800;display:flex;align-items:center;justify-content:center}
+  .ht-t{font-size:42px;line-height:1.22;font-weight:600;display:flex;flex-direction:column;gap:8px}
+  .ht-t code{font-family:var(--mono);font-size:28px;font-weight:400;color:var(--muted);overflow-wrap:anywhere}
+  .ht-done{display:flex;gap:24px;align-items:center;border:4px solid var(--cx-edge);border-radius:var(--cx-radius-md);
+           padding:28px 34px;font-size:38px;line-height:1.28}
+  .ht-done em{display:block;font-style:normal;font-weight:800;letter-spacing:.12em;text-transform:uppercase;
+              font-size:26px;color:var(--muted);margin-bottom:4px}
+  .ht-ck{flex:none;width:64px;height:64px;border-radius:var(--cx-round);background:var(--cx-mark);color:var(--cx-on-mark);
+         border:var(--cx-mark-border);display:flex;align-items:center;justify-content:center}
+  .ht-ck svg{width:40px;height:40px;stroke-width:3}
+
+  /* ---- ifthen ---- */
+  .it{display:flex;flex-direction:column;gap:26px}
+  .it-row{padding:30px 36px;display:grid;grid-template-columns:130px 1fr;row-gap:12px;column-gap:20px;align-items:baseline}
+  .it-tag{font-size:26px;letter-spacing:.14em;font-weight:800;text-transform:uppercase;color:var(--muted)}
+  .it-tag.go{color:var(--cx-hi)}
+  .it-if{font-size:36px;line-height:1.28;color:var(--muted)}
+  .it-then{font-size:42px;line-height:1.25;font-weight:700}
+
+  /* ---- stairs ---- */
+  .st{display:flex;flex-direction:column;gap:20px}
+  .st-step{padding:24px 36px;border-left:8px solid var(--cx-mark);display:flex;flex-direction:column;gap:6px}
+  .st-step b{font-size:44px;line-height:1.15}
+  .st-step i{font-style:normal;font-size:32px;line-height:1.3;color:var(--muted)}
+  .st-step .no{font-size:26px;letter-spacing:.14em;color:var(--cx-hi);font-weight:800;text-transform:uppercase}
+  .st-step.last{background:var(--cx-mark)}
+  .st-step.last b,.st-step.last i,.st-step.last .no{color:var(--cx-on-mark)}
+  .st.n5{gap:12px}.st.n5 .st-step{padding:14px 30px}.st.n5 .st-step b{font-size:40px}.st.n5 .st-step i{font-size:28px}
+  .st.n5 .st-step .no{font-size:22px}
+
+  /* ---- cycle: 3-4 steps as boxes, 5-8 as a polygon with a numbered key ---- */
+  .cy{display:grid;grid-template-columns:minmax(0,1fr) 84px minmax(0,1fr);width:100%;flex:1 1 auto;max-height:800px;min-height:0}
+  .cy-node{display:flex;align-items:center;gap:20px;padding:26px 28px;border-left:8px solid var(--cx-mark)}
+  .cy-node .no{flex:none;width:64px;height:64px;border-radius:var(--cx-round);background:var(--cx-mark);color:var(--cx-on-mark);
+               border:var(--cx-mark-border);font-size:36px;font-weight:800;display:flex;align-items:center;justify-content:center}
+  .cy-node .tx{display:flex;flex-direction:column;gap:6px;min-width:0}
+  .cy-node b{font-size:46px;line-height:1.15;overflow-wrap:anywhere}
+  .cy-node i{font-style:normal;font-size:34px;line-height:1.28;color:var(--muted);overflow-wrap:anywhere}
+  .cy-arrow{display:flex;align-items:center;justify-content:center;color:var(--cx-hi)}
+  .cy-arrow svg{width:56px;height:56px;stroke-width:3.2}
+  .cy-arrow.down svg{transform:rotate(90deg)}.cy-arrow.back svg{transform:rotate(180deg)}.cy-arrow.up svg{transform:rotate(-90deg)}
+  .cy-arrow.label{flex-direction:row;gap:14px;justify-content:flex-start;padding-left:28px}
+  .cy-arrow.label small{font-size:26px;font-weight:700;color:var(--muted);letter-spacing:.04em}
+  .cy-back{display:flex;align-items:center;justify-content:center;border:4px dashed var(--cx-edge);
+           border-radius:var(--cx-radius-md);padding:14px;font-size:34px;font-weight:800;text-align:center}
+  .cy-back-in{display:flex;align-items:center;gap:14px}.cy-back-in svg{width:40px;height:40px;stroke-width:3}
+  .lp-h{font-size:60px}
+  .lp{width:100%;height:auto;flex:none;overflow:visible}
+  .lp-e{stroke:var(--cx-mark);stroke-width:5;stroke-linecap:round}
+  .lp-e.back{stroke-dasharray:3 11}
+  .lp-head{fill:var(--cx-mark)}.lp-c{fill:var(--cx-mark)}
+  .lp-no{fill:var(--cx-on-mark);font-size:36px;font-weight:800}
+  .lp-name{fill:var(--fg);font-size:36px;font-weight:700}
+  .lp-mid{fill:var(--muted);font-size:32px;font-weight:700}
+  .lp-key{display:grid;grid-template-columns:1fr 1fr;gap:16px 30px;width:100%}
+  .lp-k{display:flex;gap:14px;align-items:flex-start;min-width:0}
+  .lp-kn{flex:none;width:44px;height:44px;border-radius:var(--cx-round);background:var(--cx-mark);color:var(--cx-on-mark);
+         border:var(--cx-mark-border);font-size:26px;font-weight:800;display:flex;align-items:center;justify-content:center}
+  .lp-kt{font-size:32px;line-height:1.26;padding-top:4px;overflow-wrap:anywhere}
+  /* flow with `repeat`: a loop too long to draw */
+  .fr-rep{display:flex;gap:18px;align-items:center;justify-content:center;border:4px dashed var(--cx-edge);
+          border-radius:var(--cx-radius-md);padding:20px;font-size:34px;font-weight:800;margin-top:4px}
+  .fr-rep svg{width:46px;height:46px;color:var(--cx-hi);stroke-width:3}
+
+  /* ---- picks ---- */
+  .pk{display:flex;flex-direction:column;gap:26px}
+  .pk-row{display:grid;grid-template-columns:120px 1fr;gap:30px;align-items:center;padding:30px 34px}
+  .pk-mono{width:120px;height:120px;border-radius:26px;background:var(--cx-mark);color:var(--cx-on-mark);
+           border:var(--cx-mark-border);font-size:68px;font-weight:800;display:flex;align-items:center;justify-content:center}
+  .pk-head{display:flex;align-items:center;gap:16px;flex-wrap:wrap}
+  .pk-head b{font-size:46px;line-height:1.1}
+  .pk-tag{font-size:26px;letter-spacing:.08em;font-weight:700;text-transform:uppercase;border:2px solid var(--cx-edge);
+          color:var(--cx-hi);padding:4px 16px;border-radius:var(--cx-pill)}
+  .pk-what{font-size:34px;line-height:1.3;color:var(--muted);margin-top:8px}
+  .pk.n5{gap:12px}.pk.n5 .pk-row{padding:11px 24px;grid-template-columns:80px 1fr;gap:24px}
+  .pk.n5 .pk-mono{width:80px;height:80px;font-size:46px}.pk.n5 .pk-head b{font-size:38px}
+  .pk.n5 .pk-what{font-size:30px;margin-top:2px}
+
+  /* ---- qa ---- */
+  .qa{display:flex;flex-direction:column;gap:44px}
+  .qa-q{display:grid;grid-template-columns:76px 1fr;gap:22px;align-items:start}
+  .qa-q::before{content:"Q";width:76px;height:76px;border-radius:var(--cx-round);background:var(--cx-mark);color:var(--cx-on-mark);
+                border:var(--cx-mark-border);font-weight:800;font-size:42px;display:flex;align-items:center;justify-content:center}
+  .qa-q b{font-size:46px;line-height:1.2;padding-top:8px}
+  .qa-a{margin-left:100px;margin-top:12px;padding:28px 36px;font-size:38px;line-height:1.34;border-top-left-radius:6px}
+  
+  /* ---- roadmap: the lane's key (now|next|later) styles it, its label is the source's ---- */
+  .rm{display:flex;flex-direction:column;gap:26px}
+  .rm-lane{display:grid;grid-template-columns:260px 1fr;overflow:hidden}
+  .rm-lab{background:color-mix(in srgb,var(--fg) 12%,var(--card));border-right:var(--cx-border);padding:30px 24px;font-size:30px;letter-spacing:.06em;text-transform:uppercase;
+          font-weight:800;display:flex;align-items:center;line-height:1.2;overflow-wrap:break-word}
+  .rm-lane.now .rm-lab{background:var(--cx-mark);color:var(--cx-on-mark)}
+  .rm-items{padding:48px 40px;display:flex;flex-direction:column;gap:20px;justify-content:center}
+  .rm-items div{font-size:44px;line-height:1.28;font-weight:600}
+  .rm-items div::before{content:"";display:inline-block;width:14px;height:14px;border-radius:4px;background:var(--cx-mark);
+                        margin-right:16px;vertical-align:middle;position:relative;top:-2px}
+  .rm.n3{gap:18px}.rm.n3 .rm-items{padding:26px 32px}.rm.n3 .rm-items div{font-size:38px}.rm.n3 .rm-lab{padding:20px 22px}
+
+  /* ---- per-style looks (variables only; the components above never name a theme) ---- */
+  .style-newsprint .cx{--cx-radius-sm:0;--cx-radius-md:0;--cx-radius-lg:0}
+  .style-blockprint .cx{
+    --cx-mark:var(--fg);--cx-on-mark:var(--card);--cx-hi:var(--fg);--cx-edge:var(--fg);
+    --cx-border:3px solid var(--fg);--cx-line:var(--fg);
+    --cx-radius-sm:0;--cx-radius-md:0;--cx-radius-lg:0;--cx-round:0;--cx-pill:0}
+  /* blockprint and aurora draw the slide inside a frame: a smaller canvas, so scale the content */
+  .style-blockprint .cx,.style-aurora .cx{zoom:.88}
+  .style-sketchbook .cx{zoom:.94}  /* its kicker and frame leave the least room */
+  .style-sketchbook .cx,.style-doodle .cx{
+    --cx-on-mark:var(--fg);--cx-hi:var(--fg);--cx-edge:var(--fg);--cx-border:3px solid var(--fg);
+    --cx-mark-border:3px solid var(--fg);
+    --cx-radius-sm:12px 5px 10px 6px/6px 10px 5px 12px;
+    --cx-radius-md:20px 8px 18px 9px/9px 18px 8px 20px;
+    --cx-radius-lg:26px 10px 22px 12px/12px 22px 10px 26px}
+  /* the aurora frame is glass over a bright gradient: darken it behind component slides so text holds contrast */
+  .style-aurora .frame:has(.cx){background:color-mix(in srgb,var(--bg) 72%,transparent)}
+  .style-aurora .cx{--muted:color-mix(in srgb,var(--fg) 82%,var(--bg))}
+  .style-doodle .cx{--cx-hi:var(--accent);--cx-line:color-mix(in srgb,var(--muted) 45%,transparent)}
+
+  /* ---- dense variants: the most items at their full caps still have to fit ---- */
+  .cx:has(.it.n4,.ht-steps.n5,.ch.n4){gap:30px}
+  .mf.n3{gap:20px}.mf.n3 .mf-m,.mf.n3 .mf-f{padding:18px 30px}
+  .mf.n3 .mf-m .tx{font-size:30px}.mf.n3 .mf-f .tx{font-size:36px}
+  .ch.n4 .ch-row{padding:18px 0;gap:8px}.ch.n4 .ch-item{font-size:22px}.ch.n4 .ch-from{font-size:28px}
+  .ch.n4 .ch-to{font-size:32px}
+  .ht-steps.n5{gap:12px}.ht-steps.n5 .ht-step{padding:9px 26px}.ht-steps.n5 .ht-t{font-size:33px;gap:5px}
+  .ht-steps.n5 .ht-t code{font-size:22px}.ht-steps.n5 .ht-n{width:56px;height:56px;font-size:32px}
+  .cx:has(.ht-steps.n5) .ht-done{padding:20px 30px;font-size:32px}
+  .cx:has(.ht-steps.n5) .ht-done em{font-size:22px}
+  .it.n3{gap:16px}.it.n3 .it-row{padding:22px 32px}.it.n3 .it-if{font-size:32px}.it.n3 .it-then{font-size:38px}
+  .it.n4{gap:14px}.it.n4 .it-row{padding:18px 30px}.it.n4 .it-if{font-size:28px}.it.n4 .it-then{font-size:32px}
+  .it.n4 .it-row{row-gap:8px}
+  .qa.n3{gap:22px}.qa.n3 .qa-q{grid-template-columns:56px 1fr}.qa.n3 .qa-q::before{width:56px;height:56px;font-size:32px}
+  .qa.n3 .qa-q b{font-size:34px;padding-top:4px}.qa.n3 .qa-a{margin-left:76px;margin-top:8px;padding:18px 26px;font-size:28px}
+  .ro.n4 .ro-v{font-size:80px}.ro.n4 .ro-r{padding:10px 4px;font-size:30px;grid-template-columns:200px 1fr}
+  .ro.n4 .ro-r .k{font-size:22px}.ro.n4 .ro-note{padding:18px 28px}.ro.n4 .ro-note .t{font-size:34px}
+  .ro.n4 .ro-panel{padding:22px 34px 24px}
+  .ro.n4 .ro-top h2{font-size:52px}.ro.n4{gap:30px}
+
+  /* ---- flow with `repeat` (a loop of 9+ steps): the same list, drawn compact ---- */
+  ol.flow.long li{gap:20px;padding-bottom:11px}
+  ol.flow.long li::after{left:20px;top:46px;bottom:2px}
+  ol.flow.long .n{width:44px;height:44px;font-size:24px}
+  ol.flow.long .txt{padding-top:2px;gap:2px;min-width:0}
+  ol.flow.long b{font-size:30px;line-height:1.15}
+  ol.flow.long i{font-size:22px;line-height:1.3}
+  ol.flow.long li:last-child{padding-bottom:0}
+  .style-doodle ol.flow.long{align-items:stretch;gap:0}
+  .style-doodle ol.flow.long li{flex-direction:row;align-items:center;gap:18px;padding-bottom:4px}
+  .style-doodle ol.flow.long .n{font-size:36px;width:44px}
+  .style-doodle ol.flow.long .txt{align-items:flex-start;text-align:left}
+  .style-doodle ol.flow.long b{font-size:32px}.style-doodle ol.flow.long i{font-size:25px}
+
+  /* ---- shrink step (the overflow guard's first resort, ~12% down) ---- */
+  .slide[data-shrink="1"] .cx{gap:30px}
+  .slide[data-shrink="1"] .stp-card{padding:30px 36px;gap:14px}
+  .slide[data-shrink="1"] .stp-card h2{font-size:48px}.slide[data-shrink="1"] .stp-do{font-size:35px}
+  .slide[data-shrink="1"] .stp-card.mid h2{font-size:58px}.slide[data-shrink="1"] .stp-card.mid .stp-do{font-size:46px}
+  .slide[data-shrink="1"] .stp-card.big h2{font-size:76px}.slide[data-shrink="1"] .stp-card.big .stp-do{font-size:62px}
+  .slide[data-shrink="1"] .stp-chip{font-size:24px;padding:6px 14px}.slide[data-shrink="1"] .stp-tip{font-size:24px;padding:12px 18px}
+  .slide[data-shrink="1"] .stp-cmd{font-size:21px;padding:8px 16px}
+  .slide[data-shrink="1"] .stp-tag{font-size:24px}
+  .slide[data-shrink="1"] .tm{--gap:26px}.slide[data-shrink="1"] .tm.n5{--gap:18px}
+  .slide[data-shrink="1"] .tm-what{font-size:35px}.slide[data-shrink="1"] .tm-when{font-size:27px}
+  .slide[data-shrink="1"] .ro-top h2{font-size:50px}.slide[data-shrink="1"] .ro-v{font-size:76px}
+  .slide[data-shrink="1"] .ro-r{font-size:28px;padding:10px 4px;grid-template-columns:190px 1fr}
+  .slide[data-shrink="1"] .ro-r .k,.slide[data-shrink="1"] .ro-note .k{font-size:21px}
+  .slide[data-shrink="1"] .ro-note{padding:16px 26px}.slide[data-shrink="1"] .ro-note .t{font-size:30px}
+  .slide[data-shrink="1"] .ro-panel{padding:20px 30px 22px}.slide[data-shrink="1"] .ro-l{font-size:23px}
+  .slide[data-shrink="1"] .ro-dir{font-size:23px}.slide[data-shrink="1"] .ro-chip{font-size:28px;padding:6px 20px}
+  .slide[data-shrink="1"] .mf{gap:16px}
+  .slide[data-shrink="1"] .mf-m,.slide[data-shrink="1"] .mf-f{padding:14px 26px;grid-template-columns:120px 1fr}
+  .slide[data-shrink="1"] .mf-m .tx{font-size:26px}.slide[data-shrink="1"] .mf-f .tx{font-size:31px}
+  .slide[data-shrink="1"] .mf-m .tag,.slide[data-shrink="1"] .mf-f .tag{font-size:21px}
+  .slide[data-shrink="1"] .ch-row{padding:14px 0;gap:6px}.slide[data-shrink="1"] .ch-item{font-size:20px}
+  .slide[data-shrink="1"] .ch-from{font-size:26px}.slide[data-shrink="1"] .ch-to{font-size:30px}
+  .slide[data-shrink="1"] .ch-grid{grid-template-columns:minmax(0,1fr) 56px minmax(0,1fr)}
+  .slide[data-shrink="1"] .ch-arr svg{width:40px;height:40px}
+  .slide[data-shrink="1"] .ht-steps{gap:10px}.slide[data-shrink="1"] .ht-step{padding:10px 22px;gap:20px}
+  .slide[data-shrink="1"] .ht-t{font-size:30px}.slide[data-shrink="1"] .ht-t code{font-size:20px}
+  .slide[data-shrink="1"] .ht-n{width:48px;height:48px;font-size:28px}
+  .slide[data-shrink="1"] .ht-chip{font-size:26px;padding:6px 20px}
+  .slide[data-shrink="1"] .ht-done{padding:16px 26px;font-size:28px}.slide[data-shrink="1"] .ht-done em{font-size:20px}
+  .slide[data-shrink="1"] .ht-ck{width:52px;height:52px}
+  .slide[data-shrink="1"] .it{gap:12px}.slide[data-shrink="1"] .it-row{padding:14px 26px;row-gap:6px}
+  .slide[data-shrink="1"] .it-if{font-size:25px}.slide[data-shrink="1"] .it-then{font-size:29px}
+  .slide[data-shrink="1"] .it-tag{font-size:21px}
+  .slide[data-shrink="1"] .st{gap:10px}.slide[data-shrink="1"] .st-step{padding:12px 26px}
+  .slide[data-shrink="1"] .st-step b{font-size:34px}.slide[data-shrink="1"] .st-step i{font-size:25px}
+  .slide[data-shrink="1"] .st-step .no{font-size:20px}
+  .slide[data-shrink="1"] .pk{gap:10px}.slide[data-shrink="1"] .pk-row{padding:10px 20px;grid-template-columns:76px 1fr;gap:20px}
+  .slide[data-shrink="1"] .pk-mono{width:76px;height:76px;font-size:42px}
+  .slide[data-shrink="1"] .pk-head b{font-size:34px}.slide[data-shrink="1"] .pk-what{font-size:26px}
+  .slide[data-shrink="1"] .pk-tag{font-size:20px}
+  .slide[data-shrink="1"] .qa{gap:16px}.slide[data-shrink="1"] .qa-q b{font-size:30px}
+  .slide[data-shrink="1"] .qa-q{grid-template-columns:48px 1fr;gap:16px}.slide[data-shrink="1"] .qa-q::before{width:48px;height:48px;font-size:28px}
+  .slide[data-shrink="1"] .qa-a{margin-left:64px;padding:14px 22px;font-size:25px}
+  .slide[data-shrink="1"] .rm{gap:12px}.slide[data-shrink="1"] .rm-items{padding:16px 26px;gap:8px}
+  .slide[data-shrink="1"] .rm-items div{font-size:32px}.slide[data-shrink="1"] .rm-lab{font-size:24px;padding:14px 18px}
+  .slide[data-shrink="1"] .rm-lane{grid-template-columns:210px 1fr}
+  .slide[data-shrink="1"] .cy-node b{font-size:38px}.slide[data-shrink="1"] .cy-node i{font-size:28px}
+  .slide[data-shrink="1"] .cy-node{padding:18px 22px}
+  .slide[data-shrink="1"] .lp-h{font-size:50px}.slide[data-shrink="1"] .lp-kt{font-size:27px}
+  .slide[data-shrink="1"] .lp-key{gap:10px 24px}
+  .slide[data-shrink="1"] .fr-rep{padding:12px;font-size:28px}
+  .slide[data-shrink="1"] ol.flow.long li{padding-bottom:8px}.slide[data-shrink="1"] ol.flow.long b{font-size:26px}
+  .slide[data-shrink="1"] ol.flow.long i{font-size:19px}.slide[data-shrink="1"] ol.flow.long .n{width:38px;height:38px;font-size:21px}
+  .slide[data-shrink="1"] ol.flow.long li::after{left:17px;top:40px}
+
   /* ---- T388 knob layer (chat-made templates). Every selector needs a .k-* class
          on .slide, which only an edited or custom template carries, so built-ins
          are untouched. Colours above are safe because they passed the hex check;

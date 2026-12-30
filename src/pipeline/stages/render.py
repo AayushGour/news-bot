@@ -21,6 +21,7 @@ from pathlib import Path
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 from markupsafe import Markup, escape
 
+from ..components import loop_polygon, score_view
 from ..elements import BG_IMAGE_KEY, BG_KEY, BG_TONE_KEY, BG_TONES
 from ..errors import Recompose, Retryable
 from ..models import Item
@@ -254,6 +255,8 @@ def build_html(slides: list[dict], template_dir: Path, theme: dict, media_dir: P
         autoescape=select_autoescape(["html", "j2"]),
     )
     env.filters["doodle_underline"] = doodle_underline
+    # Jinja has no trigonometry, and the score colour is never the model's call (T429).
+    env.globals.update(loop_polygon=loop_polygon, score=score_view)
     return env.get_template("base.html.j2").render(
         slides=with_image_uris(prepare_for_render(slides), media_dir), theme=theme,
         fonts_uri=FONTS_DIR.resolve().as_uri(),

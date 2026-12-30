@@ -63,7 +63,7 @@
   <pre>{{ s.code }}</pre>
 </div>{% endmacro %}
 
-{% macro steps(s) %}<ol class="flow">
+{% macro steps(s) %}<ol class="flow{{ " long" if s.repeat }}">
   {% for step in s.steps %}
   <li>
     <span class="n">{{ loop.index }}</span>

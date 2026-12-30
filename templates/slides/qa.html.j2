@@ -1,0 +1,4 @@
+<div class="cx">
+  <h2>{{ s.headline }}</h2>
+  <div class="qa n{{ s.pairs|length }}">{% for p in s.pairs %}<div><div class="qa-q"><b>{{ p.q }}</b></div><div class="qa-a">{{ p.a }}</div></div>{% endfor %}</div>
+</div>

@@ -1,0 +1,24 @@
+{#- The reading's colour, chip and wording are worked out in pipeline.components.score_view
+    (the `score` global), never by the model. Colour is never the only signal: the chip also
+    carries a word and an icon whose shape differs per verdict. -#}
+{% import 'icons.html.j2' as ic %}
+{% set r = score(s.reading) %}
+<div class="cx ro n{{ s.rows|length }}">
+  <div class="ro-top"><h2>{{ s.headline }}</h2>{% if s.tag %}<span class="ro-tag">{{ s.tag }}</span>{% endif %}</div>
+  <div class="ro-panel {{ r.tone }}" role="group" aria-label="{{ r.label }}: {{ r.chip }}">
+    <div class="ro-l">{{ r.label }}{% if r.by %} &middot; {{ r.by }}{% endif %}</div>
+    <div class="ro-main">
+      <div class="ro-v">
+        {%- if r.value -%}
+          {{ r.value }}{% if r.unit == '%' %}%{% elif r.unit %}<small> {{ r.unit }}</small>{% endif %}{% if r.max and r.unit != '%' %}<small> / {{ r.max }}</small>{% endif %}
+        {%- elif r.word -%}{{ r.word }}
+        {%- else -%}<span class="ro-nr">No rating given</span>{%- endif -%}
+      </div>
+      <div class="ro-chip"><span class="ro-ic">{{ ic.icon(r.icon) }}</span>{{ r.chip }}</div>
+    </div>
+    {% if r.word and r.value %}<div class="ro-dir">Rated {{ r.word }}{% if r.direction %} &middot; {{ r.direction }}{% endif %}</div>
+    {% elif r.direction %}<div class="ro-dir">{{ r.direction }}</div>{% endif %}
+  </div>
+  <div class="ro-rows">{% for row in s.rows %}<div class="ro-r"><span class="k">{{ row.k }}</span><span class="val">{{ row.v }}</span></div>{% endfor %}</div>
+  {% if s.note %}<div class="ro-note"><div class="k">{{ s.note.label }}</div><div class="t">{{ s.note.text }}</div></div>{% endif %}
+</div>

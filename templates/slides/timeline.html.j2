@@ -1,0 +1,4 @@
+<div class="cx">
+  <h2>{{ s.headline }}</h2>
+  <div class="tm n{{ s.events|length }}">{% for e in s.events %}<div class="tm-row"><span class="tm-dot"></span><div><div class="tm-when">{{ e.when }}</div><div class="tm-what">{{ e.what }}</div></div></div>{% endfor %}</div>
+</div>

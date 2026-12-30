@@ -1,0 +1,43 @@
+{#- A loop. 3-4 steps are boxes round a 2-column grid, step 1 top left, clockwise, with a
+    dashed "back to 1" cell closing the circuit. 5-8 steps are a regular polygon drawn in SVG
+    (geometry from pipeline.components.loop_polygon, the `loop_polygon` global): step 1 on
+    top, clockwise, an arrow on every edge, the last edge dotted back to 1; the details sit
+    in a numbered key below. 9 or more is not a cycle slide: it is a `flow` with
+    `repeat: true`. Text inside the SVG is autoescaped like the rest of the template. -#}
+{% import 'icons.html.j2' as ic %}
+{% set n = s.nodes|length %}
+<div class="cx">
+{% if n >= 5 %}
+  {% set g = loop_polygon(n) %}
+  <h2 class="lp-h">{{ s.headline }}</h2>
+  <svg class="lp" viewBox="0 0 {{ g.w }} {{ g.h }}" role="img" aria-label="Loop of {{ n }} steps, clockwise from step 1">
+    {% for e in g.edges %}<line class="lp-e{{ ' back' if e.back }}" x1="{{ e.x1 }}" y1="{{ e.y1 }}" x2="{{ e.x2 }}" y2="{{ e.y2 }}"/><polygon class="lp-head" points="{{ e.head }}"/>{% endfor %}
+    {% if s.center %}<text class="lp-mid" x="{{ g.cx }}" y="{{ g.cy + 10 }}" text-anchor="middle">{{ s.center }}</text>{% endif %}
+    {% for c in g.corners %}{% set nd = s.nodes[loop.index0] %}
+      <circle class="lp-c" cx="{{ c.x }}" cy="{{ c.y }}" r="{{ g.nr }}"/>
+      <text class="lp-no" x="{{ c.x }}" y="{{ c.y + 12 }}" text-anchor="middle">{{ c.i }}</text>
+      <text class="lp-name" x="{{ c.lx }}" y="{{ c.ly }}" text-anchor="{{ c.anchor }}">{{ nd.name }}</text>
+    {% endfor %}
+  </svg>
+  {% if s.nodes|selectattr('detail')|list|length %}
+  <div class="lp-key">{% for nd in s.nodes %}{% if nd.detail %}<div class="lp-k"><span class="lp-kn">{{ loop.index }}</span><span class="lp-kt">{{ nd.detail }}</span></div>{% endif %}{% endfor %}</div>
+  {% endif %}
+{% else %}
+  {#- Round the grid: step 1 top left, the next ones down the right column, the rest up the
+      left column. Odd rows are boxes, even rows hold the arrows between them. -#}
+  {% set rows = (n + 1) // 2 %}{% set left = n - rows - 1 %}
+  <h2>{{ s.headline }}</h2>
+  <div class="cy cy-n{{ n }}" style="grid-template-rows:{% for k in range(rows) %}minmax(0,1fr){% if not loop.last %} 76px{% endif %} {% endfor %}">
+  {% for nd in s.nodes %}{% set i = loop.index %}
+    {% if i == 1 %}{% set col, row = 1, 1 %}{% elif i <= rows + 1 %}{% set col, row = 3, i - 1 %}{% else %}{% set col, row = 1, rows - (i - rows - 2) %}{% endif %}
+    <div class="cy-node" style="grid-column:{{ col }};grid-row:{{ 2 * row - 1 }}"><span class="no">{{ i }}</span><div class="tx"><b>{{ nd.name }}</b>{% if nd.detail %}<i>{{ nd.detail }}</i>{% endif %}</div></div>
+  {% endfor %}
+  {% set free_to = rows - left %}
+  {% if free_to >= 2 %}<div class="cy-back" style="grid-column:1;grid-row:3 / {{ 2 * free_to }}"><span class="cy-back-in">{{ ic.icon('repeat') }}Back to 1</span></div>{% endif %}
+  <span class="cy-arrow" style="grid-column:2;grid-row:1">{{ ic.icon('arrow') }}</span>
+  {% for k in range(1, rows) %}<span class="cy-arrow down" style="grid-column:3;grid-row:{{ 2 * k }}">{{ ic.icon('arrow') }}</span>{% endfor %}
+  <span class="cy-arrow back" style="grid-column:2;grid-row:{{ 2 * rows - 1 }}">{{ ic.icon('arrow') }}</span>
+  {% for k in range(1, rows) %}<span class="cy-arrow up{{ ' label' if (k == 1 and free_to < 2) }}" style="grid-column:1;grid-row:{{ 2 * k }}">{{ ic.icon('arrow') }}{% if k == 1 and free_to < 2 %}<small>Back to 1</small>{% endif %}</span>{% endfor %}
+  </div>
+{% endif %}
+</div>

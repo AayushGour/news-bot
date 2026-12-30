@@ -1,0 +1,4 @@
+<div class="cx">
+  <h2>{{ s.headline }}</h2>
+  <div class="pk n{{ s.picks|length }}">{% for p in s.picks %}<div class="pk-row"><div class="pk-mono">{{ p.name[:1]|upper }}</div><div><div class="pk-head"><b>{{ p.name }}</b>{% if p.tag %}<span class="pk-tag">{{ p.tag }}</span>{% endif %}</div><div class="pk-what">{{ p.what }}</div></div></div>{% endfor %}</div>
+</div>

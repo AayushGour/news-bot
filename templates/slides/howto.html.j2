@@ -1,0 +1,7 @@
+{% import 'icons.html.j2' as ic %}
+<div class="cx">
+  <h2>{{ s.headline }}</h2>
+  {% if s.needs %}<div class="ht-need"><span class="cx-label">You need</span>{% for n in s.needs %}<span class="ht-chip">{{ n }}</span>{% endfor %}</div>{% endif %}
+  <ol class="ht-steps n{{ s.steps|length }}">{% for st in s.steps %}<li class="ht-step"><span class="ht-n">{{ loop.index }}</span><span class="ht-t">{{ st.do }}{% if st.cmd %}<code>{{ st.cmd }}</code>{% endif %}</span></li>{% endfor %}</ol>
+  {% if s.done %}<div class="ht-done"><span class="ht-ck">{{ ic.icon('check') }}</span><span><em>All done when</em> {{ s.done }}</span></div>{% endif %}
+</div>

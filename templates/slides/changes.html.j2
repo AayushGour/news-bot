@@ -1,0 +1,5 @@
+{% import 'icons.html.j2' as ic %}
+<div class="cx">
+  <h2>{{ s.headline }}</h2>
+  <div class="ch n{{ s.changes|length }}">{% for c in s.changes %}<div class="ch-row"><div class="ch-item">{{ c.item }}</div><div class="ch-grid"><div class="ch-from">{{ c.before }}</div><div class="ch-arr" role="img" aria-label="changed to">{{ ic.icon('arrow') }}</div><div class="ch-to">{{ c.after }}</div></div></div>{% endfor %}</div>
+</div>
