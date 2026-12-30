@@ -154,7 +154,7 @@ async def test_a_full_set_proceeds_without_asking(fake_llm, fake_http, settings)
     out = await enumerate_items(_item(), fake_llm, fake_http, settings)
 
     assert out["intent"] == "list"
-    assert len(out["research"]) == 8
+    assert len(out["research"]) == MAX_ITEMS
     assert out["confidence"] >= 45
     assert all(n["sources"] for n in out["research"]), "every item cites its repo"
 

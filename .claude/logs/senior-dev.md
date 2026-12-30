@@ -270,3 +270,4 @@ Security (trigger fires -- untrusted fetched web text + user/operator input, D29
 - 2026-12-16 [T418-E] nits: engine_alive basename==appctl.py on split argv, svc names built directly; 4 affected files 306 green, 3 basename mutants killed
 - 2026-12-19 [T419a] OpenRouter account-wide quota block (QuotaExhausted, 402 too), LOCAL_TEXT_URL, single local lock, tests+8 mutations red; retention awaiting default 120->30; -> review
 - 2026-12-19 [T419a] reviewer bounce 1 fixed: defer-to-reset on failing local tail/ollama while blocked, nan/inf header guard, local slug 429 no block; full suite green; -> review
+- 2026-12-30 [T425] list posts: build items from the post/linked pages before searching, 7-item cap with no silent cut, cover count reconciled, <3 items refused, links de-duplicated; 25 mutations all caught; branch fix/t425-list-posts, status review

@@ -30,7 +30,9 @@ from ..budget import (
 )
 from ..conversation import NeedsInput
 from ..elements import BG_KEY, ELEMENTS, IMAGE_MODES, MIN_ITEMS, PRESETS
-from ..deck_shape import CLOSING_TYPES, MAX_SLIDES, MIN_SLIDES, SLIDE_TYPES  # noqa: F401  (re-exported)
+from ..deck_shape import (  # noqa: F401  (re-exported)
+    CLOSING_TYPES, MAX_SLIDES, MIN_LIST_ITEMS, MIN_SLIDES, SLIDE_TYPES,
+)
 from ..rich_text import (
     BODY_MAX_CHARS,
     BODY_MAX_LINES,
@@ -783,7 +785,9 @@ async def compose(item: Item, llm, settings=None) -> dict:
     if credit and item.source != "dm":
         parts.append(f"Credit this source channel in the caption: {credit}")
 
-    if item.source == "dm":
+    if item.intent == "list":
+        pass  # the DECK SHAPE below ends on links + follow; a sources slide too would cost an item
+    elif item.source == "dm":
         # The operator asked for this directly, so there is no channel to
         # credit and no reason to spend the last slide on a source list they
         # already know. Close on the account instead.
@@ -997,7 +1001,14 @@ async def compose(item: Item, llm, settings=None) -> dict:
             )
 
     if item.intent == "list":
+        # Judged before the links slide exists: a generated slide must not hide an
+        # empty body (item 1822 shipped as hook, links and follow).
+        found = len(list_items(slides))
+        if found < MIN_LIST_ITEMS:
+            raise Retryable(f"list deck has {found} item slides, needs {MIN_LIST_ITEMS}")
         slides = _restore_repo_facts(slides, deck_notes(item))
+        # The links slide is the index; a sources slide beside it costs an item.
+        slides = [s for s in slides if s.get("type") != "sources"]
         slides = ensure_links_slide(slides, deck_notes(item))
     # Size is judged on what the composer actually produced. Checking after the
     # closing slides were added would let two generated slides pad a deck with
@@ -1007,7 +1018,10 @@ async def compose(item: Item, llm, settings=None) -> dict:
     slides = drop_duplicate_ctas(slides)
     slides = ensure_closing_slide(slides, item.source == "dm", source_urls)
 
-    caption = build_caption(str(doc.get("caption", "")), doc.get("hashtags") or [], credit,
+    caption_text = str(doc.get("caption", ""))
+    if item.intent == "list":
+        slides, caption_text = reconcile_list_count(slides, caption_text)
+    caption = build_caption(caption_text, doc.get("hashtags") or [], credit,
                             lead=series.part_label(item))
 
     theme = str(doc.get("theme", "")).strip()
@@ -1362,6 +1376,22 @@ def _clean_text_item(value) -> str | None:
     return text or None
 
 
+#: A links slide with fewer distinct links than this is a sentence, not an index.
+MIN_INDEX_LINKS = 2
+
+
+def _distinct(raw: list) -> list:
+    """The items of a links/sources list with each link once: "a/b/" is "a/b"."""
+    seen: set[str] = set()
+    out = []
+    for value in raw:
+        key = (_clean_text_item(value) or "").rstrip("/").casefold()
+        if key and key not in seen:
+            seen.add(key)
+            out.append(value)
+    return out
+
+
 def _clean_row(row) -> list | None:
     if not isinstance(row, (list, tuple)) or len(row) < 2:
         return None
@@ -1707,7 +1737,8 @@ def normalise_slides(slides: list[dict], images: list[dict] | None = None) -> li
                 entry[_RECEIVED_COUNT_KEY] = len(slide["rows"])
         if slide.get("urls"):
             cap = _cap_for(kind, "urls")
-            entry["urls"] = _cap_items(kind, "urls", slide["urls"], cap, _clean_text_item)
+            entry["urls"] = _cap_items(
+                kind, "urls", _distinct(slide["urls"]), cap, _clean_text_item)
             if _HEADLINE_ITEM_FIELD.get(kind) == "urls":
                 entry[_RECEIVED_COUNT_KEY] = len(slide["urls"])
         if kind == NOTES_TYPE:
@@ -1763,9 +1794,14 @@ def normalise_slides(slides: list[dict], images: list[dict] | None = None) -> li
                     entry[_RECEIVED_COUNT_KEY] = len(items)
         if slide.get("links"):
             cap = _cap_for(kind, "links")
-            entry["links"] = _cap_items(kind, "links", slide["links"], cap, _clean_text_item)
+            entry["links"] = _cap_items(
+                kind, "links", _distinct(slide["links"]), cap, _clean_text_item)
             if _HEADLINE_ITEM_FIELD.get(kind) == "links":
                 entry[_RECEIVED_COUNT_KEY] = len(slide["links"])
+            if kind == "links" and len(entry["links"]) < MIN_INDEX_LINKS:
+                log.info("links slide %r dropped: %d distinct link(s)",
+                         entry["headline"], len(entry["links"]))
+                continue
 
         # Resolve an image index to a real path. A hallucinated index, or a
         # mode the vision pass did not sanction, silently drops the image
@@ -2098,12 +2134,8 @@ def ensure_links_slide(slides: list[dict], notes: list[dict]) -> list[dict]:
     if "links" in types:
         return slides
 
-    urls: list[str] = []
-    for note in notes:
-        url = str(note.get("url") or "").strip()
-        if url and url not in urls:
-            urls.append(url)
-    if len(urls) < 2:
+    urls = _distinct([str(note.get("url") or "").strip() for note in notes])
+    if len(urls) < MIN_INDEX_LINKS:
         # One link is a sentence, not an index.
         return slides
 
@@ -2120,6 +2152,33 @@ def ensure_links_slide(slides: list[dict], notes: list[dict]) -> list[dict]:
     if len(body) + len(tail) >= MAX_SLIDES:
         body = body[: MAX_SLIDES - len(tail) - 1]
     return body + [index] + tail
+
+
+def list_items(slides: list[dict]) -> list[dict]:
+    """The slides that are the list's own things: not the hook, not the closing tail."""
+    return [s for s in slides if s.get("type") not in ("hook", *CLOSING_TYPES)]
+
+
+def reconcile_list_count(slides: list[dict], caption: str) -> tuple[list[dict], str]:
+    """Make the count the cover and caption promise the number of items shown.
+
+    Runs after every cut, so it states what shipped. Only a number the cover names
+    exactly once is rewritten (see ``reconcile_headline_counts`` for why).
+    """
+    shown = len(list_items(slides))
+    hook = next((s for s in slides if s.get("type") == "hook"), None)
+    promised = headline_counts(hook["headline"]) if hook else []
+    if len(promised) != 1 or promised[0] == shown:
+        return slides, caption
+
+    def fix(text: str) -> str:
+        return HEADLINE_COUNT_RE.sub(
+            lambda m: str(shown) if m.group(1) == str(promised[0]) else m.group(0), text)
+
+    hook["headline"] = fix(hook["headline"])
+    if hook.get("sub"):
+        hook["sub"] = fix(hook["sub"])
+    return slides, fix(caption)
 
 
 def _tag(text: str) -> str:
