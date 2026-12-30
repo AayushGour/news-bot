@@ -24,6 +24,7 @@ from ..models import TERMINAL, Item, Status
 from ..revision import copy as rcopy
 from ..revision.record import latest_run
 from ..series import label as series_label
+from ..coverage import OFF_STORY_KEY, OFF_STORY_NOTE
 from ..slide_trim import TRIMMED_KEY
 from ..revision.request import (
     ConfirmResult,
@@ -145,6 +146,8 @@ def _legacy_preview_text(item: Item) -> str:
     trimmed = (item.integrity or {}).get(TRIMMED_KEY)
     if trimmed:
         lines.append("shortened to fit: slide " + ", ".join(str(n) for n in trimmed))
+    if (item.integrity or {}).get(OFF_STORY_KEY):
+        lines.append(OFF_STORY_NOTE)
     return "\n".join(lines).strip()
 
 

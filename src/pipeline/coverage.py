@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import logging
 import re
+import unicodedata
 
 from .budget import data_block
 from .errors import Retryforever, Terminal
@@ -219,3 +220,38 @@ def missing_topics(notes: list[dict], lines: list[str]) -> list[str]:
         if words and len(words & shown) / len(words) < MIN_WORDS_SHOWN:
             out.append(str(note.get("claim", "")))
     return out
+
+
+#: ``items.integrity`` key compose sets when a channel deck still missed the post's own story
+#: after its one rewrite; the approval preview then says so.
+OFF_STORY_KEY = "off_story"
+OFF_STORY_NOTE = "May not match the original story"
+#: Fewest words a line needs to be the post's headline rather than a tag or a greeting.
+STORY_MIN_WORDS = 3
+#: Editorial: a headline longer than this is a paragraph; the judge needs the claim, not the post.
+STORY_MAX_CHARS = 200
+
+_MD_LINK = re.compile(r"\[([^\]]*)\]\([^)]*\)")
+_BARE_URL = re.compile(r"(?:https?://|t\.me/|www\.)\S+", re.IGNORECASE)
+_MD_MARKS = re.compile(r"[*_~`#>|]+")
+#: Emoji are symbols (So), skin-tone modifiers (Sk); the joiner and variation selector
+#: that glue them are format/mark characters.
+_EMOJI_CATEGORIES = {"So", "Sk", "Cf"}
+
+
+def story_headline(raw_text: str | None) -> str | None:
+    """The post's own headline: its first line with at least ``STORY_MIN_WORDS`` words once
+    emoji, markdown and links are gone. ``None`` for a post that is only a link, only
+    a picture (no text) or only noise, so there is nothing to hold a deck to."""
+    for line in (raw_text or "").splitlines():
+        line = _MD_LINK.sub(r"\1", line)
+        line = _BARE_URL.sub(" ", line)
+        line = _MD_MARKS.sub(" ", line)
+        line = "".join(
+            c for c in line
+            if unicodedata.category(c) not in _EMOJI_CATEGORIES and c != "\ufe0f"
+        )
+        line = " ".join(line.split())
+        if len(re.findall(r"\w+", line)) >= STORY_MIN_WORDS:
+            return line[:STORY_MAX_CHARS].rstrip()
+    return None

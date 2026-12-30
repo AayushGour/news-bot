@@ -277,7 +277,8 @@ Rules:
   "low"); put what is missing in "detail". "answers" is true only when "claim" states
   something the excerpts actually say about the question. A claim that merely reports
   the excerpts' silence ("the excerpts do not explain...") is never a finding.
-- Never invent numbers, dates, quotes, or names.
+- Never invent numbers, dates, quotes, or names. When a source states its own date, keep it
+  in "detail" beside what it says.
 - "claim" is one sentence. "detail" adds the specifics that back it up.
 
 If the excerpts contain a concrete technical artifact — a config or file
