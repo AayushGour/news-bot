@@ -752,14 +752,25 @@ async def test_channel_copy_is_dropped_at_triage_naming_the_original(db, setting
     assert out["_next"] == Status.DROPPED and out["triage_reason"] == f"near-duplicate of item {original}"
 
 
-async def test_two_identical_channel_posts_keep_one(db, settings, fake_llm):
-    """Both ingested before either was triaged: each found the other, and both were dropped."""
+async def test_identical_posts_triaged_together_keep_only_the_lowest_id(db, settings, fake_llm):
+    """Items 1915-1917: each was dropped for a newer copy still in flight, and the story was lost."""
     from pipeline.stages.triage import triage
 
-    first = await db.insert_item(source="channel", source_chat_id=-100, source_msg_id=1, raw_text=STORY)
-    second = await db.insert_item(source="channel", source_chat_id=-100, source_msg_id=2, raw_text=STORY)
-    out = await triage(await db.get_item(first), llm=None, db=db, settings=settings)
-    await db.transition(first, out["_next"])
+    ids = [
+        await db.insert_item(source="channel", source_chat_id=-100, source_msg_id=n, raw_text=STORY)
+        for n in (1, 2, 3)
+    ]
     fake_llm.queue({"score": 8, "reason": "concrete", "topic": "security"})
-    out = await triage(await db.get_item(second), fake_llm, db, settings)
-    assert out["_next"] == Status.TRIAGED
+    outs = [await triage(await db.get_item(i), fake_llm, db, settings) for i in ids]
+    assert [o["_next"] for o in outs] == [Status.TRIAGED, Status.DROPPED, Status.DROPPED]
+    assert outs[1]["triage_reason"] == f"near-duplicate of item {ids[0]}"
+
+
+async def test_a_newer_published_copy_still_drops_the_older_one(db, settings):
+    from pipeline.stages.triage import triage
+
+    older = await db.insert_item(source="channel", source_chat_id=-100, source_msg_id=1, raw_text=STORY)
+    newer = await db.insert_item(source="channel", source_chat_id=-100, source_msg_id=2, raw_text=STORY)
+    await db.transition(newer, Status.PUBLISHED)
+    out = await triage(await db.get_item(older), llm=None, db=db, settings=settings)
+    assert out["_next"] == Status.DROPPED and out["triage_reason"] == f"near-duplicate of item {newer}"

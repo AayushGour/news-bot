@@ -695,14 +695,16 @@ class Database:
 
     async def recent_copy(
         self, text: str, hours: int = 48, exclude_id: int | None = None,
-        ignore: tuple[Status, ...] = (),
+        ignore: tuple[Status, ...] = (), older_only: bool = False,
     ) -> Item | None:
         """The newest item with equivalent text, from the last ``hours`` or published
         at any time, or None.
 
         ``exclude_id`` must be passed when checking an item that is already
         stored, otherwise it matches its own row and every item looks like a
-        duplicate of itself. Items in an ``ignore`` status do not count.
+        duplicate of itself. Items in an ``ignore`` status do not count. With
+        ``older_only`` a newer copy counts only once published, so identical posts
+        checked together leave the lowest id standing instead of dropping each other.
         """
         if len((text or "").strip()) < MIN_COPY_CHARS:
             return None
@@ -711,8 +713,10 @@ class Database:
         rows = await self.conn.execute_fetchall(
             "SELECT * FROM items WHERE text_hash=? AND (created_at>=? OR status='published')"
             " AND id IS NOT ?"
-            f" AND status NOT IN ({','.join('?' * len(skip))}) ORDER BY id DESC LIMIT 1",
-            (text_hash(text), cutoff, exclude_id, *skip),
+            f" AND status NOT IN ({','.join('?' * len(skip))})"
+            " AND (? IS NULL OR id < ? OR status='published') ORDER BY id DESC LIMIT 1",
+            (text_hash(text), cutoff, exclude_id, *skip,
+             exclude_id if older_only else None, exclude_id),
         )
         return self._to_item(rows[0]) if rows else None
 
