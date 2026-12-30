@@ -781,7 +781,10 @@ async def test_a_name_that_is_nearly_right_never_takes_another_items_name(fake_l
 
 async def test_a_card_keeps_its_name_when_the_note_has_none(fake_llm, settings):
     notes = [{k: v for k, v in n.items() if k != "name"} for n in _notes(3)]
-    fake_llm.queue(_deck(3, hook="3 tools"))
+    deck = _deck(3, hook="3 tools")
+    for slide, n in zip([s for s in deck["slides"] if s["type"] == "repo"], notes, strict=True):
+        slide["url"] = n["url"]
+    fake_llm.queue(deck)
     out = await compose(_list_item(3, research=notes), fake_llm, settings)
     cards = [s for s in out["slides"] if s["type"] == "repo"]
     assert len(cards) == 3 and all(s.get("name") for s in cards)
