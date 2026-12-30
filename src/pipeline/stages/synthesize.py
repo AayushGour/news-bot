@@ -47,8 +47,10 @@ Rules:
   or "reported" into "confirmed".
 - Call something a contradiction only when two sources make incompatible claims
   about the same thing at the same time, and then say so and what each claims. A
-  source that lacks or has not yet got a detail another gives is not contradicting
-  it: use the detail and say nothing of the gap. A later report that adds or
+  "Not assigned yet", "not known" or "not confirmed" in one source is never a claim
+  against a source that gives the detail: it was written earlier. Wrong: "Sources
+  conflict: A gives the ID, B says none was assigned." Right: give the ID and leave
+  B's line out. A later report that adds or
   updates something is an update: use the later one. Different dates, versions,
   counts, items or things measured (a reservation date and a disclosure date,
   two separate flaws, "no evidence of X" and "fits a theory of X") are not
@@ -145,9 +147,9 @@ VIDEO_RESERVED_TOKENS = 4352
 #: worst-case chars/token this module's budget conversions already use) =
 #: 3349 tokens. Rounded up to 3584 (a clean step above the computed figure,
 #: same round-number style as RESERVED_TOKENS' own 2048) for margin.
-#: Re-measured when SYSTEM grew (T427): SYSTEM=2402 chars, so 2402 + 4096 + 100 + 1500 = 8098 chars
-#: -> 4049 tokens, rounded up to 4096. (The figures above are the original 1002-char measurement.)
-SYNTHESIZE_RESERVED_TOKENS = 4096
+#: Re-measured when SYSTEM grew (T427): SYSTEM=2536 chars, so 2536 + 4096 + 100 + 1500 = 8232 chars
+#: -> 4116 tokens, rounded up to 4224. (The figures above are the original 1002-char measurement.)
+SYNTHESIZE_RESERVED_TOKENS = 4224
 
 
 def _log_if_trimmed(packed: list[PackedSource], budget_chars: int, kind: str) -> None:

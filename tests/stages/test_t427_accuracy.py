@@ -171,7 +171,8 @@ def test_prompts_keep_the_contradiction_rule_honest_and_narrow():
     assert "same thing at the same time" in synth
     assert "adds or updates something is an update" in synth
     assert "A real disagreement must still be flagged" in synth
-    assert "lacks or has not yet got a detail another gives is not contradicting" in synth
+    assert "is never a claim against a source that gives the detail" in synth
+    assert 'Right: give the ID and leave B\'s line out' in synth
     assert "never as totals" in synth
     assert "Leave out a writer's own small sample checks" in synth
     assert "never turn \"retracted\" or \"flagged\" into \"proven\"" in synth
@@ -295,3 +296,11 @@ async def test_synthesize_shows_the_image_text_when_the_post_has_none(fake_llm):
     item.research = [{"question": "q", "claim": "c", "detail": "d", "confidence": "high", "sources": ["https://a.example/1"]}]
     await synthesize(item, fake_llm)
     assert "reverse a $900 insurance denial" in fake_llm.calls[0].user
+
+
+def test_note_writer_drops_a_missing_identifier_but_keeps_event_status():
+    from pipeline.stages.research import RESEARCH_SYSTEM
+
+    rules = " ".join(RESEARCH_SYSTEM.split())
+    assert "not yet assigned or known, unless that is the point of the story" in rules
+    assert 'Keep statements about events ("exploitation is unconfirmed", "no patch is available yet")' in rules
