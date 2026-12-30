@@ -3863,3 +3863,13 @@ All checks passed!
 - 2026-12-19 [T419d] Eval complete, 11 models pass 1 serialized via flock; none passed gate (triage>=8/10 AND relevance>=6/8): best triage Qwen3.5-0.8B Q4_0 8/10 but relevance 3/8 (answers false on all 8); best relevance Qwen3-1.7B 8/8 but triage 6/10. Verdict: no local: text tail wired. Report: reports/On-phone text model eval.md; raw phone ~/eval/results/*.json.
 ## T419e
 - 2026-12-29 [T419e] PASS (benchmark deliverable; orchestrator verified on phone): ~/eval/results has julia1-sys-v1, julia1-rel-v2, laya-sys-v1, laya-rel-v2, rerank-mlsmall, rerank-qwen3-0.6b, embed-granite97m; all stack:* RUNNING after run; models dir keeps only Qwen3-1.7B-Q4_0, Qwen3.5-0.8B-Q4_0, multilingual-reranker-small-v1.2-Q8_0. Verdict at a-priori thresholds: triage FAIL all decision models (Julia 4/10, Laya 6/10); relevance PASS multilingual-reranker-small 7/8 (AUC 1.00, 1.3 s, 318 MB) and Qwen3-Reranker-0.6B 7/8 (14 s, 2 GB). Report: reports/On-phone text model eval.md "## T419e".
+
+## T426
+- 2026-12-31 [T426] PASS. Blackbox script (temp DBs, fake bot/message objects, pipeline imported from the worktree src) 39/39 checks passed:
+  1 triage x3 together: ids 1/2/3 -> SURVIVED, "near-duplicate of item 1", "near-duplicate of item 2"; copy after original dropped processed; copy of published (older or newer id) dropped.
+  2 sponsor line stripped in plain/bold/linked/bold+linked, only-advert posts create no item, log "skipped advert from -1001, message 300" (no text), news mentioning company kept whole, forwarded copy -> "I already have this one: item 15".
+  3 with 25 waiting: swipe-reply to 25th answered; "<id>: text" answered; unaddressed text -> "which one?" (10 listed, "... and 13 more", /again hint), no item; unaddressed link -> new item; "/again text" -> new item; one waiting -> plain reply and reply-with-link still answer.
+  4 digest: "1 preview expires within 3 days: #1" only the soon one; silent for limit 0 / retention off / dry run; 16 -> 10 listed "and 6 more".
+  5 late caption on approved/publishing/published: unchanged, "Item N has moved on, so I didn't change it."; waiting item caption updated.
+- Full suite (foreground): 5650 passed, 51 skipped, 25 deselected, 2 xfailed in 515.45s. ruff check src tests scripts: All checks passed!
+- Verdict: PASS.
