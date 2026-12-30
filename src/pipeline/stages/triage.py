@@ -113,8 +113,11 @@ async def triage(
     # News channels repost the same story with trivial edits. Catching that here
     # costs one indexed query instead of a full research run. Only the body is
     # hashed — image descriptions vary run to run, so they cannot dedupe.
-    # Not of a dropped item: two identical posts triaged together would drop each other.
-    if copy := await db.recent_copy(body, exclude_id=item.id, ignore=(Status.DROPPED,)):
+    # Not of a dropped item, and not of a newer one still in flight: identical posts
+    # triaged together would drop each other. The lowest id survives.
+    if copy := await db.recent_copy(
+        body, exclude_id=item.id, ignore=(Status.DROPPED,), older_only=True
+    ):
         return {
             "triage_score": 0,
             "triage_reason": f"near-duplicate of item {copy.id}",

@@ -17,6 +17,7 @@ from typing import Any
 
 from .db import Database
 from .models import Item, Status
+from .search import extract_urls
 
 log = logging.getLogger(__name__)
 
@@ -94,6 +95,11 @@ async def ask(
 
 DROP = "/drop"
 
+#: SQLite treats a negative LIMIT as none: a reply must reach every waiting question.
+NO_LIMIT = -1
+#: Lines in the "which one?" list, so it stays inside Telegram's message size.
+MAX_LISTED = 10
+
 #: Send whatever has already been gathered on for approval, instead of
 #: answering the question. A command, not a phrase: the first version accepted
 #: prose like "post what you have", which meant a genuine answer containing
@@ -151,7 +157,7 @@ async def handle_answer(
     Returns the action taken, or None if no item was waiting — in which case
     the message is ordinary intake and the caller should handle it.
     """
-    waiting = await db.list_by_status(Status.NEEDS_INPUT, limit=20)
+    waiting = await db.list_by_status(Status.NEEDS_INPUT, limit=NO_LIMIT)
     if not waiting:
         return None
 
@@ -164,6 +170,8 @@ async def handle_answer(
         return None
 
     item = _addressed_item(message, text, waiting)
+    if item is None and not getattr(message, "reply_to_message", None) and extract_urls(text):
+        return None  # an unaddressed link is a new request, not an answer to any question
     if item is None:
         # Several items are waiting and nothing says which this answers.
         # Picking by id order is what silently fed one item's answer to
@@ -171,15 +179,19 @@ async def handle_answer(
         if bot:
             listing = "\n".join(
                 f"  · item {w.id}: {(w.question or '').splitlines()[0]}"
-                for w in waiting
+                for w in waiting[:MAX_LISTED]
             )
+            if len(waiting) > MAX_LISTED:
+                listing += f"\n  … and {len(waiting) - MAX_LISTED} more"
             await bot.send_message(
                 chat_id=settings.operator_user_id,
                 text=("I have several items waiting and cannot tell which that "
                       f"answers:\n\n{listing}\n\nSwipe-reply to the question "
                       "you mean, or start your message with the item number "
-                      "(\"45: ...\")."),
+                      "(\"45: ...\"). To start a new post instead, send /again "
+                      "followed by the text."),
             )
+            return "ambiguous"  # asked which one, so it is not a new request
         return None
 
     text = _strip_id_prefix(text, item.id)

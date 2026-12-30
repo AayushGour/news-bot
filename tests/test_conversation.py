@@ -197,7 +197,7 @@ async def test_an_ambiguous_reply_asks_instead_of_guessing(db, settings):
 
     out = await handle_answer(_message("weekly"), db, settings, bot)
 
-    assert out is None
+    assert out == "ambiguous", "answered with 'which one?', so it is not a new request"
     for i in (first, second):
         item = await db.get_item(i)
         assert item.answer is None and item.status == Status.NEEDS_INPUT
@@ -223,7 +223,91 @@ async def test_a_reply_to_something_else_is_still_ambiguous(db, settings):
     await _two_waiting(db, bot, settings)
 
     out = await handle_answer(_message("weekly", reply_to=999999), db, settings, bot)
-    assert out is None
+    assert out == "ambiguous"
+
+
+async def test_a_reply_reaches_a_question_beyond_the_first_twenty(db, settings):
+    """34 questions were waiting in production; only the 20 oldest were looked at."""
+    bot = FakeBot()
+    ids = []
+    for n in range(1, 26):
+        i = await db.insert_item(source="dm", source_chat_id=1, source_msg_id=n,
+                                 raw_text=f"request {n}")
+        await db.transition(i, Status.RESEARCHED)
+        await ask(db, bot, settings, await db.get_item(i), f"Question {n}?", Status.TRIAGED)
+        ids.append(i)
+    last = await db.get_item(ids[-1])
+
+    out = await handle_answer(
+        _message("weekly", reply_to=last.question_msg_id), db, settings, bot)
+
+    assert out == "answered"
+    assert (await db.get_item(ids[-1])).answer == "weekly"
+
+
+async def _many_waiting(db, bot, settings, count):
+    for n in range(1, count + 1):
+        i = await db.insert_item(source="dm", source_chat_id=1, source_msg_id=n,
+                                 raw_text=f"request {n}")
+        await db.transition(i, Status.RESEARCHED)
+        await ask(db, bot, settings, await db.get_item(i), f"Question {n}?", Status.TRIAGED)
+
+
+async def test_the_which_one_list_stays_short_with_many_waiting(db, settings):
+    bot = FakeBot()
+    await _many_waiting(db, bot, settings, 15)
+    await handle_answer(_message("weekly"), db, settings, bot)
+    assert bot.sent[-1].count("· item") == 10 and "5 more" in bot.sent[-1]
+
+
+async def test_the_which_one_list_has_no_more_line_when_all_fit(db, settings):
+    bot = FakeBot()
+    await _many_waiting(db, bot, settings, 10)
+    await handle_answer(_message("weekly"), db, settings, bot)
+    assert bot.sent[-1].count("· item") == 10 and "more" not in bot.sent[-1]
+
+
+async def test_an_unaddressed_link_is_a_new_request_not_an_answer(db, settings):
+    bot = FakeBot()
+    await _two_waiting(db, bot, settings)
+    sent = len(bot.sent)
+    assert await handle_answer(_message("https://example.com/a-new-story"), db, settings, bot) is None
+    assert len(bot.sent) == sent, "no 'which one?' for a link"
+
+
+async def test_a_swipe_reply_containing_a_link_still_answers_its_question(db, settings):
+    bot = FakeBot()
+    first, _ = await _two_waiting(db, bot, settings)
+    q = (await db.get_item(first)).question_msg_id
+    out = await handle_answer(_message("use https://example.com/spec", reply_to=q), db, settings, bot)
+    assert out == "answered"
+
+
+async def test_an_id_prefixed_reply_containing_a_link_still_answers(db, settings):
+    bot = FakeBot()
+    _, second = await _two_waiting(db, bot, settings)
+    out = await handle_answer(_message(f"{second}: https://example.com/spec"), db, settings, bot)
+    assert out == "answered"
+
+
+async def test_a_reply_to_something_else_with_a_link_is_still_ambiguous(db, settings):
+    bot = FakeBot()
+    await _two_waiting(db, bot, settings)
+    out = await handle_answer(_message("https://example.com/x", reply_to=999999), db, settings, bot)
+    assert out == "ambiguous"
+
+
+async def test_the_which_one_message_says_how_to_start_a_new_post(db, settings):
+    bot = FakeBot()
+    await _two_waiting(db, bot, settings)
+    await handle_answer(_message("Make a post about databases"), db, settings, bot)
+    assert "/again" in bot.sent[-1]
+
+
+async def test_drop_with_several_waiting_asks_which_instead_of_falling_through(db, settings):
+    bot = FakeBot()
+    await _two_waiting(db, bot, settings)
+    assert await handle_answer(_message("/drop"), db, settings, bot) == "ambiguous"
 
 
 async def test_the_question_message_id_is_recorded(db, settings):

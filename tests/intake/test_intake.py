@@ -215,6 +215,90 @@ async def test_ingest_skips_messages_with_neither_text_nor_media(db, settings):
                                                  chat_id=-100)) is None
 
 
+SPONSOR = "💧 Rainbet.com the #1 Non-KYC Crypto Casino & Sportsbook"
+ADVERT = (
+    "Rainbet is the #1 Non-KYC crypto casino & sportsbook.\n"
+    "Sign up with our affiliate link or code NEWS for a bonus.\n"
+    "Daily Race: top players share a prize pool."
+)
+
+
+def _post(text, msg_id=1, media=None):
+    return SimpleNamespace(id=msg_id, text=text, media=media, chat_id=-100)
+
+
+async def test_the_sponsor_footer_is_stripped_and_the_story_kept(db, settings):
+    listener = ChannelListener(db, FakeTelethon([]), settings)
+    item_id = await listener.ingest(_post(f"{STORY}\n\n{SPONSOR}"))
+    assert (await db.get_item(item_id)).raw_text == STORY
+
+
+async def test_a_post_that_is_only_the_advert_is_not_stored(db, settings):
+    listener = ChannelListener(db, FakeTelethon([]), settings)
+    assert await listener.ingest(_post(ADVERT, 1)) is None
+    assert await listener.ingest(_post(ADVERT, 2, media=object())) is None
+    assert await listener.ingest(_post(SPONSOR, 3)) is None
+
+
+async def test_news_that_mentions_the_casino_is_kept_whole(db, settings):
+    story = ("Regulators fined Rainbet, a non-KYC crypto casino & sportsbook, "
+             "over missing licence checks. Its ads say Rainbet is the #1 Non-KYC "
+             "crypto casino, officials noted on Monday.")
+    listener = ChannelListener(db, FakeTelethon([]), settings)
+    item_id = await listener.ingest(_post(story))
+    assert (await db.get_item(item_id)).raw_text == story
+
+
+@pytest.mark.parametrize("footer", [
+    SPONSOR,
+    "**Rainbet.com** the #1 Non-KYC Crypto Casino & Sportsbook",
+    "💧 [**Rainbet.com**](https://example.com/r) the #1 Non-KYC Crypto Casino & Sportsbook",
+    "**💧 Rainbet.com the #1 Non-KYC Crypto Casino & Sportsbook**",
+    "[Rainbet.com the #1 Non-KYC Crypto Casino & Sportsbook](https://example.com/r)",
+    "💧 Rainbet.com   the #1  Non-KYC Crypto Casino & Sportsbook @rainbetcom",
+])
+async def test_sponsor_footer_variants_are_stripped(db, settings, footer):
+    listener = ChannelListener(db, FakeTelethon([]), settings)
+    item_id = await listener.ingest(_post(f"{STORY}\n\n{footer}\nSecond paragraph."))
+    assert (await db.get_item(item_id)).raw_text == f"{STORY}\n\nSecond paragraph."
+
+
+@pytest.mark.parametrize("opening", [
+    "**Rainbet** is the #1 Non-KYC crypto casino & sportsbook.",
+    "[Rainbet](https://example.com/r) is the #1 Non-KYC crypto casino & sportsbook.",
+    "🎰 **Rainbet is the #1 Non-KYC crypto casino**",
+    "Rainbet  is the #1 Non-KYC crypto casino",
+])
+async def test_advert_opening_variants_are_skipped_and_logged(db, settings, caplog, opening):
+    listener = ChannelListener(db, FakeTelethon([]), settings)
+    with caplog.at_level("INFO"):
+        assert await listener.ingest(_post(opening + "\nUse our affiliate link.", 7)) is None
+    assert "skipped advert from -100, message 7" in caplog.text
+    assert "affiliate" not in caplog.text
+
+
+async def test_a_forwarded_post_still_matches_the_channel_copy(db, settings):
+    """#790/#791: the forward carries the footer too; both must hash the same."""
+    listener = ChannelListener(db, FakeTelethon([]), settings)
+    await listener.ingest(_post(f"{STORY}\n\n{SPONSOR}"))
+    replies = []
+    out = await handle_dm(_message(text=f"{STORY}\n\n{SPONSOR}", message_id=9), db, settings,
+                          reply=lambda t: _collect(replies, t))
+    assert out is None and replies
+
+
+async def test_a_forwarded_post_loses_the_sponsor_line(db, settings):
+    got = await handle_dm(_message(text=f"{STORY}\n\n{SPONSOR}", message_id=9), db, settings)
+    assert (await db.get_item(got)).raw_text == STORY
+
+
+async def test_a_hand_queued_request_loses_the_sponsor_line(db, settings):
+    from pipeline.intake.manual import queue_request
+
+    i = await queue_request(db, settings, f"{STORY}\n{SPONSOR}")
+    assert (await db.get_item(i)).raw_text == STORY
+
+
 # ------------------------------------------------- commands and thin input
 
 
@@ -752,14 +836,25 @@ async def test_channel_copy_is_dropped_at_triage_naming_the_original(db, setting
     assert out["_next"] == Status.DROPPED and out["triage_reason"] == f"near-duplicate of item {original}"
 
 
-async def test_two_identical_channel_posts_keep_one(db, settings, fake_llm):
-    """Both ingested before either was triaged: each found the other, and both were dropped."""
+async def test_identical_posts_triaged_together_keep_only_the_lowest_id(db, settings, fake_llm):
+    """Items 1915-1917: each was dropped for a newer copy still in flight, and the story was lost."""
     from pipeline.stages.triage import triage
 
-    first = await db.insert_item(source="channel", source_chat_id=-100, source_msg_id=1, raw_text=STORY)
-    second = await db.insert_item(source="channel", source_chat_id=-100, source_msg_id=2, raw_text=STORY)
-    out = await triage(await db.get_item(first), llm=None, db=db, settings=settings)
-    await db.transition(first, out["_next"])
+    ids = [
+        await db.insert_item(source="channel", source_chat_id=-100, source_msg_id=n, raw_text=STORY)
+        for n in (1, 2, 3)
+    ]
     fake_llm.queue({"score": 8, "reason": "concrete", "topic": "security"})
-    out = await triage(await db.get_item(second), fake_llm, db, settings)
-    assert out["_next"] == Status.TRIAGED
+    outs = [await triage(await db.get_item(i), fake_llm, db, settings) for i in ids]
+    assert [o["_next"] for o in outs] == [Status.TRIAGED, Status.DROPPED, Status.DROPPED]
+    assert outs[1]["triage_reason"] == f"near-duplicate of item {ids[0]}"
+
+
+async def test_a_newer_published_copy_still_drops_the_older_one(db, settings):
+    from pipeline.stages.triage import triage
+
+    older = await db.insert_item(source="channel", source_chat_id=-100, source_msg_id=1, raw_text=STORY)
+    newer = await db.insert_item(source="channel", source_chat_id=-100, source_msg_id=2, raw_text=STORY)
+    await db.transition(newer, Status.PUBLISHED)
+    out = await triage(await db.get_item(older), llm=None, db=db, settings=settings)
+    assert out["_next"] == Status.DROPPED and out["triage_reason"] == f"near-duplicate of item {newer}"

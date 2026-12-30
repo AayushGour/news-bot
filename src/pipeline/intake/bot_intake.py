@@ -17,6 +17,7 @@ from typing import Any, Callable, Awaitable
 
 from ..db import Database
 from ..models import Item
+from .channel import strip_sponsor
 from ..limits import TELEGRAM_CAPTION_LIMIT, TELEGRAM_TEXT_LIMIT  # noqa: F401  (re-exported)
 
 log = logging.getLogger(__name__)
@@ -53,7 +54,7 @@ def dm_downloader(bot: Any) -> Callable[[Any, Path], Awaitable[list[str]]]:
 
 def message_text(message: Any) -> str:
     """Text of a message, whether it arrived as body text or a media caption."""
-    return (getattr(message, "text", None) or getattr(message, "caption", None) or "").strip()
+    return strip_sponsor(getattr(message, "text", None) or getattr(message, "caption", None))
 
 
 def hit_ceiling(message: Any) -> bool:

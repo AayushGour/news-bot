@@ -5,7 +5,11 @@ with no registered stage is claimed by nobody and silently sits until someone
 notices weeks later.
 """
 
+import dataclasses
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
+
+import pytest
 
 from pipeline.__main__ import build_stage_registry, missing_statuses
 from pipeline.digest import build_digest, make_failure_notifier, send_digest
@@ -111,6 +115,71 @@ async def test_digest_lists_drop_reasons(db, settings):
     """Without this, a mis-tuned threshold looks identical to a quiet channel."""
     await _seed(db, Status.DROPPED, 1, triage_reason="no verifiable claim")
     assert "no verifiable claim" in await build_digest(db)
+
+
+async def _aged(db, status, msg_id, days):
+    """An item that entered ``status`` ``days`` days ago."""
+    i = await _seed(db, status, msg_id)
+    when = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
+    await db.conn.execute("UPDATE items SET status_updated_at=? WHERE id=?", (when, i))
+    await db.conn.commit()
+    return i
+
+
+async def test_digest_names_previews_that_expire_within_three_days(db):
+    soon = await _aged(db, Status.AWAITING_APPROVAL, 1, 28)   # 2 days left of 30
+    soonest = await _aged(db, Status.AWAITING_APPROVAL, 2, 29.5)
+    await _aged(db, Status.AWAITING_APPROVAL, 3, 10)          # 20 days left
+    text = await build_digest(db, awaiting_max_days=30)
+    assert f"2 previews expire within 3 days: #{soon}, #{soonest}" in text
+
+
+async def test_digest_expiry_line_is_singular_for_one(db):
+    i = await _aged(db, Status.AWAITING_APPROVAL, 1, 29)
+    assert f"1 preview expires within 3 days: #{i}" in await build_digest(db, awaiting_max_days=30)
+
+
+async def test_digest_has_no_expiry_line_when_retention_is_off(db):
+    await _aged(db, Status.AWAITING_APPROVAL, 1, 400)
+    assert "expire" not in await build_digest(db, awaiting_max_days=0)
+    assert "expire" not in await build_digest(db)
+
+
+async def test_digest_has_no_expiry_line_when_nothing_is_close(db):
+    await _aged(db, Status.AWAITING_APPROVAL, 1, 5)
+    await _aged(db, Status.APPROVED, 2, 29)  # only previews expire
+    assert "expire" not in await build_digest(db, awaiting_max_days=30)
+
+
+async def test_digest_expiry_line_stays_short_with_many_previews(db):
+    for n in range(1, 16):
+        await _aged(db, Status.AWAITING_APPROVAL, n, 29)
+    line = next(ln for ln in (await build_digest(db, awaiting_max_days=30)).splitlines()
+                if "expire" in ln)
+    assert line.startswith("15 previews expire within 3 days") and line.count("#") == 10
+    assert line.endswith("and 5 more")
+
+
+@pytest.mark.parametrize("flag", [{"retention_enabled": False}, {"retention_dry_run": True}])
+async def test_send_digest_has_no_expiry_line_when_retention_will_not_reject(db, settings, flag):
+    """Retention off, or a dry run: nothing is auto-rejected, so there is nothing to warn about."""
+    await _aged(db, Status.AWAITING_APPROVAL, 1, settings.awaiting_approval_max_days - 1)
+    text = await send_digest(FakeBot(), db, dataclasses.replace(settings, **flag))
+    assert "expire" not in text
+
+
+async def test_digest_expiry_line_names_exactly_ten_without_a_more_suffix(db):
+    for n in range(1, 11):
+        await _aged(db, Status.AWAITING_APPROVAL, n, 29)
+    line = next(ln for ln in (await build_digest(db, awaiting_max_days=30)).splitlines()
+                if "expire" in ln)
+    assert line.count("#") == 10 and "more" not in line
+
+
+async def test_send_digest_takes_the_limit_from_the_retention_setting(db, settings):
+    await _aged(db, Status.AWAITING_APPROVAL, 1, settings.awaiting_approval_max_days - 1)
+    bot = FakeBot()
+    assert "within 3 days" in await send_digest(bot, db, settings)
 
 
 async def test_digest_is_sent_to_the_operator(db, settings):
