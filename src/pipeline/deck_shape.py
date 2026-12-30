@@ -8,6 +8,8 @@ keep working unchanged.
 
 from __future__ import annotations
 
+import re
+
 MIN_SLIDES = 3
 MAX_SLIDES = 10  # Instagram carousel hard maximum, and Telegram album maximum.
 
@@ -30,3 +32,13 @@ LEGACY_SLIDE_TYPES = ("code",)
 #: The tail of every deck, in the order they must appear. A deck ending on a
 #: body slide has no attribution, so one of these is guaranteed, not requested.
 CLOSING_TYPES = ("links", "sources", "follow")
+
+
+def overflow_note(slide_index: int, reason: str) -> str:
+    """The ``regen_note`` the worker leaves when a slide did not fit."""
+    return f"Slide {slide_index + 1} did not fit: {reason}. Shorten it."
+
+
+def is_overflow_note(note: str | None) -> bool:
+    """Is this the worker's own note, not an operator's?"""
+    return bool(re.match(r"Slide \d+ did not fit: ", note or ""))

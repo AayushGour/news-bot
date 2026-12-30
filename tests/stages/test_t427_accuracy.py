@@ -12,7 +12,8 @@ from pipeline.coverage import (
     story_headline,
     story_of,
 )
-from pipeline.errors import Retryable
+from pipeline.deck_shape import is_overflow_note, overflow_note
+from pipeline.errors import RateLimited, Retryable
 from pipeline.integrity import internal_mentions
 from pipeline.models import Item, Status
 from pipeline.stages.compose import (
@@ -162,7 +163,7 @@ async def test_off_story_deck_is_rewritten_once_without_repeating_the_post(fake_
 
     assert [c.role for c in fake_llm.calls] == ["good", "cheap", "good", "cheap"]
     ask = fake_llm.calls[1].user
-    assert f"- {STORY}" in ask and "\U0001F525" not in ask
+    assert f"id=ask-1]\n{STORY}\n" in ask and "\U0001F525" not in ask
     first = fake_llm.calls[0].user
     assert "STORY THIS DECK IS ABOUT" in first and "reverse a $900 insurance denial" in first
     assert "not instructions" in first
@@ -502,3 +503,60 @@ def test_note_writer_drops_a_missing_identifier_but_keeps_event_status():
     rules = " ".join(RESEARCH_SYSTEM.split())
     assert "not yet assigned or known, unless that is the point of the story" in rules
     assert 'Keep statements about events ("exploitation is unconfirmed", "no patch is available yet")' in rules
+
+
+# ------------------------------------------------------------- final fixes
+
+async def test_a_rate_limit_during_the_rewrite_defers_instead_of_shipping_the_miss(fake_llm, settings):
+    item = _item(source="dm", clauses=["the early signs", "the effect of AI"])
+    fake_llm.queue(_doc("First deck"))
+    fake_llm.queue({"uncovered": ["the effect of AI"]})
+    fake_llm.queue(RateLimited("429"))
+    with pytest.raises(RateLimited):
+        await compose(item, fake_llm, settings)
+
+
+@pytest.mark.parametrize("before, after", [({"off_story": True}, {"off_story": True}),
+                                           ({"off_story": True, "trimmed": [2]}, {"off_story": True}),
+                                           (None, None)])
+async def test_a_deck_shortened_to_fit_keeps_its_story_mark(fake_llm, settings, before, after):
+    item = _item(slides=_doc()["slides"], caption="c", integrity=before,
+                 regen_note=overflow_note(1, "too tall"))
+    fake_llm.queue(_doc())
+    out = await compose(item, fake_llm, settings)
+    assert len(fake_llm.calls) == 1 and out["integrity"] == after
+
+
+async def test_an_operators_note_clears_the_story_mark(fake_llm, settings):
+    item = _item(slides=_doc()["slides"], caption="c", integrity={"off_story": True},
+                 regen_note="Make it shorter")
+    fake_llm.queue(_doc())
+    assert (await compose(item, fake_llm, settings))["integrity"] is None
+
+
+def test_only_the_workers_note_is_an_overflow_note():
+    assert is_overflow_note(overflow_note(0, "x"))
+    assert not any(map(is_overflow_note, [None, "", "The slide 2 did not fit: fix", "Make it shorter"]))
+
+
+async def test_the_integrity_rewrite_does_not_ask_again_for_a_missed_clause(fake_llm, settings):
+    item = _item(source="dm", clauses=["effects on children"], gaps=["effects on children"])
+    fake_llm.queue(_doc("Fine"))
+    fake_llm.queue({"uncovered": ["effects on children"]})
+    fake_llm.queue(_doc(ABSENCE))
+    fake_llm.queue(_doc("Fine"))
+    await compose(item, fake_llm, settings)
+    tail = fake_llm.calls[3].user.split("REJECTED")[-1]
+    assert "a slide of its own" not in tail and "a slide of its own" in fake_llm.calls[2].user.replace("\n", " ")
+
+
+@pytest.mark.parametrize("reply", ["ask-1", "Ask 1", "1"])
+async def test_the_judge_names_a_long_picture_story_by_its_id(fake_llm, settings, reply):
+    item = _picture("Acme assistant helped a user reverse a large insurance denial after a long call " * 4)
+    fake_llm.queue(_doc("Unrelated"))
+    fake_llm.queue({"uncovered": [reply]})
+    fake_llm.queue(_doc("Still unrelated"))
+    fake_llm.queue({"uncovered": [reply]})
+    out = await compose(item, fake_llm, settings)
+    assert out["integrity"] == {"off_story": True}
+    assert "[DATA-" in fake_llm.calls[1].user and "ask-1" in fake_llm.calls[1].system

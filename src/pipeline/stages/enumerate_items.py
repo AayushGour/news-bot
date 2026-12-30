@@ -675,7 +675,11 @@ async def _listed_in_source(item: Item, plan: dict, llm, http, settings) -> list
         *({"url": p["url"], "title": "", "text": str(p["text"])[:SOURCE_PAGE_CHARS],
            "score": SOURCE_ITEM_SCORE} for p in pages),
     ]
-    wanted = plan["count"] if plan["count_stated"] else MAX_ITEMS
+    # Any number in the post makes ``count_stated`` true, and the classifier says 8 when it saw
+    # no count: its number is the list's size only if the post contains that very number.
+    stated = plan["asked"] if re.search(
+        rf"(?<![\d.,]){plan['asked']}(?![\d.,]*\d)", URL_RE.sub(" ", item.raw_text or "")) else 0
+    wanted = plan["count"] if stated else MAX_ITEMS
     # Read the whole list, so a source with more than fits can be said to have more.
     notes = await _extract_things(sources, {**plan, "count": MAX_SOURCE_THINGS}, item, llm,
                                   http, own_links=True)
@@ -685,7 +689,7 @@ async def _listed_in_source(item: Item, plan: dict, llm, http, settings) -> list
     # nothing was cut: a page is read to SOURCE_PAGE_CHARS and extraction stops at the cap.
     complete = len(notes) < MAX_SOURCE_THINGS and all(
         len(str(p["text"])) <= SOURCE_PAGE_CHARS for p in pages)
-    total = plan["asked"] if plan["count_stated"] else len(notes) if complete else 0
+    total = stated or (len(notes) if complete else 0)
     if total > wanted:
         for note in notes:
             note["total"] = total

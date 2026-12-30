@@ -24,7 +24,7 @@ import logging
 import re
 import unicodedata
 
-from .budget import data_block
+from .budget import data_block, data_block_rule
 from .errors import Retryforever, Terminal
 
 log = logging.getLogger(__name__)
@@ -180,7 +180,8 @@ async def judge_uncovered(
     return out
 
 
-async def unaddressed(llm, clauses: list[str], material: list[str]) -> list[str]:
+async def unaddressed(llm, clauses: list[str], material: list[str], *,
+                      nonce: str | None = None) -> list[str]:
     """Which of ``clauses`` does ``material`` fail to address?
 
     Returns [] when there is nothing to judge, and on a model fault that is
@@ -193,7 +194,11 @@ async def unaddressed(llm, clauses: list[str], material: list[str]) -> list[str]
     """
     if not material:
         return []
-    out = await judge_uncovered(llm, clauses, _material(material))
+    system = COVERAGE_SYSTEM
+    if nonce:  # untrusted asks, too long to copy back
+        system += (f"\n\n{data_block_rule(nonce)} Each ask is one such block; in \"uncovered\" "
+                   'give its id ("ask-1") instead of its text.')
+    out = await judge_uncovered(llm, clauses, _material(material), system=system, nonce=nonce)
     if out is None:
         log.warning("coverage check unavailable; treating as covered")
         return []

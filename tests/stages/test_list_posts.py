@@ -763,3 +763,49 @@ async def test_two_pages_holding_three_or_more_things_are_enough(fake_llm, fake_
     out = await enumerate_items(_item("dev tools worth using", pages=[]),
                                 fake_llm, fake_http, settings)
     assert len(out["research"]) == MIN_LIST_ITEMS
+
+
+async def test_a_name_that_is_nearly_right_never_takes_another_items_name(fake_llm, settings):
+    """One article lists them all, so they share its url and it cannot tell them apart."""
+    page = "https://news.example/best"
+    names = ["Mint", "Coral", "Reed", "Slate"]
+    notes = [{**n, "claim": x, "name": x, "url": page}
+             for x, n in zip(names, _web_notes(4, page, [page]), strict=True)]
+    deck = _deck(4, hook="4 startups")
+    for slide, x in zip([s for s in deck["slides"] if s["type"] == "repo"], names, strict=True):
+        slide.update(name=f"{x} AI", url=page)
+    fake_llm.queue(deck)
+    out = await compose(_list_item(4, research=notes), fake_llm, settings)
+    assert [s["name"] for s in out["slides"] if s["type"] == "repo"] == [f"{x} AI" for x in names]
+
+
+async def test_a_card_keeps_its_name_when_the_note_has_none(fake_llm, settings):
+    notes = [{k: v for k, v in n.items() if k != "name"} for n in _notes(3)]
+    fake_llm.queue(_deck(3, hook="3 tools"))
+    out = await compose(_list_item(3, research=notes), fake_llm, settings)
+    cards = [s for s in out["slides"] if s["type"] == "repo"]
+    assert len(cards) == 3 and all(s.get("name") for s in cards)
+
+
+@pytest.mark.parametrize("text, count, found, total", [
+    ("Free tools that 3 developers shared this week", 8, 4, None),   # 8 is the classifier's default
+    ("The 18 top startups of the year", 18, 9, 18),
+    ("The 18 top startups of the year", 8, 9, 9),                    # wrong count: what was read
+    ("Tools with 3,600 users and version 1.8", 8, 4, None),
+    ("Tools with 1.8 million users", 8, 4, None),
+])
+async def test_a_total_is_the_number_the_post_states(
+        fake_llm, fake_http, settings, text, count, found, total):
+    page = "https://news.example/best"
+    fake_llm.queue(_plan(count=count, catalogue="web"))
+    fake_llm.queue(_things(*[(f"Thing {i}", "") for i in range(found)]))
+    out = await enumerate_items(_item(f"{text}, and why they are worth your time {page}",
+                                      pages=[(page, "short")]), fake_llm, fake_http, settings)
+    assert _total_of(out) == {total}
+
+
+async def test_a_rewrite_that_loses_items_does_not_replace_the_deck(fake_llm, settings):
+    fake_llm.queue(_deck(6, hook="10 tools"))
+    fake_llm.queue(_deck(4, hook="4 tools"))
+    out = await compose(_list_item(6), fake_llm, settings)
+    assert len([s for s in out["slides"] if s["type"] == "repo"]) == 6
