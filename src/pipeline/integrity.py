@@ -110,6 +110,28 @@ def source_mentions(texts: list[str]) -> list[str]:
     return [t for t in texts if _SOURCE_MENTION.search(t)]
 
 
+#: Our own working vocabulary in a reader's deck: readers never saw the post, the brief or the
+#: notes (T427). A bare noun ("the post", "the notes") is something a story can be about, so each
+#: needs a reporting verb; "post" is lowercase only (The Post is a newspaper) and "in the post"
+#: is left out (it is normal when the story is a social post). "our research" is kept only
+#: where it reports ("Our research ran ...", "Our research:"), not "our research team".
+_REPORTS = (r"(?:says?|said|claims?|claimed|states?|stated|mentions?|mentioned|reports?|reported"
+            r"|describes?|described|alleges?|alleged|shows?|showed|confirms?|confirmed"
+            r"|contradicts?|contains?|did not|does not|do not|didn't|doesn't|don't)")
+_INTERNAL_MENTION = re.compile(
+    r"(?i:\bresearch notes\b|(?:^|\bone |\bthe |\bour )research note\b"
+    rf"|\b(?:the|our) (?:brief|notes) {_REPORTS}\b|\baccording to the post\b|\bsource channel\b"
+    r"|\bour research(?::| (?:review|ran|found|finds|shows?|showed|did|does|has|had|says?)\b))"
+    rf"|\b(?:[Tt]he|[Tt]his) (?:original )?post {_REPORTS}\b")
+_QUOTED = re.compile(r'"[^"]*"|\u201c[^\u201d]*\u201d')
+
+
+def internal_mentions(texts: list[str]) -> list[str]:
+    """The lines that talk about the post, brief or research notes instead of the story.
+    Text inside quotation marks is somebody else's words and is skipped."""
+    return [t for t in texts if _INTERNAL_MENTION.search(_QUOTED.sub(" ", t))]
+
+
 def unsupported_absence(deck_text: str, notes: list[dict]) -> list[str]:
     """Absence claims the research does not actually support.
 

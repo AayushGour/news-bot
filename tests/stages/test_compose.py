@@ -1619,7 +1619,7 @@ async def test_channel_items_are_told_to_close_on_sources(fake_llm, settings):
 
     user = fake_llm.calls[-1].user
     assert 'end with a "sources" slide' in user.lower()
-    assert "Credit this source channel" in user
+    assert "Credit this source channel" not in user  # build_caption adds the credit (T427)
 
 
 def test_follow_slide_goes_after_sources_at_the_very_end():
@@ -2846,8 +2846,6 @@ async def test_first_compose_prompt_is_exactly_the_pre_t292_prompt(fake_llm, set
     assert user == (
         "BRIEF:\nTHE BRIEF\n\n"
         "AVAILABLE SOURCE URLS:\nhttps://a.example/1\n\n"
-        + (f"Credit this source channel in the caption: {settings.source_credit}\n\n"
-           if settings.source_credit else "")
         + 'CLOSING SLIDE: end with a "sources" slide.'
     )
 
