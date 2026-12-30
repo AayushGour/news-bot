@@ -5,8 +5,11 @@ with no registered stage is claimed by nobody and silently sits until someone
 notices weeks later.
 """
 
+import dataclasses
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
+
+import pytest
 
 from pipeline.__main__ import build_stage_registry, missing_statuses
 from pipeline.digest import build_digest, make_failure_notifier, send_digest
@@ -155,6 +158,14 @@ async def test_digest_expiry_line_stays_short_with_many_previews(db):
                 if "expire" in ln)
     assert line.startswith("15 previews expire within 3 days") and line.count("#") == 10
     assert line.endswith("and 5 more")
+
+
+@pytest.mark.parametrize("flag", [{"retention_enabled": False}, {"retention_dry_run": True}])
+async def test_send_digest_has_no_expiry_line_when_retention_will_not_reject(db, settings, flag):
+    """Retention off, or a dry run: nothing is auto-rejected, so there is nothing to warn about."""
+    await _aged(db, Status.AWAITING_APPROVAL, 1, settings.awaiting_approval_max_days - 1)
+    text = await send_digest(FakeBot(), db, dataclasses.replace(settings, **flag))
+    assert "expire" not in text
 
 
 async def test_digest_expiry_line_names_exactly_ten_without_a_more_suffix(db):

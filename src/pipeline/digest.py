@@ -70,7 +70,10 @@ async def build_digest(db: Database, hours: int = 24, awaiting_max_days: int = 0
 
 
 async def send_digest(bot: Any, db: Database, settings: Any, hours: int = 24) -> str:
-    text = await build_digest(db, hours, settings.awaiting_approval_max_days)
+    # Retention only rejects previews when it is on and not a dry run; otherwise no warning.
+    limit = (settings.awaiting_approval_max_days
+             if settings.retention_enabled and not settings.retention_dry_run else 0)
+    text = await build_digest(db, hours, limit)
     if bot is not None:
         await bot.send_message(settings.operator_user_id, text)
     return text
