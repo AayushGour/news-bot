@@ -17,6 +17,7 @@ from typing import Any
 
 from .db import Database
 from .models import Item, Status
+from .search import extract_urls
 
 log = logging.getLogger(__name__)
 
@@ -169,6 +170,8 @@ async def handle_answer(
         return None
 
     item = _addressed_item(message, text, waiting)
+    if item is None and not getattr(message, "reply_to_message", None) and extract_urls(text):
+        return None  # an unaddressed link is a new request, not an answer to any question
     if item is None:
         # Several items are waiting and nothing says which this answers.
         # Picking by id order is what silently fed one item's answer to
@@ -185,7 +188,8 @@ async def handle_answer(
                 text=("I have several items waiting and cannot tell which that "
                       f"answers:\n\n{listing}\n\nSwipe-reply to the question "
                       "you mean, or start your message with the item number "
-                      "(\"45: ...\")."),
+                      "(\"45: ...\"). To start a new post instead, send /again "
+                      "followed by the text."),
             )
             return "ambiguous"  # asked which one, so it is not a new request
         return None

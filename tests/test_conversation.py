@@ -267,6 +267,43 @@ async def test_the_which_one_list_has_no_more_line_when_all_fit(db, settings):
     assert bot.sent[-1].count("· item") == 10 and "more" not in bot.sent[-1]
 
 
+async def test_an_unaddressed_link_is_a_new_request_not_an_answer(db, settings):
+    bot = FakeBot()
+    await _two_waiting(db, bot, settings)
+    sent = len(bot.sent)
+    assert await handle_answer(_message("https://example.com/a-new-story"), db, settings, bot) is None
+    assert len(bot.sent) == sent, "no 'which one?' for a link"
+
+
+async def test_a_swipe_reply_containing_a_link_still_answers_its_question(db, settings):
+    bot = FakeBot()
+    first, _ = await _two_waiting(db, bot, settings)
+    q = (await db.get_item(first)).question_msg_id
+    out = await handle_answer(_message("use https://example.com/spec", reply_to=q), db, settings, bot)
+    assert out == "answered"
+
+
+async def test_an_id_prefixed_reply_containing_a_link_still_answers(db, settings):
+    bot = FakeBot()
+    _, second = await _two_waiting(db, bot, settings)
+    out = await handle_answer(_message(f"{second}: https://example.com/spec"), db, settings, bot)
+    assert out == "answered"
+
+
+async def test_a_reply_to_something_else_with_a_link_is_still_ambiguous(db, settings):
+    bot = FakeBot()
+    await _two_waiting(db, bot, settings)
+    out = await handle_answer(_message("https://example.com/x", reply_to=999999), db, settings, bot)
+    assert out == "ambiguous"
+
+
+async def test_the_which_one_message_says_how_to_start_a_new_post(db, settings):
+    bot = FakeBot()
+    await _two_waiting(db, bot, settings)
+    await handle_answer(_message("Make a post about databases"), db, settings, bot)
+    assert "/again" in bot.sent[-1]
+
+
 async def test_drop_with_several_waiting_asks_which_instead_of_falling_through(db, settings):
     bot = FakeBot()
     await _two_waiting(db, bot, settings)
