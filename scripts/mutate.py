@@ -666,6 +666,108 @@ MUTATIONS: list[Mutation] = [
         "genuine starvation look like an infrastructure failure, the "
         "opposite conflation from the pre-T194 defect but just as false",
     ),
+    # ---- T429: the component slides' score colour and loop geometry ----
+    Mutation(
+        "score-good-boundary", "src/pipeline/components.py",
+        "    if goodness >= GOOD_AT:", "    if goodness > GOOD_AT:",
+        "tests/test_components.py",
+        "T429: exactly 0.75 is good; a strict > turns 75/100 yellow",
+    ),
+    Mutation(
+        "score-fair-boundary", "src/pipeline/components.py",
+        "return TONE_FAIR if goodness >= FAIR_AT else TONE_BAD",
+        "return TONE_FAIR if goodness > FAIR_AT else TONE_BAD",
+        "tests/test_components.py",
+        "T429: exactly 0.50 is fair; a strict > turns 50/100 red",
+    ),
+    Mutation(
+        "score-better-missing", "src/pipeline/components.py",
+        "    if better not in (BETTER_HIGHER, BETTER_LOWER):\n        return TONE_NONE",
+        "    if better not in (BETTER_HIGHER, BETTER_LOWER):\n        better = BETTER_HIGHER",
+        "tests/test_components.py",
+        "T429: rule 1, no known `better` means neutral, never a guessed direction",
+    ),
+    Mutation(
+        "score-word-direction", "src/pipeline/components.py",
+        "level if better == BETTER_HIGHER else LEVEL_HIGH - level]",
+        "level if better == BETTER_LOWER else LEVEL_HIGH - level]",
+        "tests/test_components.py",
+        "T429: a Critical severity with lower-is-better must be bad, not good",
+    ),
+    Mutation(
+        "score-percent-max", "src/pipeline/components.py",
+        "PERCENT_MAX = 100", "PERCENT_MAX = 10",
+        "tests/test_components.py",
+        "T429: a % unit implies a max of 100",
+    ),
+    Mutation(
+        "score-value-range", "src/pipeline/components.py",
+        "not 0 <= value <= top", "not 0 <= value < top",
+        "tests/test_components.py",
+        "T429: a value equal to its max is in range (100/100 is good)",
+    ),
+    Mutation(
+        "score-float-noise", "src/pipeline/components.py",
+        "goodness = round(share if better == BETTER_HIGHER else 1 - share, GOODNESS_DIGITS)",
+        "goodness = share if better == BETTER_HIGHER else 1 - share",
+        "tests/test_components.py",
+        "T429: 0.6 of 0.8 is 0.7499999999999999 in floats and must still be good",
+    ),
+    Mutation(
+        "score-colour-from-model", "templates/slides/readout.html.j2",
+        '<div class="ro-panel {{ r.tone }}"', '<div class="ro-panel {{ s.tone or r.tone }}"',
+        "tests/test_components.py",
+        "T429: the colour is the code's; a tone key on the slide must be ignored",
+    ),
+    Mutation(
+        "loop-start-on-top", "src/pipeline/components.py",
+        "math.radians(-90 + i * 360 / count)", "math.radians(i * 360 / count)",
+        "tests/test_components.py",
+        "T429: step 1 sits at the top of the polygon",
+    ),
+    Mutation(
+        "loop-clockwise", "src/pipeline/components.py",
+        "math.radians(-90 + i * 360 / count)", "math.radians(-90 - i * 360 / count)",
+        "tests/test_components.py",
+        "T429: the loop runs clockwise",
+    ),
+    Mutation(
+        "loop-back-edge", "src/pipeline/components.py",
+        '"back": k == count - 1,', '"back": False,',
+        "tests/test_components.py",
+        "T429: the last edge, back to step 1, is marked as the closing one",
+    ),
+    Mutation(
+        "loop-arrow-gap", "src/pipeline/components.py",
+        "gap = nr + LOOP_ARROW_GAP", "gap = nr",
+        "tests/test_components.py",
+        "T429: arrows stop short of the circles they point at",
+    ),
+    Mutation(
+        "step-text-tier", "templates/slides/step.html.j2",
+        "'big' if weight <= 70", "'big' if weight <= 0",
+        "tests/test_components.py",
+        "T429: a nearly empty NOW card gets larger text, not a half-empty card",
+    ),
+    Mutation(
+        "cycle-svg-unescaped", "templates/slides/cycle.html.j2",
+        'text-anchor="{{ c.anchor }}">{{ nd.name }}</text>',
+        'text-anchor="{{ c.anchor }}">{{ nd.name|safe }}</text>',
+        "tests/test_components.py",
+        "T429: model text inside the cycle's SVG is escaped like everything else",
+    ),
+    Mutation(
+        "timeline-text-unescaped", "templates/slides/timeline.html.j2",
+        '<div class="tm-what">{{ e.what }}</div>', '<div class="tm-what">{{ e.what|safe }}</div>',
+        "tests/test_components.py",
+        "T429: component text is autoescaped; no |safe on content",
+    ),
+    Mutation(
+        "flow-repeat-always", "templates/slides/flow.html.j2",
+        "{% if s.repeat %}<div class=\"fr-rep\">", "{% if true %}<div class=\"fr-rep\">",
+        "tests/test_components.py",
+        "T429: a plain flow must not say 'repeat from step 1'",
+    ),
 ]
 
 
