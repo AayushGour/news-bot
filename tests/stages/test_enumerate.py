@@ -737,6 +737,7 @@ async def test_duplicate_things_across_sources_are_merged(
         {"name": "Exhaustion", "detail": "d", "source": "1"},
         {"name": "exhaustion", "detail": "d", "source": "2"},
         {"name": "Cynicism", "detail": "d", "source": "1"},
+        {"name": "Insomnia", "detail": "d", "source": "2"},
     ]})
     fake_http.respond(200, {"results": [
         _page(f"https://h{i}.example/s", f"Signs {i}", "d" * 90) for i in range(4)]})

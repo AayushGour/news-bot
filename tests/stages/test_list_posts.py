@@ -257,22 +257,53 @@ async def test_a_full_list_loses_no_item_and_the_cover_matches(fake_llm, setting
     assert out["slides"][0]["headline"] == f"{MAX_LIST_ITEMS} tools worth trying"
 
 
-async def test_a_cover_count_the_deck_cannot_meet_is_corrected(fake_llm, settings):
-    fake_llm.queue(_deck(6, hook="8 tools worth trying", caption="8 tools worth trying. Save it."))
-    out = await compose(_list_item(6, raw_text="8 tools worth trying"), fake_llm, settings)
+async def test_a_cover_count_the_deck_cannot_meet_is_rewritten_once(fake_llm, settings):
+    fake_llm.queue(_deck(6, hook="8 tools worth trying", caption="8 tools."))
+    fake_llm.queue(_deck(6, hook="6 tools worth trying", caption="6 tools."))
+    out = await compose(_list_item(6), fake_llm, settings)
 
     assert out["slides"][0]["headline"] == "6 tools worth trying"
-    assert out["caption"].startswith("6 tools worth trying")
-    assert "8" not in out["caption"]
+    assert out["caption"].startswith("6 tools")
+    assert len(fake_llm.calls) == 2
+    assert "6" in fake_llm.calls[1].user.split("REVISION REQUESTED")[-1]
 
 
-async def test_a_model_that_overfills_the_deck_is_counted_after_the_cut(fake_llm, settings):
+async def test_a_correct_cover_costs_no_rewrite(fake_llm, settings):
+    fake_llm.queue(_deck(6, hook="6 tools worth trying", caption="6 tools."))
+    await compose(_list_item(6), fake_llm, settings)
+    assert len(fake_llm.calls) == 1
+
+
+async def test_numbers_in_the_post_and_the_caption_are_never_rewritten(fake_llm, settings):
+    """Cursor runs 10 agents / Windows 11 / GPT 5 are true statements, not stale counts."""
+    text = "Cursor runs 10 agents. Windows 11 tools. GPT 5 prompts. 8 tools worth a look"
+    caption = "Cursor runs 10 agents. GPT 5 prompts for Windows 11 tools."
+    fake_llm.queue(_deck(6, hook="6 tools", caption=caption))
+    out = await compose(_list_item(6, raw_text=text), fake_llm, settings)
+    assert out["caption"].startswith(caption)
+    assert len(fake_llm.calls) == 1
+
+
+async def test_a_model_that_overfills_the_deck_is_asked_again_after_the_cut(fake_llm, settings):
     fake_llm.queue(_deck(9, hook="9 tools worth trying", caption="9 tools."))
+    fake_llm.queue(_deck(9, hook="7 tools worth trying", caption="7 tools."))
     out = await compose(_list_item(9), fake_llm, settings)
 
-    shown = sum(s["type"] == "repo" for s in out["slides"])
-    assert out["slides"][0]["headline"] == f"{shown} tools worth trying"
+    assert sum(s["type"] == "repo" for s in out["slides"]) == MAX_LIST_ITEMS
+    assert out["slides"][0]["headline"] == "7 tools worth trying"
     assert len(out["slides"]) <= MAX_SLIDES
+
+
+async def test_point_slides_are_items_too(fake_llm, settings):
+    """N3: a web list is written as point slides; it is not refused for having no repo cards."""
+    points = [{"type": "point", "headline": f"Thing {i}", "sub": "s", "bullets": ["a", "b"]}
+              for i in range(4)]
+    deck = {"slides": [{"type": "hook", "headline": "4 things", "sub": "s"}, *points,
+                       {"type": "follow", "headline": "Follow", "sub": "s"}],
+            "caption": "4 things.", "hashtags": []}
+    fake_llm.queue(deck)
+    out = await compose(_list_item(4, research=_web_notes(4)), fake_llm, settings)
+    assert [s["type"] for s in out["slides"]].count("point") == 4
 
 
 async def test_the_list_prompt_does_not_also_ask_for_a_sources_slide(fake_llm, settings):
@@ -517,53 +548,10 @@ async def test_the_composer_is_told_the_exact_count_and_the_source_total(fake_ll
     assert '"7 of the 38"' in fake_llm.calls[0].user
 
 
-def _reconciled(headline, shown, caption="", stale=(), total=0):
-    slides = [{"type": "hook", "headline": headline, "sub": "s"}, *[{"type": "repo"}] * shown]
-    out, cap = reconcile_list_count(slides, caption, set(stale), total)
-    return out[0]["headline"], cap
-
-
-from pipeline.stages.compose import reconcile_list_count  # noqa: E402
-
-
-@pytest.mark.parametrize("headline, caption, stale, total, want_headline, want_caption", [
-    # a known stale count that counts the items is corrected, digits or words
-    ("8 tools worth trying", "8 tools.", {8}, 0, "6 tools worth trying", "6 tools."),
-    ("Eight tools worth trying", "Eight tools.", {8}, 0, "Six tools worth trying", "Six tools."),
-    ("Eight best tools", "", {8}, 0, "Six best tools", ""),
-    # the source's total keeps the honest "of the" wording
-    ("38 tools worth trying", "", {38}, 38, "6 of the 38 tools worth trying", ""),
-    # numbers that are not stale counts, or do not count the items, are never touched
-    ("Windows 11 tools worth trying", "Windows 11 tools.", {8}, 0,
-     "Windows 11 tools worth trying", "Windows 11 tools."),
-    ("Tools under $8 a month", "only $8 a month", {8}, 0,
-     "Tools under $8 a month", "only $8 a month"),
-    ("Tools that save 8 hours", "save 8 hours", {8}, 0,
-     "Tools that save 8 hours", "save 8 hours"),
-    ("6 of 8 tools", "6 of 8 tools", {8}, 0, "6 of 8 tools", "6 of 8 tools"),
-    ("6 tools", "", {8}, 0, "6 tools", ""),
-    # cover and caption are judged separately
-    ("Tools worth trying", "These 8 tools save time.", {8}, 0,
-     "Tools worth trying", "These 6 tools save time."),
-    ("6 tools worth trying", "These 8 tools save time.", {8}, 0,
-     "6 tools worth trying", "These 6 tools save time."),
-])
-def test_only_a_known_stale_count_of_the_items_is_corrected(
-        headline, caption, stale, total, want_headline, want_caption):
-    assert _reconciled(headline, 6, caption, stale, total) == (want_headline, want_caption)
-
-
-def test_a_takeaway_is_not_an_item():
-    slides = [{"type": "hook", "headline": "7 tools", "sub": "s"}, *[{"type": "repo"}] * 6,
-              {"type": "takeaway", "headline": "Why", "sub": "x"}]
-    assert reconcile_list_count(slides, "", {7}, 0)[0][0]["headline"] == "6 tools"
-
-
-async def test_items_that_are_not_repo_cards_do_not_pass_the_floor(fake_llm, settings):
-    """B4: an intro point, a takeaway and a photo are not items."""
-    deck = _deck(1, extra=[
+async def test_a_takeaway_and_a_photo_are_not_items(fake_llm, settings):
+    deck = _deck(2, extra=[
         {"type": "takeaway", "headline": "Why", "sub": "x"},
-        {"type": "point", "headline": "Intro", "sub": "y", "bullets": ["a", "b"]}])
+        {"type": "photo", "headline": "Pic", "sub": "y"}])
     fake_llm.queue(deck)
     with pytest.raises(Retryable):
         await compose(_list_item(3), fake_llm, settings)
@@ -603,13 +591,141 @@ async def test_an_item_dropped_as_a_call_to_action_still_counts_against_the_floo
         await compose(_list_item(3), fake_llm, settings)
 
 
-def test_the_cover_sub_line_is_corrected_too():
-    slides = [{"type": "hook", "headline": "Tools", "sub": "8 tools, ranked"}, *[{"type": "repo"}] * 6]
-    assert reconcile_list_count(slides, "", {8}, 0)[0][0]["sub"] == "6 tools, ranked"
+# --- third pass: links, minimum, totals, unmatched facts, attribution
 
 
-@pytest.mark.parametrize("text", [
-    "Save $8 on tools", "8 of our tools", "Save 8 hours of tools", "Save 8 free hours of tools",
+async def _links_of(fake_llm, fake_http, settings, urls, text=None):
+    fake_llm.queue(_plan(catalogue="web"))
+    fake_llm.queue(_things(*[(f"Item {i}", u) for i, u in enumerate(urls)]))
+    text = text or "Four things worth your time:\n" + "\n".join(urls)
+    out = await enumerate_items(_item(text), fake_llm, fake_http, settings)
+    return [n["url"] for n in out["research"]]
+
+
+@pytest.mark.parametrize("urls", [
+    [f"https://video.example/watch?v=vid{i}" for i in range(4)],
+    [f"https://forum.example/item?id={i}" for i in range(4)],
+    [f"https://docs.example/page#part{i}" for i in range(4)],
+    [f"https://wiki.example/wiki/T{i}_(tool)" for i in range(4)],
 ])
-def test_a_number_that_does_not_count_the_items_is_left_alone(text):
-    assert _reconciled(text, 6, text, {8}) == (text, text)
+async def test_links_that_differ_only_in_query_fragment_or_brackets_stay_distinct_and_whole(
+        fake_llm, fake_http, settings, urls):
+    assert await _links_of(fake_llm, fake_http, settings, urls) == urls
+
+
+async def test_a_tracking_parameter_does_not_make_two_spellings_two_links(
+        fake_llm, fake_http, settings):
+    spelled = [f"https://x.dev/t{i}?utm_source=a&id={i}" for i in range(3)]
+    asked = [f"x.dev/t{i}?id={i}" for i in range(3)]
+    fake_llm.queue(_plan(catalogue="web"))
+    fake_llm.queue(_things(*[(f"T{i}", u) for i, u in enumerate(asked)]))
+    out = await enumerate_items(_item("Tools:\n" + "\n".join(spelled)), fake_llm,
+                                fake_http, settings)
+    assert [n["url"] for n in out["research"]] == spelled
+
+
+async def test_one_or_two_items_from_the_pages_ask_the_operator_without_offering_post(
+        fake_llm, fake_http, settings):
+    """N4: three pages found, but only two items in them."""
+    fake_llm.queue(_plan(listed=False, catalogue="web"))
+    fake_http.respond(200, {"results": [
+        {"url": f"https://site{i}.example/dev/tools-article",
+         "title": "The dev tools everyone should know about",
+         "content": "dev tools " * 30} for i in range(4)]})
+    fake_llm.queue({"queries": []})
+    fake_llm.queue(_things(("Alpha", ""), ("Bravo", "")))
+    with pytest.raises(NeedsInput) as exc:
+        await enumerate_items(_item("dev tools worth using", pages=[]),
+                              fake_llm, fake_http, settings)
+    assert "/post" not in exc.value.question
+
+
+def _total_of(out):
+    return {n.get("total") for n in out["research"]}
+
+
+async def test_the_total_is_the_number_the_post_states(fake_llm, fake_http, settings):
+    names = [f"S{i}" for i in range(18)]
+    fake_llm.queue(_plan(count=18, catalogue="web"))
+    fake_llm.queue({"things": [{"name": n, "detail": "d", "source": "2", "url": ""} for n in names]})
+    page = "https://news.example/18"
+    out = await enumerate_items(_item(f"The 18 top startups {page}", pages=[(page, "x")]),
+                                fake_llm, fake_http, settings)
+    assert len(out["research"]) == MAX_LIST_ITEMS and _total_of(out) == {18}
+
+
+async def test_a_counted_total_is_claimed_only_when_nothing_was_cut(
+        fake_llm, fake_http, settings):
+    page = "https://news.example/best"
+
+    async def run(text):
+        from tests.conftest import FakeLLM
+        llm = FakeLLM()
+        llm.queue(_plan(count=8, catalogue="web"))
+        llm.queue({"things": [{"name": f"S{i}", "detail": "d", "source": "2", "url": ""}
+                              for i in range(12)]})
+        return await enumerate_items(_item(f"Best startups of the year, a long read that is worth your time {page}",
+                                           pages=[(page, text)]),
+                                     llm, fake_http, settings)
+
+    assert _total_of(await run("short")) == {12}
+    assert _total_of(await run("word " * 6000)) == {None}, "the page was cut at 12,000 characters"
+
+
+async def test_a_repo_slide_that_matches_no_note_loses_every_invented_fact(
+        fake_llm, settings):
+    """S1: "Thing-0" is not "Thing 0", and a note with the same name but another owner."""
+    notes = [{**n, "claim": f"Thing {i}", "name": f"Thing {i}", "url": "", "sources": [],
+              "kind": "web"} for i, n in enumerate(_notes(3))]
+    deck = _deck(3, hook="3 things")
+    for i, s in enumerate(deck["slides"][1:4]):
+        s.update(name=f"Thing-{i}", url=f"https://evil.example/{i}", stars=42000,
+                 owner="made-up", language="Rust", logo="/x.png")
+    fake_llm.queue(deck)
+    out = await compose(_list_item(3, research=notes), fake_llm, settings)
+    for s in [s for s in out["slides"] if s["type"] == "repo"]:
+        assert not {"url", "owner", "stars", "language", "logo"} & s.keys(), s
+
+
+def test_an_unmatched_name_is_matched_by_its_url_and_an_unmatched_owner_is_stripped():
+    from pipeline.stages.compose import _restore_repo_facts
+    notes = [{"name": "tool", "owner": "a", "stars": 1, "url": "https://github.com/a/tool"},
+             {"name": "tool", "owner": "b", "stars": 2, "url": "https://github.com/b/tool"}]
+    by_url = [{"type": "repo", "name": "Tool!", "url": "https://github.com/b/tool/", "stars": 9}]
+    assert _restore_repo_facts(by_url, notes)[0]["stars"] == 2
+    neither = [{"type": "repo", "name": "tool", "owner": "c", "stars": 9, "url": "https://x"}]
+    out = _restore_repo_facts(neither, notes)[0]
+    assert not {"stars", "owner", "url"} & out.keys()
+
+
+@pytest.mark.parametrize("source", ["channel", "dm"])
+async def test_an_article_whose_items_have_their_own_links_is_credited(
+        fake_llm, settings, source):
+    page = "https://news.example/best"
+    notes = [{**n, "sources": [n["url"], page]} for n in _notes(4)]
+    fake_llm.queue(_deck(4, hook="4 tools"))
+    out = await compose(_list_item(4, source=source, research=notes), fake_llm, settings)
+    assert "Source: " in out["caption"] and page in out["caption"]
+
+
+async def test_a_page_a_slide_already_shows_is_not_credited_twice(fake_llm, settings):
+    page = "https://news.example/best"
+    notes = _web_notes(4, page, [page])
+    fake_llm.queue(_deck(4, hook="4 things"))
+    out = await compose(_list_item(4, research=notes), fake_llm, settings)
+    assert page not in out["caption"], "the sources slide shows it"
+
+
+async def test_a_cover_that_claims_the_whole_source_is_asked_again_and_of_the_total_is_kept(
+        fake_llm, settings):
+    notes = [{**n, "total": 18} for n in _notes(7)]
+    fake_llm.queue(_deck(7, hook="18 top AI startups", caption="18 top AI startups."))
+    fake_llm.queue(_deck(7, hook="7 of the 18 top AI startups", caption="7 of the 18."))
+    out = await compose(_list_item(7, research=notes), fake_llm, settings)
+    assert out["slides"][0]["headline"] == "7 of the 18 top AI startups"
+    assert '"7 of the 18"' in fake_llm.calls[1].user.split("REVISION REQUESTED")[-1]
+
+    fake_llm.calls.clear()
+    fake_llm.queue(_deck(7, hook="7 of the 18 top AI startups", caption="7 of the 18."))
+    await compose(_list_item(7, research=notes), fake_llm, settings)
+    assert len(fake_llm.calls) == 1, "a correct cover is not rewritten"

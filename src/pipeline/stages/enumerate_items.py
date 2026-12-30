@@ -27,7 +27,7 @@ from pathlib import Path
 
 from ..expand import expand_queries, widen
 from ..search import (
-    REPO_ENGINES, URL_RE, dedupe_by_domain, dedupe_by_path, download_avatar, extract_urls,
+    REPO_ENGINES, URL_RE, _TRACKING_PARAM, dedupe_by_domain, dedupe_by_path, download_avatar, extract_urls,
     fetch_text, is_blocked, search_many,
 )
 
@@ -630,7 +630,7 @@ async def _search_items(
         len(kept), confidence, subject,
     )
 
-    if confidence < MIN_SET_CONFIDENCE or len(kept) < MIN_LIST_ITEMS:
+    if confidence < MIN_SET_CONFIDENCE:
         # Carry whatever was kept, even though it did not clear the bar. /post
         # sends what we have on for approval, and an item parked here with
         # nothing stored has nothing to send — the operator would be offered
@@ -646,8 +646,6 @@ async def _search_items(
 
     if repos:
         notes = [_note(c, subject, repos) for c in kept]
-        # Only a repository has an owner avatar to fetch.
-        await _attach_logos(notes, item, http, settings)
     else:
         # A repository IS the thing being listed; a web page only DESCRIBES
         # it. Listing the pages produced a deck of eight slides named after
@@ -658,6 +656,15 @@ async def _search_items(
         if not notes:
             log.info("item %s extraction found nothing; listing sources", item.id)
             notes = [_note(c, subject, repos) for c in kept]
+    if len(notes) < MIN_LIST_ITEMS:
+        # Counted in items, not pages: two pages can hold five things, and one can hold one.
+        raise NeedsInput(
+            _question(notes, plan, len(seen)),
+            resume_status=Status.TRIAGED,
+            confidence=confidence,
+            fields={"research": notes},
+        )
+    await _attach_logos(notes, item, http, settings)  # only a repository has an avatar
     return notes, confidence
 
 
@@ -684,9 +691,14 @@ async def _listed_in_source(item: Item, plan: dict, llm, http, settings) -> list
                                   http, own_links=True)
     if len(notes) < MIN_LIST_ITEMS:
         return []
-    if len(notes) > wanted and not plan["count_stated"]:
+    # The number the post states is the list's size. Counting is trusted only when
+    # nothing was cut: a page is read to SOURCE_PAGE_CHARS and extraction stops at the cap.
+    complete = len(notes) < MAX_SOURCE_THINGS and all(
+        len(str(p["text"])) <= SOURCE_PAGE_CHARS for p in pages)
+    total = plan["asked"] if plan["count_stated"] else len(notes) if complete else 0
+    if total > wanted:
         for note in notes:
-            note["total"] = len(notes)
+            note["total"] = total
     notes = notes[:wanted]
     await _attach_logos(notes, item, http, settings)
     return notes
@@ -802,21 +814,33 @@ _GITHUB_RESERVED = frozenset({
 })
 #: Marks a post puts around a link: markdown emphasis, code, brackets, quotes.
 _LINK_MARKS = "*_`<>()[]\"'.,;:!?"
+_LINK = re.compile(r"https?://[^\s<>\"'\[\]]+")
 _BARE_GITHUB = re.compile(r"(?<![/\w.])(?:www\.)?github\.com/[\w.-]+/[\w.-]+")
 
 
+def _clean(url: str) -> str:
+    """A link as written: the marks around it go, a ")" stays when it closes a "(" in the link."""
+    url = url.strip()
+    while url and url[-1] in _LINK_MARKS and not (url[-1] == ")" and url.count("(") >= url.count(")")):
+        url = url[:-1]
+    return url
+
+
 def _key(url: str) -> str:
-    """One spelling for "the same link": no scheme, www, query, fragment, slash or marks."""
-    url = re.sub(r"^https?://(?:www\.)?", "", url.strip().strip(_LINK_MARKS), flags=re.I)
-    return re.split(r"[?#]", url)[0].rstrip("/").casefold()
+    """One spelling for "the same link": no scheme, www, tracking, slash or marks, the rest kept."""
+    url = re.sub(r"^https?://(?:www\.)?", "", _clean(url), flags=re.I)
+    base, hash_, fragment = url.partition("#")
+    path, _, query = base.partition("?")
+    kept = [q for q in query.split("&") if q and not _TRACKING_PARAM.fullmatch(q.split("=")[0])]
+    return (path.rstrip("/") + ("?" + "&".join(kept) if kept else "") + hash_ + fragment).casefold()
 
 
 def _links_in(text: str) -> dict[str, str]:
     """Every link the text holds, by ``_key``, in the text's own spelling."""
-    found = extract_urls(text) + ["https://" + m for m in _BARE_GITHUB.findall(text)]
+    found = _LINK.findall(text) + ["https://" + m for m in _BARE_GITHUB.findall(text)]
     links: dict[str, str] = {}
-    for url in found:
-        links.setdefault(_key(url), url.strip(_LINK_MARKS))
+    for url in map(_clean, found):
+        links.setdefault(_key(url), url)
     return links
 
 
