@@ -729,3 +729,23 @@ async def test_a_cover_that_claims_the_whole_source_is_asked_again_and_of_the_to
     fake_llm.queue(_deck(7, hook="7 of the 18 top AI startups", caption="7 of the 18."))
     await compose(_list_item(7, research=notes), fake_llm, settings)
     assert len(fake_llm.calls) == 1, "a correct cover is not rewritten"
+
+
+async def test_a_list_read_to_the_extraction_cap_claims_no_total(fake_llm, fake_http, settings):
+    page = "https://news.example/best"
+    fake_llm.queue(_plan(count=8, catalogue="web"))
+    fake_llm.queue({"things": [{"name": f"S{i}", "detail": "d", "source": "2", "url": ""}
+                               for i in range(45)]})
+    out = await enumerate_items(
+        _item(f"Best startups of the year, a long read that is worth your time {page}",
+              pages=[(page, "short")]), fake_llm, fake_http, settings)
+    assert len(out["research"]) == MAX_LIST_ITEMS and _total_of(out) == {None}
+
+
+async def test_a_page_one_item_links_to_is_not_credited_again(fake_llm, settings):
+    page = "https://news.example/best"
+    notes = [{**n, "sources": [n["url"], page]} for n in _notes(3)]
+    notes.append({**_web_notes(1, page, [page])[0], "claim": "Thing 9", "name": "Thing 9"})
+    fake_llm.queue(_deck(4, hook="4 tools"))
+    out = await compose(_list_item(4, research=notes), fake_llm, settings)
+    assert page not in out["caption"], "the links slide already shows it"
