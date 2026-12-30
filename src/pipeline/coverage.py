@@ -75,7 +75,8 @@ def _clean_clauses(clauses: list[str] | None) -> list[str]:
 
 _LEAD_NOISE = re.compile(r"^(?:[\s\-*+\u2022\u2013\u2014>]+|\d+[.)]\s+)+")
 _QUOTES = " \t\"'`\u201c\u201d\u2018\u2019"
-_ASK_ID = re.compile(r"^(?:ask[-_ ]?)?(\d+)$")
+#: "ask-1", "1", and an id with a remark behind it: "ask-1: not addressed".
+_ASK_ID = re.compile(r"^(?:(?:id=)?ask[-_ ]?(?=\d+\b)|(?=\d+$))(\d+)\b")
 
 
 def _fold(text: str) -> str:

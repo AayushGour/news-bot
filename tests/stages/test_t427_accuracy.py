@@ -550,7 +550,7 @@ async def test_the_integrity_rewrite_does_not_ask_again_for_a_missed_clause(fake
     assert "a slide of its own" not in tail and "a slide of its own" in fake_llm.calls[2].user.replace("\n", " ")
 
 
-@pytest.mark.parametrize("reply", ["ask-1", "Ask 1", "1"])
+@pytest.mark.parametrize("reply", ["ask-1", "Ask 1", "1", "ask-1: not addressed", "id=ask-1"])
 async def test_the_judge_names_a_long_picture_story_by_its_id(fake_llm, settings, reply):
     item = _picture("Acme assistant helped a user reverse a large insurance denial after a long call " * 4)
     fake_llm.queue(_doc("Unrelated"))

@@ -796,8 +796,12 @@ async def test_a_card_keeps_its_name_when_the_note_has_none(fake_llm, settings):
     ("The 18 top startups of the year", 8, 9, 9),                    # wrong count: what was read
     ("Tools with 3,600 users and version 1.8", 8, 4, None),
     ("Tools with 1.8 million users", 8, 4, None),
+    ("Tools that run on 8GB laptops", 8, 4, None),
+    ("Tools for under $8", 8, 4, None),
+    ("The 9 best tools of the year", 9, 12, 12),
+    ("Predictions for next year\n" + "\n".join(f"{i}. Thing {i}" for i in range(1, 13)), 8, 12, 12),
 ])
-async def test_a_total_is_the_number_the_post_states(
+async def test_a_total_is_the_number_in_the_posts_headline(
         fake_llm, fake_http, settings, text, count, found, total):
     page = "https://news.example/best"
     fake_llm.queue(_plan(count=count, catalogue="web"))
@@ -812,3 +816,35 @@ async def test_a_rewrite_that_loses_items_does_not_replace_the_deck(fake_llm, se
     fake_llm.queue(_deck(4, hook="4 tools"))
     out = await compose(_list_item(6), fake_llm, settings)
     assert len([s for s in out["slides"] if s["type"] == "repo"]) == 6
+
+
+async def test_a_request_for_five_shows_five_and_claims_no_total_for_the_source(
+        fake_llm, fake_http, settings):
+    page = "https://news.example/best"
+    fake_llm.queue(_plan(count=5, catalogue="web"))
+    fake_llm.queue(_things(*[(f"Thing {i}", "") for i in range(12)]))
+    out = await enumerate_items(_item(f"Give me five tools from this article {page}", source="dm",
+                                      pages=[(page, "short")]), fake_llm, fake_http, settings)
+    assert len(out["research"]) == 5 and _total_of(out) == {12}, "five shown, of the twelve read"
+
+
+async def test_an_intro_slide_does_not_spoil_a_correct_cover(fake_llm, settings):
+    deck = _deck(5, hook="5 tools")
+    deck["slides"].insert(1, {"type": "point", "headline": "Why these", "bullets": ["a", "b"]})
+    fake_llm.queue(deck)
+    out = await compose(_list_item(5), fake_llm, settings)
+    assert len(fake_llm.calls) == 1 and out["slides"][0]["headline"] == "5 tools"
+
+
+async def test_a_card_whose_name_is_off_keeps_a_link_from_the_list_only(fake_llm, settings):
+    page = "https://news.example/best"
+    notes = [{**n, "url": page} for n in _web_notes(4, page, [page])]
+    deck = _deck(4, hook="4 startups")
+    cards = [s for s in deck["slides"] if s["type"] == "repo"]
+    for i, slide in enumerate(cards):
+        slide.update(name=f"Near miss {i}", url=page if i else "https://evil.example/x", stars=42000)
+    fake_llm.queue(deck)
+    out = await compose(_list_item(4, research=notes), fake_llm, settings)
+    urls = [s.get("url") for s in out["slides"] if s["type"] == "repo"]
+    assert urls == [None, page, page, page]
+    assert not any(s.get("stars") for s in out["slides"])

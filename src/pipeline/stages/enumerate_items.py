@@ -19,7 +19,7 @@ import unicodedata
 from urllib.parse import urlparse
 
 from ..conversation import NeedsInput
-from ..coverage import unaddressed
+from ..coverage import story_headline, unaddressed
 from ..deck_shape import MAX_LIST_ITEMS, MIN_LIST_ITEMS
 from ..errors import Retryforever, Terminal
 from ..models import Item, Status
@@ -675,18 +675,20 @@ async def _listed_in_source(item: Item, plan: dict, llm, http, settings) -> list
         *({"url": p["url"], "title": "", "text": str(p["text"])[:SOURCE_PAGE_CHARS],
            "score": SOURCE_ITEM_SCORE} for p in pages),
     ]
-    # Any number in the post makes ``count_stated`` true, and the classifier says 8 when it saw
-    # no count: its number is the list's size only if the post contains that very number.
-    stated = plan["asked"] if re.search(
-        rf"(?<![\d.,]){plan['asked']}(?![\d.,]*\d)", URL_RE.sub(" ", item.raw_text or "")) else 0
-    wanted = plan["count"] if stated else MAX_ITEMS
+    wanted = plan["count"] if plan["count_stated"] else MAX_ITEMS
     # Read the whole list, so a source with more than fits can be said to have more.
     notes = await _extract_things(sources, {**plan, "count": MAX_SOURCE_THINGS}, item, llm,
                                   http, own_links=True)
     if len(notes) < MIN_LIST_ITEMS:
         return []
-    # The number the post states is the list's size. Counting is trusted only when
-    # nothing was cut: a page is read to SOURCE_PAGE_CHARS and extraction stops at the cap.
+    # The list's size is the number in the post's own headline ("The 18 top startups"). The
+    # classifier's count alone is not it: that is 8 when it saw none, and "8." is in every
+    # numbered list. A request's number is what was asked for, not what the source holds.
+    # Counting is trusted only when nothing was cut: a page is read to SOURCE_PAGE_CHARS and
+    # extraction stops at the cap.
+    stated = plan["asked"] if item.source != "dm" and plan["asked"] >= len(notes) and re.search(
+        rf"(?<![\d.,$€£]){plan['asked']}(?![\d.,]*\d|\w|%)",
+        story_headline(item.raw_text) or "") else 0
     complete = len(notes) < MAX_SOURCE_THINGS and all(
         len(str(p["text"])) <= SOURCE_PAGE_CHARS for p in pages)
     total = stated or (len(notes) if complete else 0)

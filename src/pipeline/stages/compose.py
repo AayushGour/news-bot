@@ -982,7 +982,7 @@ async def compose(item: Item, llm, settings=None) -> dict:
     if item.intent in ("video", "list"):
         def faults(slides: list[dict], doc: dict) -> list[str]:
             if item.intent == "list":
-                return _cover_count_faults(slides, _source_total(item))
+                return _cover_count_faults(slides, _source_total(item), len(deck_notes(item)))
             # A regenerated deck may lack a topic because the operator asked for that.
             lost = [] if item.slides else missing_topics(topics, _all_text(slides, {}))
             return [
@@ -2106,10 +2106,13 @@ def _restore_repo_facts(slides: list[dict], notes: list[dict]) -> list[dict]:
     since an unverifiable guess must not survive; present — including a real
     `0` — writes it, because `0 not in (None, "")`.
     """
+    known = {str(n["url"]).rstrip("/").lower() for n in notes if n.get("url")}
     for slide in slides:
         if slide.get("type") != "repo":
             continue
         note = _note_for(slide, notes)
+        if not note and str(slide.get("url", "")).rstrip("/").lower() in known:
+            note = {"url": slide["url"]}  # a real page of this list, just not whose
         for field in REPO_FACT_FIELDS:
             value = (note or {}).get(field)
             if value not in (None, ""):
@@ -2297,13 +2300,14 @@ def _source_total(item: Item) -> int:
     return max((int(n.get("total") or 0) for n in deck_notes(item)), default=0)
 
 
-def _cover_count_faults(slides: list[dict], total: int) -> list[str]:
+def _cover_count_faults(slides: list[dict], total: int, found: int) -> list[str]:
     """A cover that counts items, and not the ones the deck holds, is asked for again.
 
     No number is safe to rewrite by pattern ("Windows 11 tools"), so the composer does it.
     """
     cover = str(next((s for s in slides if s.get("type") == "hook"), {}).get("headline", ""))
-    shown = min(len(list_items(slides)), MAX_LIST_ITEMS)
+    # Never more than were found: an intro slide is not an item, and looks like one.
+    shown = min(len(list_items(slides)), MAX_LIST_ITEMS, found)
     if (shown < MIN_LIST_ITEMS or not headline_counts(cover)
             or shown in map(int, re.findall(r"\d+", cover))):
         return []  # too few items is refused later, whatever the cover says
