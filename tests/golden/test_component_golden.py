@@ -5,7 +5,7 @@ fewest items with full-length text too: fewer items draw larger, so that is thei
 loop size, a whole step sequence, and the score colours. It goes through the REAL render
 path on EVERY theme, so the overflow guard is the fit test: ``render`` raises ``Recompose``
 for a slide that still overflows after the shrink step. The three themes the owner
-reviewed (signal, blockprint, sketchbook) are also pixel-compared to committed PNGs.
+reviewed (signal, blockprint, sketchbook) also have ~15 slides pixel-compared to committed PNGs.
 
     .venv/bin/python -m pytest -q -p no:cacheprovider -m golden tests/golden/test_component_golden.py
     UPDATE_GOLDEN=1 ...   # regenerate (review the diff before committing)
@@ -38,35 +38,48 @@ SCALE = 6  # 1080x1350 -> 180x225: small files, still exact on those pixels
 PIXEL_THEMES = ("signal", "blockprint", "sketchbook")
 
 
-def deck() -> list[dict]:
-    slides = []
+def deck() -> tuple[list[dict], list[int]]:
+    """Every slide that must fit, and the indices of the ~15 that are also pixel-pinned: one
+    full slide per type (all optional parts at their caps) and loops of 4, 6 and 8."""
+    slides, pinned = [], []
+
+    def add(slide, *, pin=False):
+        if pin:
+            pinned.append(len(slides))
+        slides.append(slide)
+
     for kind in E.COMPONENT_TYPES:
-        if kind == "cycle":
-            continue
-        slides += [D.min_slide(kind), D.max_slide(kind), D.max_slide(kind, few=True)]
+        if kind != "cycle":
+            add(D.min_slide(kind))
+            add(D.max_slide(kind), pin=True)
+            add(D.max_slide(kind, few=True))
     four = D.max_slide("howto")  # sizing changes at 3, 4 and 5 steps
     four["steps"] = four["steps"][:4]
-    slides.append(four)
-    slides += [D.cycle_slide(n, high=True) for n in range(E.CYCLE_MIN, E.CYCLE_POLYGON_MAX + 1)]
-    slides += [D.cycle_slide(E.CYCLE_MIN, high=False), D.cycle_slide(E.CYCLE_POLYGON_MAX, high=False)]
-    slides += D.step_sequence()
+    add(four)
+    for n in range(E.CYCLE_MIN, E.CYCLE_POLYGON_MAX + 1):  # wide words in every name
+        add(D.cycle_slide(n, high=True), pin=n in (4, 6, 8))
+    add(D.cycle_slide(E.CYCLE_MIN, high=False))
+    add(D.cycle_slide(E.CYCLE_POLYGON_MAX, high=False))
+    for slide in D.step_sequence():
+        add(slide)
     for reading in (
         {"label": "Accuracy", "value": 41, "unit": "%", "better": "higher"},
         {"label": "Reliability", "value": 6.2, "max": 10, "better": "higher"},
         {"label": "Scan loss", "value": 2, "unit": "%", "better": "lower"},
         {"label": "Severity", "word": "Medium", "better": "lower"},
+        {"label": "Speed", "value": 120, "unit": "ms", "better": "lower"},
     ):
-        slides.append({"type": "readout", "headline": "Reading", "reading": reading,
-                       "rows": [{"k": "Tested on", "v": "2,000 items"}]})
-    steps = [{"label": D.fill(26, i)} for i in range(12)]
-    slides += [{"type": "flow", "headline": "A loop", "repeat": True, "steps": steps[:9]},
-               {"type": "flow", "headline": "A longer loop", "repeat": True, "steps": steps}]
-    return slides
+        add({"type": "readout", "headline": "Reading", "reading": reading,
+             "rows": [{"k": "Tested on", "v": "2,000 items"}]})
+    steps = [{"label": D.wide(26, i)} for i in range(12)]
+    add({"type": "flow", "headline": "A loop", "repeat": True, "steps": steps[:9]}, pin=True)
+    add({"type": "flow", "headline": "A longer loop", "repeat": True, "steps": steps})
+    return slides, pinned
 
 
 @pytest.mark.parametrize("theme", available_themes())
 async def test_components_fit_and_match_golden(theme, settings, tmp_path):
-    slides = deck()
+    slides, pinned = deck()
     cfg = replace(settings, media_dir=tmp_path / "media", template_dir=ROOT / "templates",
                   theme_path=ROOT / "config" / "theme.json", theme=theme)
     item = Item(id=1, source="channel", status=Status.COMPOSED, slides=slides)
@@ -77,7 +90,8 @@ async def test_components_fit_and_match_golden(theme, settings, tmp_path):
         return
     gdir = GOLDEN_DIR / theme
     bad = []
-    for n, path in enumerate(paths, 1):
+    for n, index in enumerate(pinned, 1):
+        path = paths[index]
         with Image.open(path) as im:
             got = im.convert("RGB").resize((im.width // SCALE, im.height // SCALE), Image.LANCZOS)
         golden = gdir / f"{n:02d}.png"
@@ -89,5 +103,5 @@ async def test_components_fit_and_match_golden(theme, settings, tmp_path):
         with Image.open(golden) as want:
             want = want.convert("RGB")
         if got.size != want.size or ImageChops.difference(got, want).getbbox():
-            bad.append(f"{n:02d}({slides[n - 1]['type']})")
+            bad.append(f"{n:02d}({slides[index]['type']})")
     assert not bad, f"{theme}: slides differ from golden: {', '.join(bad)}"

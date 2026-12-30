@@ -102,7 +102,7 @@ CYCLE_MIN = 3
 CYCLE_BOXES_MAX = 4  # 3-4 steps are drawn as boxes, 5-8 as a polygon, more as a `flow`
 CYCLE_POLYGON_MAX = 8
 #: Per node count: (up to this many nodes, name cap, detail cap).
-CYCLE_NODE_CAPS = ((CYCLE_BOXES_MAX, 22, 60), (6, 12, 36), (CYCLE_POLYGON_MAX, 12, 24))
+CYCLE_NODE_CAPS = ((CYCLE_BOXES_MAX, 20, 50), (6, 12, 36), (CYCLE_POLYGON_MAX, 12, 24))
 ROADMAP_KEYS = ("now", "next", "later")
 BETTER_VALUES = ("higher", "lower")
 
@@ -148,15 +148,22 @@ COMPONENT_LIMITS: dict[str, dict] = {
     "ifthen": {"rules": Items(2, 4, {"if": 55, "then": 45})},
     "stairs": {"stages": Items(3, 5, {"name": 20, "detail": 36})},
     "cycle": {
-        "nodes": Items(CYCLE_MIN, CYCLE_POLYGON_MAX, {"name": 22, "detail?": 60}),
-        "center?": 12,
+        "nodes": Items(CYCLE_MIN, CYCLE_POLYGON_MAX, {"name": 20, "detail?": 50}),
+        "center?": 8,
     },
     "picks": {"picks": Items(3, 5, {"name": 22, "what": 40, "tag?": 14})},
     "qa": {"pairs": Items(2, 3, {"q": 60, "a": 110})},
-    "roadmap": {"lanes": Items(2, 3, {"key": ROADMAP_KEYS, "label": None,
+    "roadmap": {"lanes": Items(2, 3, {"key": ROADMAP_KEYS, "label": 12,
                                        "items": Items(1, 2, 40)})},
 }
 COMPONENT_TYPES: tuple[str, ...] = tuple(COMPONENT_LIMITS)
+
+#: A loop of CYCLE_POLYGON_MAX + 1 or more steps is not a `cycle`: it is a `flow` with
+#: `repeat: true`, drawn with LABELS ONLY (a detail at that size is unreadable on a phone).
+#: `detail` is dropped from the page, not shrunk, so whatever produces such a flow must
+#: split the loop or move its details elsewhere rather than lose them silently. 12 label-only
+#: steps fit unshrunk in every theme.
+FLOW_REPEAT_LIMITS = {"steps": Items(CYCLE_POLYGON_MAX + 1, 12, 26)}
 
 
 def cycle_caps(count: int) -> tuple[int, int]:

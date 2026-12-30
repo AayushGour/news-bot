@@ -3,7 +3,7 @@
     carries a word and an icon whose shape differs per verdict. -#}
 {% import 'icons.html.j2' as ic %}
 {% set r = score(s.reading) %}
-<div class="cx ro n{{ s.rows|length }}">
+<div class="cx ro n{{ (s.rows or [])|length }}">
   <div class="ro-top"><h2>{{ s.headline }}</h2>{% if s.tag %}<span class="ro-tag">{{ s.tag }}</span>{% endif %}</div>
   <div class="ro-panel {{ r.tone }}" role="group" aria-label="{{ r.label }}: {{ r.chip }}">
     <div class="ro-l">{{ r.label }}{% if r.by %} &middot; {{ r.by }}{% endif %}</div>
@@ -19,6 +19,6 @@
     {% if r.word and r.value %}<div class="ro-dir">Rated {{ r.word }}{% if r.direction %} &middot; {{ r.direction }}{% endif %}</div>
     {% elif r.direction %}<div class="ro-dir">{{ r.direction }}</div>{% endif %}
   </div>
-  <div class="ro-rows">{% for row in s.rows %}<div class="ro-r"><span class="k">{{ row.k }}</span><span class="val">{{ row.v }}</span></div>{% endfor %}</div>
+  <div class="ro-rows">{% for row in s.rows or [] %}<div class="ro-r"><span class="k">{{ row.k }}</span><span class="val">{{ row.v }}</span></div>{% endfor %}</div>
   {% if s.note %}<div class="ro-note"><div class="k">{{ s.note.label }}</div><div class="t">{{ s.note.text }}</div></div>{% endif %}
 </div>

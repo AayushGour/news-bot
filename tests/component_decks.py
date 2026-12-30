@@ -17,6 +17,15 @@ _WORDS = (
     "and Wi-Fi links drop for Worst-case users "
 )
 SHORT = 8  # a minimum-length text: one short word or two
+#: Wide ordinary words: a loop's names must fit with these, in every theme and on a host
+#: whose fallback font is wider than the Mac's.
+WIDE_WORDS = ("Recommended", "Improvements", "Acknowledged", "Communicate")
+
+
+def wide(length: int, offset: int = 0) -> str:
+    """Wide words joined and cut to ``length`` characters."""
+    words = [WIDE_WORDS[(offset + i) % len(WIDE_WORDS)] for i in range(4)]
+    return " ".join(words)[:length].rstrip()
 
 
 def fill(length: int, offset: int = 0) -> str:
@@ -94,11 +103,11 @@ def cycle_slide(count: int, *, high: bool) -> dict:
     """A cycle of ``count`` nodes, text at the cap for that count (or short)."""
     name_cap, detail_cap = E.cycle_caps(count)
     nodes = [
-        {"name": fill(name_cap if high else SHORT, i), "detail": fill(detail_cap if high else SHORT, i + 3)}
+        {"name": wide(name_cap if high else SHORT, i), "detail": fill(detail_cap if high else SHORT, i + 3)}
         for i in range(count)
     ]
     return {"type": "cycle", "headline": fill(E.HEADLINE_MAX if high else SHORT), "nodes": nodes,
-            "center": fill(12) if high else None}
+            "center": wide(8) if high else None}
 
 
 def step_sequence() -> list[dict]:

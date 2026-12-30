@@ -832,6 +832,7 @@
   .stp-ck.nx{background:transparent;border:3px dashed var(--muted);color:var(--muted)}
   .stp-card{flex:none;height:680px;background:var(--card);border:5px solid var(--cx-edge);border-radius:var(--cx-radius-lg);
             padding:36px 42px;display:flex;flex-direction:column;gap:18px;overflow:hidden}
+  .stp-main{flex:1;min-height:0;display:flex;flex-direction:column;justify-content:center;gap:18px}
   .stp-tag{font-size:28px;letter-spacing:.12em;text-transform:uppercase;font-weight:800;color:var(--cx-hi)}
   /* text sizes by how full the card is: base holds every optional part at its cap */
   .stp-card h2{font-size:56px;line-height:1.06}
@@ -845,7 +846,7 @@
             border-radius:var(--cx-radius-sm)}
   .stp-cmd,.stp-tip{background:color-mix(in srgb,var(--fg) 8%,transparent);border-radius:var(--cx-radius-sm)}
   .stp-cmd{font-family:var(--mono);font-size:24px;line-height:1.35;padding:12px 20px;overflow-wrap:anywhere}
-  .stp-tip{margin-top:auto;display:flex;gap:22px;align-items:flex-start;padding:16px 22px;font-size:28px;line-height:1.3}
+  .stp-tip{display:flex;gap:22px;align-items:flex-start;padding:16px 22px;font-size:28px;line-height:1.3}
   .stp-card.mid .stp-chip,.stp-card.big .stp-chip{font-size:34px}
   .stp-card.mid .stp-tip,.stp-card.big .stp-tip{font-size:33px;padding:20px 26px}
   .stp-card.mid .stp-cmd,.stp-card.big .stp-cmd{font-size:28px}
@@ -924,8 +925,8 @@
   .ht-step::before{display:none}  /* the shared li bullet */
   .ht-n{flex:none;width:76px;height:76px;border-radius:var(--cx-round);background:var(--cx-mark);color:var(--cx-on-mark);
         border:var(--cx-mark-border);font-size:42px;font-weight:800;display:flex;align-items:center;justify-content:center}
-  .ht-t{font-size:42px;line-height:1.22;font-weight:600;display:flex;flex-direction:column;gap:8px}
-  .ht-t code{font-family:var(--mono);font-size:28px;font-weight:400;color:var(--muted);overflow-wrap:anywhere}
+  .ht-t{font-size:42px;line-height:1.22;font-weight:600;display:flex;flex-direction:column;align-items:flex-start;text-align:left;gap:8px}
+  .ht-t code{font-family:var(--mono);font-size:28px;font-weight:500;color:color-mix(in srgb,var(--fg) 82%,var(--cx-surface));overflow-wrap:anywhere}
   .ht-done{display:flex;gap:24px;align-items:center;border:4px solid var(--cx-edge);border-radius:var(--cx-radius-md);
            padding:28px 34px;font-size:38px;line-height:1.28}
   .ht-done em{display:block;font-style:normal;font-weight:800;letter-spacing:.12em;text-transform:uppercase;
@@ -955,12 +956,12 @@
 
   /* ---- cycle: 3-4 steps as boxes, 5-8 as a polygon with a numbered key ---- */
   .cy{display:grid;grid-template-columns:minmax(0,1fr) 84px minmax(0,1fr);width:100%;flex:1 1 auto;max-height:800px;min-height:0}
-  .cy-node{display:flex;align-items:center;gap:20px;padding:26px 28px;border-left:8px solid var(--cx-mark)}
-  .cy-node .no{flex:none;width:64px;height:64px;border-radius:var(--cx-round);background:var(--cx-mark);color:var(--cx-on-mark);
-               border:var(--cx-mark-border);font-size:36px;font-weight:800;display:flex;align-items:center;justify-content:center}
+  .cy-node{display:flex;align-items:center;gap:14px;padding:22px 22px;border-left:8px solid var(--cx-mark);overflow:hidden}  /* hidden: a box that is too full trips the guard */
+  .cy-node .no{flex:none;width:48px;height:48px;border-radius:var(--cx-round);background:var(--cx-mark);color:var(--cx-on-mark);
+               border:var(--cx-mark-border);font-size:32px;font-weight:800;display:flex;align-items:center;justify-content:center}
   .cy-node .tx{display:flex;flex-direction:column;gap:6px;min-width:0}
-  .cy-node b{font-size:46px;line-height:1.15;overflow-wrap:anywhere}
-  .cy-node i{font-style:normal;font-size:34px;line-height:1.28;color:var(--muted);overflow-wrap:anywhere}
+  .cy-node b{font-size:33px;line-height:1.15;overflow-wrap:break-word}
+  .cy-node i{font-style:normal;font-size:27px;line-height:1.28;color:var(--muted);overflow-wrap:break-word}
   .cy-arrow{display:flex;align-items:center;justify-content:center;color:var(--cx-hi)}
   .cy-arrow svg{width:56px;height:56px;stroke-width:3.2}
   .cy-arrow.down svg{transform:rotate(90deg)}.cy-arrow.back svg{transform:rotate(180deg)}.cy-arrow.up svg{transform:rotate(-90deg)}
@@ -970,13 +971,15 @@
            border-radius:var(--cx-radius-md);padding:14px;font-size:34px;font-weight:800;text-align:center}
   .cy-back-in{display:flex;align-items:center;gap:14px}.cy-back-in svg{width:40px;height:40px;stroke-width:3}
   .lp-h{font-size:60px}
-  .lp{width:100%;height:auto;flex:none;overflow:visible}
+  .lp{display:block;width:100%;height:auto}
   .lp-e{stroke:var(--cx-mark);stroke-width:5;stroke-linecap:round}
   .lp-e.back{stroke-dasharray:3 11}
   .lp-head{fill:var(--cx-mark)}.lp-c{fill:var(--cx-mark)}
   .lp-no{fill:var(--cx-on-mark);font-size:36px;font-weight:800}
-  .lp-name{fill:var(--fg);font-size:36px;font-weight:700}
-  .lp-mid{fill:var(--muted);font-size:32px;font-weight:700}
+  .lp-wrap{position:relative;width:100%;flex:none}
+  .lp-lab{position:absolute;height:44px;line-height:44px;white-space:nowrap;overflow:hidden}
+  .lp-name{font-size:32px;font-weight:700}
+  .lp-mid{font-size:28px;font-weight:700;color:var(--muted)}
   .lp-key{display:grid;grid-template-columns:1fr 1fr;gap:16px 30px;width:100%}
   .lp-k{display:flex;gap:14px;align-items:flex-start;min-width:0}
   .lp-kn{flex:none;width:44px;height:44px;border-radius:var(--cx-round);background:var(--cx-mark);color:var(--cx-on-mark);
@@ -1016,9 +1019,8 @@
           font-weight:800;display:flex;align-items:center;line-height:1.2;overflow-wrap:break-word}
   .rm-lane.now .rm-lab{background:var(--cx-mark);color:var(--cx-on-mark)}
   .rm-items{padding:48px 40px;display:flex;flex-direction:column;gap:20px;justify-content:center}
-  .rm-items div{font-size:44px;line-height:1.28;font-weight:600}
-  .rm-items div::before{content:"";display:inline-block;width:14px;height:14px;border-radius:4px;background:var(--cx-mark);
-                        margin-right:16px;vertical-align:middle;position:relative;top:-2px}
+  .rm-items div{position:relative;padding-left:30px;font-size:44px;line-height:1.28;font-weight:600}  /* hanging indent */
+  .rm-items div::before{content:"";position:absolute;left:0;top:.5em;width:14px;height:14px;border-radius:4px;background:var(--cx-mark)}
   .rm.n3{gap:18px}.rm.n3 .rm-items{padding:26px 32px}.rm.n3 .rm-items div{font-size:38px}.rm.n3 .rm-lab{padding:20px 22px}
 
   /* ---- per-style looks (variables only; the components above never name a theme) ---- */
@@ -1047,10 +1049,10 @@
   .mf.n3 .mf-m .tx{font-size:30px}.mf.n3 .mf-f .tx{font-size:36px}
   .ch.n4 .ch-row{padding:18px 0;gap:8px}.ch.n4 .ch-item{font-size:22px}.ch.n4 .ch-from{font-size:28px}
   .ch.n4 .ch-to{font-size:32px}
-  .ht-steps.n3{gap:16px}.ht-steps.n3 .ht-step{padding:16px 28px}.ht-steps.n3 .ht-t{font-size:38px;gap:6px}
-  .ht-steps.n3 .ht-t code{font-size:24px}
-  .ht-steps:is(.n4,.n5){gap:12px}.ht-steps:is(.n4,.n5) .ht-step{padding:9px 26px}.ht-steps:is(.n4,.n5) .ht-t{font-size:33px;gap:5px}
-  .ht-steps:is(.n4,.n5) .ht-t code{font-size:22px}.ht-steps:is(.n4,.n5) .ht-n{width:56px;height:56px;font-size:32px}
+  .ht-steps.n3{gap:12px}.ht-steps.n3 .ht-step{padding:12px 28px}.ht-steps.n3 .ht-t{font-size:38px;gap:6px}
+  .ht-steps.n3 .ht-t code{font-size:26px}
+  .ht-steps:is(.n4,.n5){gap:12px}.ht-steps:is(.n4,.n5) .ht-step{padding:8px 26px}.ht-steps:is(.n4,.n5) .ht-t{font-size:31px;gap:4px}
+  .ht-steps:is(.n4,.n5) .ht-t code{font-size:25px}.ht-steps:is(.n4,.n5) .ht-n{width:56px;height:56px;font-size:32px}
   .cx:has(.ht-steps:is(.n3,.n4,.n5)) .ht-done{padding:20px 30px;font-size:32px}
   .cx:has(.ht-steps:is(.n3,.n4,.n5)) .ht-done em{font-size:22px}
   .it.n3{gap:16px}.it.n3 .it-row{padding:22px 32px}.it.n3 .it-if{font-size:32px}.it.n3 .it-then{font-size:38px}
@@ -1073,6 +1075,7 @@
   ol.flow.long i{font-size:22px;line-height:1.3}
   ol.flow.long li:last-child{padding-bottom:0}
   .style-sketchbook ol.flow.long .n{color:var(--cx-on-mark);border:var(--cx-mark-border)}  /* the plain flow's cream-on-orange numerals are 2.5:1 */
+  .style-aurora ol.flow.long .n{background:var(--cx-mark);color:var(--cx-on-mark)}  /* solid, like the other new slides */
   .style-doodle ol.flow.long{align-items:stretch;gap:0}
   .style-doodle ol.flow.long li{flex-direction:row;align-items:center;gap:18px;padding-bottom:4px}
   .style-doodle ol.flow.long .n{font-size:36px;width:44px}
@@ -1082,6 +1085,7 @@
   /* ---- shrink step (the overflow guard's first resort, ~12% down) ---- */
   .slide[data-shrink="1"] .cx{gap:30px}
   .slide[data-shrink="1"] .stp-card{padding:30px 36px;gap:14px}
+  .slide[data-shrink="1"] .stp-main{gap:14px}
   .slide[data-shrink="1"] .stp-card h2{font-size:48px}.slide[data-shrink="1"] .stp-do{font-size:35px}
   .slide[data-shrink="1"] .stp-card.mid h2{font-size:58px}.slide[data-shrink="1"] .stp-card.mid .stp-do{font-size:46px}
   .slide[data-shrink="1"] .stp-card.big h2{font-size:76px}.slide[data-shrink="1"] .stp-card.big .stp-do{font-size:62px}
@@ -1105,7 +1109,7 @@
   .slide[data-shrink="1"] .ch-grid{grid-template-columns:minmax(0,1fr) 56px minmax(0,1fr)}
   .slide[data-shrink="1"] .ch-arr svg{width:40px;height:40px}
   .slide[data-shrink="1"] .ht-steps{gap:10px}.slide[data-shrink="1"] .ht-step{padding:10px 22px;gap:20px}
-  .slide[data-shrink="1"] .ht-t{font-size:30px}.slide[data-shrink="1"] .ht-t code{font-size:20px}
+  .slide[data-shrink="1"] .ht-t{font-size:30px}.slide[data-shrink="1"] .ht-t code{font-size:23px}
   .slide[data-shrink="1"] .ht-n{width:48px;height:48px;font-size:28px}
   .slide[data-shrink="1"] .ht-chip{font-size:26px;padding:6px 20px}
   .slide[data-shrink="1"] .ht-done{padding:16px 26px;font-size:28px}.slide[data-shrink="1"] .ht-done em{font-size:20px}
@@ -1126,9 +1130,9 @@
   .slide[data-shrink="1"] .rm{gap:12px}.slide[data-shrink="1"] .rm-items{padding:16px 26px;gap:8px}
   .slide[data-shrink="1"] .rm-items div{font-size:32px}.slide[data-shrink="1"] .rm-lab{font-size:24px;padding:14px 18px}
   .slide[data-shrink="1"] .rm-lane{grid-template-columns:210px 1fr}
-  .slide[data-shrink="1"] .cy-node b{font-size:38px}.slide[data-shrink="1"] .cy-node i{font-size:28px}
+  .slide[data-shrink="1"] .cy-node b{font-size:34px}.slide[data-shrink="1"] .cy-node i{font-size:26px}
   .slide[data-shrink="1"] .cy-node{padding:18px 22px}
-  .slide[data-shrink="1"] .lp-h{font-size:50px}.slide[data-shrink="1"] .lp-kt{font-size:27px}
+  .slide[data-shrink="1"] .lp-h{font-size:50px}.slide[data-shrink="1"] .lp-name{font-size:30px}.slide[data-shrink="1"] .lp-kt{font-size:27px}
   .slide[data-shrink="1"] .lp-key{gap:10px 24px}
   .slide[data-shrink="1"] .fr-rep{padding:12px;font-size:28px}
   .slide[data-shrink="1"] ol.flow.long li{padding-bottom:8px}.slide[data-shrink="1"] ol.flow.long b{font-size:26px}
