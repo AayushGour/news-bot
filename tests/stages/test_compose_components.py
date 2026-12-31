@@ -10,6 +10,7 @@ import jsonschema
 import pytest
 
 from pipeline.conversation import NeedsInput
+from pipeline.errors import Retryable
 from pipeline.elements import COMPONENT_LIMITS, COMPONENT_TYPES, FLOW_REPEAT_LIMITS
 from pipeline.models import Item, Status
 from pipeline.stages import compose as C
@@ -312,7 +313,7 @@ async def test_an_absence_claim_hidden_in_a_nested_field_still_trips_the_integri
     slide = {**min_slide("qa"), "pairs": [
         {"q": "Is there research?", "a": "No studies exist on this at all."}] * 2}
     fake_llm.queue_each([_doc(slide)] * 6)
-    with pytest.raises(NeedsInput):
+    with pytest.raises((NeedsInput, Retryable)):  # the claim never ships: the gate or the support check removes it
         await compose(_item("Studies exist on this at all and it is new."), fake_llm, settings)
 
 

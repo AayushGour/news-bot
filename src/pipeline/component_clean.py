@@ -376,6 +376,8 @@ def draws(slide: dict) -> bool:
         return False
     own = {k: v for k, v in slide.items() if not k.startswith("_")}
     strict = loop_slide(own) if slide["type"] == LOOP_TYPE or own.get("repeat") else clean_component(slide["type"], own)
+    if strict and "reading" in own and "better" not in own["reading"]:  # a reading with no verdict stays so
+        strict = {**strict, "reading": {k: v for k, v in strict["reading"].items() if k != "better"}}
     return strict == own
 
 
@@ -408,7 +410,7 @@ def _reading_line(reading: dict) -> str:
         return None if got is _MISSING else got
 
     value, unit, top = get("value", True), get("unit") or "", get("max", True)
-    shown = "" if value is None else f"{value}{unit}" if unit.startswith("%") else f"{value} {unit}".strip()
+    shown = "" if value is None else f"{value}{unit}" if unit == "%" else f"{value} {unit}".strip()
     shown += "" if top is None else f" of {top}"
     shown += f" ({get('word')})" if get("word") else ""
     return f"{get('label') or ''}: {shown}".strip(": ") if shown else ""  # a bare label says nothing

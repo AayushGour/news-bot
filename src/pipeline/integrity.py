@@ -29,8 +29,8 @@ import unicodedata
 from difflib import SequenceMatcher
 from typing import NamedTuple
 
-from .components import CHANGE_UNIT, PERCENT, measure_direction, number_text
-from .elements import COMPONENT_LIMITS, MIN_ITEMS, slide_strings
+from .components import PERCENT, measure_direction, number_text
+from .elements import COMPONENT_COUNT_FIELD, COMPONENT_LIMITS, MIN_ITEMS, slide_strings
 
 log = logging.getLogger(__name__)
 
@@ -405,6 +405,16 @@ def headline_count_slides(slides: list[dict], intent: str) -> list[int]:
 _ONE_THING = re.compile(r"\b(?:(?:two|2|multi) (?:factor|step)|mfa)\b")
 
 
+#: Words that are one word (read as one on both sides): ordinals up to tenth and a few irregular verbs.
+_VARIANTS = {
+    **{f"{n}{'st' if n == 1 else 'nd' if n == 2 else 'rd' if n == 3 else 'th'}": w for n, w in enumerate(
+        "first second third fourth fifth sixth seventh eighth ninth tenth".split(), 1)},
+    **dict.fromkeys(("falls", "fall"), "fell"), **dict.fromkeys(("rises", "rise"), "rose"),
+    **dict.fromkeys(("begins", "begin"), "began"), **dict.fromkeys(("finds", "find"), "found"),
+    **dict.fromkeys(("makes", "make"), "made"),
+}
+
+
 def _norm_text(s: str) -> str:
     """Normalize text: lowercase, fold curly quotes, replace punctuation with spaces, collapse whitespace."""
     s = unicodedata.normalize("NFKD", (s or "").lower())
@@ -415,6 +425,7 @@ def _norm_text(s: str) -> str:
     # Replace punctuation with spaces
     s = re.sub(r"[^a-z0-9']+", " ", s)
     s = _ONE_THING.sub("2fa", s)
+    s = " ".join(_VARIANTS.get(w, w) for w in s.split())
     # Collapse whitespace
     return re.sub(r"\s+", " ", s).strip()
 
@@ -703,28 +714,29 @@ def slide_backed(slide: dict, material: str) -> bool:
 #: readout's value, unit, maximum, word and direction are judged together (``_reading_faults``).
 COMPONENT_CHECKS: dict[str, tuple[tuple[str, str], ...]] = {
     "step": (("instruction", "figures"), ("instruction", "support"), ("instruction", "prose_command"),
-             ("tip", "figures"), ("cmd", "command"), ("path.*", "name")),
+             ("tip", "figures"), ("tip", "prose_command"), ("cmd", "command"), ("path.*", "name")),
     "howto": (("needs.*", "name"), ("steps.*.do", "figures"), ("steps.*.do", "support"),
               ("steps.*.do", "prose_command"), ("steps.*.cmd", "command"), ("done", "figures"),
-              ("done", "support")),
+              ("done", "support"), ("done", "prose_command")),
     "timeline": (("events.*.when", "date"), ("events.*.what", "figures"), ("events.*.what", "support")),
     "readout": (("reading.by", "name"), ("rows.*.v", "figures"), ("rows.*.v", "support"),
-                ("note.text", "figures"), ("note.text", "support")),
+                ("note.text", "figures"), ("note.text", "support"), ("note.text", "prose_command")),
     "mythbust": (("pairs.*.myth", "myth"), ("pairs.*.fact", "figures"), ("pairs.*.fact", "support")),
     "changes": (("changes.*.before", "figures"), ("changes.*.after", "figures"),
                 ("changes.*.before", "before"), ("changes.*.after", "paired")),
     "ifthen": (("rules.*.if", "figures"), ("rules.*.if", "support"), ("rules.*.then", "figures"),
-               ("rules.*.then", "support"), ("rules.*.then", "prose_command")),
+               ("rules.*.then", "support"), ("rules.*.then", "prose_command"), ("rules.*.then", "negation")),
     "stairs": (("stages.*.detail", "figures"), ("stages.*.detail", "support")),
     "cycle": (("nodes.*.name", "support"), ("nodes.*.detail", "figures"), ("nodes.*.detail", "support")),
     "picks": (("picks.*.name", "name"), ("picks.*.what", "figures"), ("picks.*.what", "support")),
-    "qa": (("pairs.*.a", "figures"), ("pairs.*.a", "support")),
+    "qa": (("pairs.*.a", "figures"), ("pairs.*.a", "support"), ("pairs.*.a", "negation")),
+    "flow": (("steps.*.label", "support"),),  # only a loop (`repeat`): see component_faults
     "roadmap": (("lanes.*.label", "date"), ("lanes.*.items.*", "figures"), ("lanes.*.items.*", "support")),
 }
 #: A fact the slide can lose and still be true and drawable (a command, a unit, a maximum, a
 #: direction, a score word, who rated it, a chip): removed and logged. Any other unbacked fact
 #: sends the slide back to the model once; after that it is removed too (``strip_all``).
-COMPONENT_DROPPABLE = frozenset({"cmd", "path", "needs", "max", "unit", "better", "word", "by", "label"})
+COMPONENT_DROPPABLE = frozenset({"cmd", "path", "needs", "max", "unit", "better", "word", "by"})
 #: A claim of a pair that can be unbacked while its partner is true: when cutting the whole item
 #: would leave the list under its minimum, only this field goes and the rest is shown as text.
 COMPONENT_PAIRED = frozenset({"before", "after"})
@@ -740,6 +752,8 @@ MYTH_OVERLAP = 0.6
 SUPPORT_MISSING = 3
 #: From this many content words a claim may lack half of them (paraphrase gets more room).
 SUPPORT_LONG = 4
+#: A claim whose best source sentence shares this much of it is about that sentence (negation is compared).
+SUPPORT_NEGATION = 0.5
 #: Word stems are compared by this many leading letters ("click"/"clicking", "disable"/"disabled").
 STEM = 5
 #: Starts a fault that is an invented action: removing one is not a step lost.
@@ -922,8 +936,8 @@ def _name_fault(text: str, facts: _Facts) -> str | None:
 
 def _same_word(a: str, b: str) -> bool:
     """One word in two endings: "disable"/"disabled", "click"/"clicking", "edit"/"edits"."""
-    return a[:STEM] == b[:STEM] or (min(len(a), len(b)) >= 4 and abs(len(a) - len(b)) <= 3
-                                    and (a.startswith(b) or b.startswith(a)))
+    return a[:STEM] == b[:STEM] or a + "s" == b or b + "s" == a or (
+        min(len(a), len(b)) >= 4 and abs(len(a) - len(b)) <= 3 and (a.startswith(b) or b.startswith(a)))
 
 
 def _covered(text: str, source_words) -> tuple[int, int]:
@@ -960,6 +974,12 @@ def _support_fault(text: str, facts: _Facts) -> str | None:
     return None
 
 
+def _names_item(item: str, words) -> bool:
+    """The sentence is about the item: most of its words, or its first content word ("Pro" of "Pro price")."""
+    first = next((w for w in _norm_text(item).split() if w not in _STOPWORDS and len(w) > 2), "")
+    return _overlap(item, words) >= MYTH_OVERLAP or bool(first and _covered(first, words)[0])
+
+
 def _paired_fault(text: str, facts: _Facts, item: str) -> str | None:
     """One side of a change: apart from the item's own words, its content words must be said of the
     item, in a sentence that names it (or the one next to it that starts It/This/They)."""
@@ -968,7 +988,7 @@ def _paired_fault(text: str, facts: _Facts, item: str) -> str | None:
     if not [w for w in rest.split() if w not in _STOPWORDS and len(w) > 2]:
         return None
     for i, sentence in enumerate(facts.sentences):
-        if _overlap(item, sentence.words) < MYTH_OVERLAP:
+        if not _names_item(item, sentence.words):
             continue
         words, after = set(sentence.words), facts.sentences[i + 1:i + 2]
         if after and _PRONOUN_START.match(after[0].text):
@@ -984,16 +1004,19 @@ def _before_fault(text: str, facts: _Facts, item: str) -> str | None:
     if not _ABSENT.search(_norm_text(text)):
         return _paired_fault(text, facts, item)
     for sentence in facts.sentences:
-        if _overlap(item, sentence.words) >= MYTH_OVERLAP and any(
-                _ABSENT.search(w) for w in sentence.words):
+        if _names_item(item, sentence.words) and any(_ABSENT.search(w) for w in sentence.words):
             return None
     return f"{INVENTED}{quoted(text)}: the source does not say it of {quoted(item)}"
 
 
-#: Words that start a command in prose ("Run npm install"); a command is judged from its tool on.
+#: Tools nobody mistakes for a word: with an argument after them anywhere in an action, it is a command.
 _TOOLS = frozenset("npm npx pip pip3 uv brew apt apt-get curl wget sudo docker git kubectl rm chmod chown "
-                   "powershell bash sh python python3 node yarn pnpm cargo make mv cp kill".split())
+                   "powershell yarn pnpm cargo".split())
+#: Words that are also ordinary English ("make a list"): a command only at the start or after run/type/enter.
+_ORDINARY = frozenset("make kill go cut mv cp cat sh bash python python3 node".split())
 _RUN_VERBS = frozenset("run use type enter execute call launch".split())
+#: Words that end a command in prose: the next word is not an argument.
+_CLOSERS = _STOPWORDS | frozenset("first next then now again afterwards later too".split())
 _FLAG = re.compile(r"^--?[A-Za-z][\w-]*(?:=\S*)?$")
 _PATH = re.compile(r"^[~.]{0,2}/?[\w.@-]+(?:/[\w.@-]+)+/?$|^/[\w.@-]+/?$")
 _NOT_PATHS = frozenset({"and/or", "yes/no", "he/she", "w/o", "n/a", "either/or", "his/her", "24/7", "i/o", "on/off"})
@@ -1002,7 +1025,8 @@ _JOINERS = frozenset({"|", "&&", "||", ";"})
 
 def _command_start(tokens: list[str]) -> int | None:
     """Where a command begins in an action's words: a backtick, a pipe or flag (from the word before),
-    a path, or a known tool ("Run npm install"); None for plain prose."""
+    a path, a known tool with an argument after it, or an ordinary word that is a tool at the start
+    ("Run make build"); None for plain prose."""
     for i, tok in enumerate(tokens):
         bare = tok.rstrip(".,;:!?)")
         if "`" in tok:
@@ -1012,23 +1036,24 @@ def _command_start(tokens: list[str]) -> int | None:
         if "/" in bare and re.search(r"[A-Za-z]", bare) and bare.lower() not in _NOT_PATHS and "://" not in bare \
                 and _PATH.match(bare):
             return i
-        if bare in _TOOLS and (i == 0 or (i == 1 and tokens[0].lower() in _RUN_VERBS)):
+        argument = i + 1 < len(tokens) and tokens[i + 1].rstrip(".,;:!?)").lower() not in _CLOSERS
+        if argument and (bare in _TOOLS or (bare in _ORDINARY and (i == 0 or (i == 1 and tokens[0].lower() in _RUN_VERBS)))):
             return i
     return None
 
 
 def _run_in(tail: str, facts: _Facts) -> bool:
-    """``tail`` is a whole run of the source: not inside a longer word or path, not the start of a
-    longer command or flag list."""
+    """``tail`` is a whole run of the source that ends where its command ends: not inside a longer
+    word or path, and not followed by another argument, a flag or a pipe."""
     flat, low = facts.flat.lower(), tail.lower()
     at = flat.find(low)
     while at != -1:
         end = at + len(low)
-        before, after = flat[at - 1:at], flat[end:end + 1]
-        rest = flat[end:].lstrip()
-        if (not before or not re.match(r"[\w/\\.~$@-]", before)) and (
-                not after or (not re.match(r"[\w/\\~@=-]", after) and not (after == "." and flat[end + 1:end + 2].isalnum()))
-        ) and not re.match(r"(?:--?\w|[|&;<>/])", rest):
+        before, rest = flat[at - 1:at], flat[end:]
+        next_word = rest.split()[0].rstrip(".,;:!?)\"'") if rest.split() else ""
+        ends = (not rest or (rest[0] in ".,;:!?)\"'" and not (rest[0] == "." and rest[1:2].isalnum()))
+                or (rest[0] == " " and (not next_word or next_word in _CLOSERS)))
+        if (not before or not re.match(r"[\w/\\.~$@-]", before)) and ends:
             return True
         at = flat.find(low, at + 1)
     return False
@@ -1048,6 +1073,19 @@ def _prose_command_fault(text: str, facts: _Facts) -> str | None:
     if _run_in(norm, facts) and not any(c.startswith(f"{norm} ") for c in facts.commands):
         return None
     return f"{INVENTED}the command {quoted(norm)} is not in the source as written"
+
+
+def _negated(norm: str) -> bool:
+    return any(t in _DENIERS or t.endswith("n't") for t in norm.split())
+
+
+def _negation_fault(text: str, facts: _Facts) -> str | None:
+    """"You are not affected" against a source that says affected, and the reverse: the claim is about
+    the source sentence it matches best, and must not turn it round."""
+    best = max(facts.sentences, key=lambda s: _overlap(text, s.words), default=None)
+    if best and _overlap(text, best.words) >= SUPPORT_NEGATION and _negated(_norm_text(text)) != _negated(_norm_text(best.text)):
+        return f"{INVENTED}{quoted(text)} turns round what the source says"
+    return None
 
 
 def _myth_fault(text: str, facts: _Facts) -> str | None:
@@ -1075,26 +1113,30 @@ def _says_word(sentence: _Sentence, word: str) -> bool:
         rf"\b(?:not|never|no|\w+n't)\b(?: \w+){{0,2}} {re.escape(word)}\b", norm)
 
 
-#: Words that make a figure a CHANGE when they come right before it ("fell 80%", "down by 60%") or
-#: after it ("12% faster"); "to", "at", "now", "is" make it a level again ("fell TO 4%").
-_CHANGE_BEFORE = frozenset("rose fell dropped drop cut up down increased decreased improved by more less grew "
-                           "gained lost reduced jumped climbed declined rise fall increase decrease gain".split())
+#: A percentage is a LEVEL only where the sentence says so: "is/was/at/reached/scored/hit/has 41%",
+#: "fell TO 4%", "Accuracy: 41%". Anything else ("an 80% drop", "saves 60%", "12% faster") is not one.
+_LEVEL_BEFORE = frozenset("is was are were at reached scored hit has had reads stands stood".split())
 _CHANGE_AFTER = frozenset("more less faster slower higher lower better worse fewer cheaper smaller larger bigger "
                           "greater quicker".split())
-_LEVEL_BEFORE = frozenset("to at now is was are were of".split())
+_FILLERS = frozenset("now just only about around roughly still currently already also".split())
+_CHANGE_VERBS = frozenset("fell dropped rose fall drop rise climbed jumped declined grew increased decreased "
+                          "improved".split())
 
 
-def _is_change(reading: dict, facts: _Facts) -> bool:
-    """Every sentence that states the reading's percentage states a change, not a level."""
+def _is_level(reading: dict, facts: _Facts) -> bool:
+    """False for a percentage the source does not state as a level: it is then shown with no verdict."""
     if reading.get("value") is None or reading.get("unit") != PERCENT:
-        return False
+        return True
     shown, seen = number_text(reading["value"]), False
     for sentence in facts.sentences:
         for m in re.finditer(rf"(?<![\d.]){re.escape(shown)}\s*%", sentence.text):
-            before = re.findall(r"[\w']+", sentence.text[:m.start()].lower())[-3:]
+            before = re.findall(r"[\w']+|:", sentence.text[:m.start()].lower())
+            while before and before[-1] in _FILLERS:
+                before.pop()
             after = re.findall(r"[\w']+", sentence.text[m.end():].lower())[:1]
-            level = bool(before) and before[-1] in _LEVEL_BEFORE
-            if not (after and after[0] in _CHANGE_AFTER) and (level or not any(w in _CHANGE_BEFORE for w in before)):
+            last = before[-1] if before else ""
+            level = last in _LEVEL_BEFORE or last == ":" or (last == "to" and before[-2:-1] and before[-2] in _CHANGE_VERBS)
+            if not level or (after and after[0] in _CHANGE_AFTER):
                 return False
             seen = True
     return seen
@@ -1110,7 +1152,7 @@ def _reading_faults(slide: dict, facts: _Facts) -> list[tuple[tuple, str]]:
         return []
     label = {w for w in _norm_text(str(reading.get("label") or "")).split() if w not in _STOPWORDS and len(w) > 2}
     value, unit = reading.get("value"), str(reading.get("unit") or "")
-    percent = unit in (PERCENT, CHANGE_UNIT)
+    percent = unit == PERCENT
     faults = []
     if value is None:
         about = [s for s in facts.sentences if label & s.words]
@@ -1141,7 +1183,7 @@ def _reading_faults(slide: dict, facts: _Facts) -> list[tuple[tuple, str]]:
 
 
 _FAULT = {"date": _date_fault, "command": _command_fault, "name": _name_fault, "myth": _myth_fault,
-          "support": _support_fault, "prose_command": _prose_command_fault}
+          "support": _support_fault, "prose_command": _prose_command_fault, "negation": _negation_fault}
 
 
 def _fact_fault(check: str, value, facts: _Facts, parent: dict | None = None) -> str | None:
@@ -1183,6 +1225,8 @@ def _backed_by_command(check: str, parent: dict | None, facts: _Facts) -> bool:
 def component_faults(slide: dict, material: str | _Facts) -> list[tuple[tuple, str]]:
     """``(path, reason)`` for every fact of a component slide the source does not back."""
     facts = material if isinstance(material, _Facts) else _facts(material)
+    if slide.get("type") == "flow" and str(slide.get("repeat")).lower() != "true":
+        return []
     found = [
         (path, reason)
         for pattern, check in COMPONENT_CHECKS.get(slide.get("type"), ())
@@ -1203,18 +1247,52 @@ def _remove(slide: dict, path: tuple) -> None:
         _remove(slide, path[:-1])
 
 
-def _would_underfill(slide: dict, cut: tuple, cuts: set) -> bool:
-    """Cutting the list item at ``cut`` (with those already cut) leaves its list under its minimum."""
-    siblings = sum(1 for c in (*cuts, cut) if c[:-1] == cut[:-1])
-    kept = len(_list_at(slide, cut[:-1])) - siblings
-    return kept < MIN_ITEMS.get((slide["type"], str(cut[-2])), 1)
-
-
 def _list_at(slide: dict, path: tuple) -> list:
     node = slide
     for step in path:
         node = node[step]
     return node
+
+
+def recount_headline(headline: str, was: int, now: int) -> str:
+    """``headline`` with the one count that says ``was`` saying ``now``; as it was when there is not
+    exactly one such number (never a guess)."""
+    if was == now or headline_counts(headline).count(was) != 1:
+        return headline
+    return HEADLINE_COUNT_RE.sub(lambda m: str(now) if m.group(1) == str(was) else m.group(0), headline)
+
+
+#: The list whose parts ARE the procedure or loop: losing one is said ("partial"), never a shorter whole.
+COMPONENT_PARTS = {"howto": "steps", "cycle": "nodes", "stairs": "stages", "flow": "steps"}
+_COUNTED = {**COMPONENT_COUNT_FIELD, "flow": "steps"}
+
+
+def _decide(slide: dict, faults: list, strip_all: bool) -> tuple[set, set, list[str]]:
+    """Once per item: the field paths to remove, the list items to remove, and the problems left for
+    the composer. Faults of one item are weighed together; a pair (before/after) that would leave
+    its list under the minimum loses only its unbacked side."""
+    fields, items, problems = set(), {}, []
+    for path, reason in faults:
+        field = next(x for x in reversed(path) if isinstance(x, str))
+        where = ".".join(map(str, path))
+        droppable = field in COMPONENT_DROPPABLE or (field == "label" and slide["type"] == "roadmap")
+        if not (droppable or strip_all):
+            problems.append(f"the {slide['type']} slide {quoted(slide.get('headline'))} ({where}): {reason}")
+            continue
+        log.warning("%s slide %s: %s removed, %s", slide["type"], quoted(slide.get("headline")), where, reason)
+        ints = [i for i, x in enumerate(path) if isinstance(x, int)]
+        if droppable or not ints:
+            fields.add(path)
+        else:
+            items.setdefault(path[: ints[-1] + 1], []).append(path)
+    lists: dict[tuple, list] = {}
+    for item in items:
+        lists.setdefault(item[:-1], []).append(item)
+    for where, group in lists.items():
+        paired = all(path[-1] in COMPONENT_PAIRED for item in group for path in items[item])
+        if paired and len(_list_at(slide, where)) - len(group) < MIN_ITEMS.get((slide["type"], str(where[-1])), 1):
+            fields |= {path for item in group for path in items.pop(item)}  # keep the rows, lose the sides
+    return fields, set(items), problems
 
 
 def back_components(slides: list[dict], material: str, strip_all: bool = False) -> tuple[list[dict], dict[int, list[str]]]:
@@ -1228,34 +1306,27 @@ def back_components(slides: list[dict], material: str, strip_all: bool = False) 
     facts = _facts(material)
     out, bad = [], {}
     for slide in slides:
-        if slide.get("type") == "readout" and isinstance(slide.get("reading"), dict) and _is_change(slide["reading"], facts):
-            slide = {**slide, "reading": {**{k: v for k, v in slide["reading"].items() if k != "max"},
-                                          "unit": CHANGE_UNIT}}  # a change is shown, never judged
-        faults = component_faults(slide, facts) if slide.get("type") in COMPONENT_CHECKS else []
+        if slide.get("type") == "readout" and isinstance(slide.get("reading"), dict) and not _is_level(slide["reading"], facts):
+            slide = {**slide, "reading": {k: v for k, v in slide["reading"].items() if k != "better"}}  # no verdict
+        faults = component_faults(slide, facts)
         if not faults:
             out.append(slide)
             continue
-        fixed, problems, cuts = copy.deepcopy(slide), [], set()
-        for path, reason in sorted(faults, key=lambda f: tuple(str(x).zfill(6) for x in f[0]), reverse=True):
-            field = next(x for x in reversed(path) if isinstance(x, str))
-            where = ".".join(map(str, path))
-            if field in COMPONENT_DROPPABLE or strip_all:
-                log.warning("%s slide %s: %s removed, %s", slide["type"], quoted(slide.get("headline")), where, reason)
-                if field == "label" and slide["type"] == "roadmap":  # a lane is named after its key instead
-                    lane = fixed["lanes"][path[1]]
-                    lane["label"] = lane["key"].capitalize()
-                    continue
-                ints = [i for i, x in enumerate(path) if isinstance(x, int)]
-                cut = path[: ints[-1] + 1] if strip_all and field not in COMPONENT_DROPPABLE and ints else path
-                if field in COMPONENT_PAIRED and cut != path and _would_underfill(slide, cut, cuts):
-                    cut = path
-                if cut not in cuts:  # two faults in one item remove it once
-                    cuts.add(cut)
-                    if cut[:1] == ("steps",) and slide["type"] == "howto" and len(cut) >= 2:
-                        fixed["_lost"] = fixed.get("_lost", 0) + 1  # a procedure that lost a step or a command says so
-                    _remove(fixed, cut)
-            else:
-                problems.append(f"the {slide['type']} slide {quoted(slide.get('headline'))} ({where}): {reason}")
+        fixed = copy.deepcopy(slide)
+        fields, items, problems = _decide(slide, faults, strip_all)
+        part = COMPONENT_PARTS.get(slide["type"])
+        for path in sorted(fields, reverse=True, key=lambda p: tuple(str(x).zfill(6) for x in p)):
+            if path[-1] == "label" and slide["type"] == "roadmap":  # a lane is named after its key instead
+                fixed["lanes"][path[1]]["label"] = fixed["lanes"][path[1]]["key"].capitalize()
+            elif not any(path[: len(item)] == item for item in items):  # not inside an item that goes whole
+                _remove(fixed, path)
+        for item in sorted((i for i in items if not any(i[: len(o)] == o and i != o for o in items)), reverse=True):
+            _remove(fixed, item)
+        if part:  # a procedure or loop that lost a step, a command or a node says so
+            fixed["_lost"] = fixed.get("_lost", 0) + sum(p[0] == part for p in (*items, *fields))
+        field = _COUNTED.get(slide["type"])
+        if field and field in slide and field in fixed:
+            fixed["headline"] = recount_headline(fixed.get("headline", ""), len(slide[field]), len(fixed[field]))
         out.append(fixed)
         if problems:
             bad[id(fixed)] = problems

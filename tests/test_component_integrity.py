@@ -201,10 +201,11 @@ def test_every_check_reaches_a_real_field_of_a_full_slide():
     from pipeline.integrity import _at
     from tests.component_decks import max_slide
 
-    assert set(COMPONENT_CHECKS) <= set(COMPONENT_LIMITS)
+    assert set(COMPONENT_CHECKS) <= set(COMPONENT_LIMITS) | {"flow"}
+    loop = {"type": "flow", "headline": "L", "repeat": True, "steps": [{"label": "a"}] * 9}
     for kind, checks in COMPONENT_CHECKS.items():
         for pattern, _ in checks:
-            assert list(_at(max_slide(kind), pattern.split("."))), (kind, pattern)
+            assert list(_at(loop if kind == "flow" else max_slide(kind), pattern.split("."))), (kind, pattern)
 
 
 # ------------------------------------------------------------------ the shared text checks see nested fields

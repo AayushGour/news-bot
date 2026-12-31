@@ -25,8 +25,6 @@ from .elements import CYCLE_BOXES_MAX, CYCLE_POLYGON_MAX, STEP_OF_MAX, STEP_OF_M
 BETTER_HIGHER = "higher"
 BETTER_LOWER = "lower"
 PERCENT = "%"
-#: The unit of a figure that is a CHANGE ("fell 80%"), not a level: it is never judged good or bad.
-CHANGE_UNIT = "% change"
 PERCENT_MAX = 100
 
 TONE_GOOD, TONE_FAIR, TONE_BAD, TONE_NONE = "good", "fair", "bad", "none"

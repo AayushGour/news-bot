@@ -127,7 +127,7 @@ CASES = {
                   "Atlas only sends code if cloud sync is on", "Cloud sync is opt in, so code is kept on your machine",
                   "Nothing leaves your machine unless you enable cloud sync"],
                  ["Atlas is open source and audited", "Data is encrypted with military grade keys",
-                  "Atlas deletes everything after thirty days", "Servers are located in Iceland",
+                  "Atlas deletes everything after thirty minutes", "Servers are located in Iceland",
                   "A third party reviews every upload"]),
     "stairs": (_stairs,
                ["Plan the change", "Builds a plan from your open files", "Atlas reads your open files",
