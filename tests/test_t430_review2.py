@@ -275,6 +275,7 @@ def _howto(cmd):
 def test_a_command_that_ends_in_a_backslash_is_never_backed():
     source = "Run the tool:\n```\npip install ember \\\n  --upgrade\n```"
     assert _paths(_howto("pip install ember \\"), source) == ["steps.0.cmd"]
+    assert _paths(_howto("pip install ember \\"), "Run the tool: `pip install ember \\`") == ["steps.0.cmd"]
     assert _paths(_howto("pip install ember"), "Run the tool: `pip install ember`") == []
 
 
