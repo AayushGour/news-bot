@@ -7,6 +7,7 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 from pipeline.budget import _MARKER_SENTINEL, budget_chars_for_role, marker_present
+from pipeline.elements import COMPONENT_LIMITS, COMPONENT_TYPES
 from pipeline.errors import Retryable
 from pipeline.models import Item, Status
 from pipeline.stages.compose import (
@@ -201,10 +202,11 @@ def _headers(kind):
     return {f: f for f in TABLE_HEADERS} if kind in TABLE_TYPES else {}
 
 
-@pytest.mark.parametrize("kind", SLIDE_TYPES)
+@pytest.mark.parametrize("kind", [k for k in SLIDE_TYPES if k not in COMPONENT_TYPES])
 def test_minimal_body_passes_and_bare_headline_fails_the_schema(kind):
     """Table-driven over SLIDE_TYPES / REQUIRED_BODY_FIELDS: a new slide type
-    gets this coverage automatically, it cannot be added without a test."""
+    gets this coverage automatically, it cannot be added without a test.
+    (A component's required fields are its whole limits table: tests/stages/test_compose_components.py.)"""
     body_field = REQUIRED_BODY_FIELDS[kind][0]
     minimal = {"type": kind, "headline": "H", body_field: _SAMPLE_BODY_VALUE[body_field],
                **_headers(kind)}
@@ -269,7 +271,7 @@ def test_the_flat_schema_still_accepts_every_type_real_code_produces():
     from pipeline.stages.compose import SLIDES_SCHEMA_FLAT
 
     item_schema = SLIDES_SCHEMA_FLAT["properties"]["slides"]["items"]
-    for kind in SLIDE_TYPES:
+    for kind in (k for k in SLIDE_TYPES if k not in COMPONENT_TYPES):
         body_field = REQUIRED_BODY_FIELDS[kind][0]
         slide = {"type": kind, "headline": "H", body_field: _SAMPLE_BODY_VALUE[body_field]}
         jsonschema.validate(slide, item_schema, cls=jsonschema.Draft7Validator)
@@ -410,7 +412,8 @@ def test_every_field_a_template_reads_is_declared_for_its_type():
     # image_uri/logo_uri are computed at render time (with_image_uris) from
     # the raw "image"/"logo" keys — the template never sees the raw key, so
     # the audit has to know the derived name maps back to the real field.
-    derived_from = {"image_uri": "image", "logo_uri": "logo", "body_html": "body"}
+    # step_size is the one text size of a step's whole sequence (components.assign_step_sizes).
+    derived_from = {"image_uri": "image", "logo_uri": "logo", "body_html": "body", "step_size": "step_no"}
     field_access = re.compile(r"(?<![\w.])s\.([A-Za-z_][A-Za-z0-9_]*)")
 
     root = Path(__file__).resolve().parents[2] / "templates" / "slides"
@@ -729,6 +732,8 @@ def test_every_list_shaped_field_has_a_capacity_entry():
     re-typing a second list of "the capped fields"."""
     for kind, fields in SLIDE_TYPE_FIELDS.items():
         for field in fields:
+            if kind in COMPONENT_TYPES:  # their caps are the one COMPONENT_LIMITS table
+                continue
             if _FIELD_SCHEMAS[field]["type"] != "array":
                 continue
             assert (kind, field) in MAX_BODY_ITEMS, (
@@ -1061,7 +1066,8 @@ def test_slides_schema_flat_maxitems_use_the_widest_shared_cap():
     assert props["rows"]["maxItems"] == max(
         v for (t, f), v in MAX_BODY_ITEMS.items() if f == "rows")
     assert props["urls"]["maxItems"] == MAX_BODY_ITEMS[("sources", "urls")]
-    assert props["steps"]["maxItems"] == MAX_BODY_ITEMS[("flow", "steps")]
+    # "steps" is a flow's (4) and a howto's (5): the wider
+    assert props["steps"]["maxItems"] == COMPONENT_LIMITS["howto"]["steps"].max
     assert props["tiles"]["maxItems"] == MAX_BODY_ITEMS[("kpi", "tiles")]
     assert props["series"]["maxItems"] == MAX_BODY_ITEMS[("chart", "series")]
     assert props["links"]["maxItems"] == MAX_BODY_ITEMS[("links", "links")]

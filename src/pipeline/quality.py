@@ -78,6 +78,15 @@ _VERSION_RE = re.compile(r"^[A-Za-z]*\d+(?:\.\d+)*[A-Za-z]*$")
 #: prose-density counts would just add noise to numeric/proper-noun/filler
 #: density. This is a distinct list from `eval_compose.py`'s BODY_FIELDS,
 #: which answers a different question (is this slide non-empty at all).
+#: The component slide types (T430): drawn from nested fields, so their text is walked whole.
+#: A test pins this to ``elements.COMPONENT_TYPES``.
+COMPONENT_SLIDE_TYPES = frozenset({
+    "step", "timeline", "readout", "mythbust", "changes", "howto", "ifthen", "stairs",
+    "cycle", "picks", "qa", "roadmap",
+})
+#: Keys of a component slide that are not prose: the headline is counted already, and the
+#: type, the enum words and the sequence numbers are drawing instructions.
+_COMPONENT_NOT_TEXT = frozenset({"type", "headline", "key", "better", "step_no", "step_of"})
 _SCALAR_TEXT_FIELDS = ("sub", "quote", "attribution", "caption", "name",
                        "left_title", "right_title")
 
@@ -120,7 +129,21 @@ def _slide_text(slide: dict) -> list[str]:
             for key in ("label", "display"):
                 if entry.get(key):
                     parts.append(str(entry[key]))
+    if slide.get("type") in COMPONENT_SLIDE_TYPES:  # nested fields: events[2].what, lanes[0].items[1]
+        parts.extend(_nested_text({k: v for k, v in slide.items() if k not in _COMPONENT_NOT_TEXT}))
     return parts
+
+
+def _nested_text(value) -> list[str]:
+    """Every string below ``value``, depth first. (``elements.slide_strings`` does the same; this
+    module imports nothing from the pipeline, so its field set stays frozen and comparable.)"""
+    if isinstance(value, str):
+        return [value] if value.strip() else []
+    if isinstance(value, dict):
+        return [t for v in value.values() for t in _nested_text(v)]
+    if isinstance(value, (list, tuple)):
+        return [t for v in value for t in _nested_text(v)]
+    return []
 
 
 def _slides(doc: dict) -> list[dict]:
@@ -564,7 +587,7 @@ def filler_count(doc: dict, phrases: tuple[str, ...] | None = None) -> int:
 #: genuine A-vs-B, an ordered sequence, comparable figures, an actual quoted
 #: statement) rather than paraphrased prose.
 RICH_SLIDE_TYPES: frozenset[str] = frozenset(
-    {"code", "notes", "flow", "compare", "matrix", "lists", "kpi", "chart", "quote"}
+    {"code", "notes", "flow", "compare", "matrix", "lists", "kpi", "chart", "quote", *COMPONENT_SLIDE_TYPES}
 )
 
 

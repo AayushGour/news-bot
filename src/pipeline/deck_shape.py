@@ -23,6 +23,10 @@ MAX_LIST_ITEMS = MAX_SLIDES - 3
 SLIDE_TYPES = [
     "hook", "point", "facts", "kpi", "chart", "notes", "flow", "compare",
     "matrix", "lists", "quote", "photo", "repo", "links", "takeaway", "sources", "follow",
+    # Component slides (T429 draws them, T430 lets the composer choose them): their shapes
+    # and caps live in elements.COMPONENT_LIMITS.
+    "step", "timeline", "readout", "mythbust", "changes", "howto", "ifthen", "stairs",
+    "cycle", "picks", "qa", "roadmap",
 ]
 
 #: Retired slide type (T362): stored decks still carry it; it is converted to
