@@ -206,8 +206,9 @@ def test_a_component_is_never_a_list_item():
 
 async def test_a_list_deck_drops_the_components_a_model_adds(fake_llm, settings):
     repos = [{"type": "repo", "headline": f"r{i}", "name": f"r{i}", "sub": "s"} for i in range(3)]
-    doc = {"slides": [HOOK, *repos, {**min_slide("picks"), "headline": "Top picks"}, TAIL],
-           "caption": "c", "hashtags": ["a"]}
+    picks = {"type": "picks", "headline": "Top picks",  # backed by the notes, so only the list rule can remove it
+             "picks": [{"name": f"r{i}", "what": "a tool"} for i in range(3)]}
+    doc = {"slides": [HOOK, *repos, picks, TAIL], "caption": "c", "hashtags": ["a"]}
     fake_llm.queue(doc)
     fake_llm.queue_each([doc] * 3)
     item = Item(id=1, source="channel", status=Status.SYNTHESIZED, raw_text="n", intent="list", brief="b",
