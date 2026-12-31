@@ -851,7 +851,7 @@ MUTATIONS: list[Mutation] = [
     ),
     Mutation(
         "t430-unbacked-needs-rebuild", "src/pipeline/stages/compose.py",
-        "*(p for found in unbacked.values() for p in found)]", "]",
+        "*(p for found in unbacked.values() for p in found), *no_room]", "*no_room]",
         "tests/stages/test_compose_components.py",
         "T430: an unbacked component sends the deck back to the model",
     ),
