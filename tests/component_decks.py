@@ -113,7 +113,9 @@ def cycle_slide(count: int, *, high: bool) -> dict:
 def step_wide() -> dict:
     """A full step of wide ordinary words: the card's text must fit (or clip, tripping the
     guard) with these in every theme and in a wider fallback font."""
-    return {"type": "step", "step_no": 3, "step_of": 5, "headline": wide(28), "instruction": wide(80, 1),
+    # step_of 6, not the 5 of `step_sequence`: one number would make this slide part of that
+    # sequence, and its sequence-wide text size would drag the sequence down to the smallest.
+    return {"type": "step", "step_no": 3, "step_of": 6, "headline": wide(28), "instruction": wide(80, 1),
             "path": [wide(14, i) for i in range(3)], "cmd": wide(60, 2), "tip": wide(50, 3),
             "prev": wide(40, 1), "next": wide(40, 2)}
 

@@ -1,8 +1,8 @@
 # Component slides (T429)
 
-Twelve slide types drawn from structured fields, plus `flow` with `repeat`. They are
-**renderable now but not yet choosable by the composer** (not in `elements.PRESETS`, not in
-`deck_shape.SLIDE_TYPES`): wiring them into compose, integrity, trim and the prompt is T430.
+Twelve slide types drawn from structured fields, plus `flow` with `repeat`. The renderer draws
+them (T429) and the composer may choose them (T430, see "The composer's contract" below). They are
+in `deck_shape.SLIDE_TYPES` but, on purpose, not in `elements.PRESETS`.
 
 The shapes and caps live in one table, `pipeline.elements.COMPONENT_LIMITS`. An optional
 field (`?`) that is absent draws nothing: no default, no placeholder. `headline` is on every
@@ -93,3 +93,53 @@ html = build_html([slide], Path("templates"), load_theme(THEMES_DIR / "signal.js
   pixel-pins about 15 slides per theme.
 - The golden test (`-m golden`) goes through the real `render()` in every theme, so an overflow
   after the shrink step raises `Recompose`; signal, blockprint and sketchbook are pixel-compared.
+
+## The composer's contract (T430)
+
+The model writes these slides; the code decides what ships. Everything reads the one table,
+`elements.COMPONENT_LIMITS` (the prompt, the JSON schema, the validation, the trim).
+
+**Prompt.** `compose.SYSTEM` carries one line per type: when to use it, then its fields and caps,
+generated from the table (`compose._component_prompt`; the "when" words are `COMPONENT_WHEN`).
+It says a plain slide is right when the source lacks the shape. About +1.7k characters.
+
+**Validation** (`component_clean.clean_component`, called by `compose.normalise_slides`):
+
+- only declared fields survive; null, blank and unusable optional fields are dropped; a model's
+  `tone` is ignored (the colour is `components.score_tone`'s).
+- every text is a trimmed string within its cap (cut at a word, with "…"); a `cmd` over its cap is
+  dropped, never cut. A list is a list of objects with their required text; an unusable item is
+  dropped and logged; the count must be in range.
+- `step_no` / `step_of` are whole numbers (`"2"`, `5.0` accepted), `step_of` 2-8, `step_no <= step_of`.
+  A step may carry two of `path`, `cmd`, `tip`, not three: the tip is dropped (logged).
+  `compose.normalise_slides` then numbers each sequence 1..N of N in deck order
+  (`repair_step_sequences`): a removed, dropped or moved step renumbers the rest; a lone step
+  becomes a plain point with its facts.
+- `reading.value` / `max` accept `41`, `"41"`, `"41%"` (the `%` becomes `unit`), `1,200`; above
+  `component_clean.NUMBER_MAX` (1e12) or not a number, the field is absent. `better` is lower-cased.
+- `roadmap` keys are `now|next|later`, one lane each, in that order; a lane with no label is named
+  after its key.
+- loops: 3-8 steps are a `cycle` (name/detail caps by count), 9-12 a `flow` with `repeat` (labels
+  only, details logged as not shown), more than 12 become consecutive plain `flow` slides. A `flow`
+  with `repeat` and 3-8 steps is a `cycle`.
+- over its maximum, the one list of a `timeline`, `mythbust`, `changes`, `howto`, `ifthen`, `stairs`,
+  `picks` or `qa` is split over consecutive slides (balanced, "(cont.)"), as `point` and `lists` are.
+- a slide that cannot be a component (too few items, a missing required field) is a plain `point`
+  with the same facts (`plain_bullets`), logged.
+
+**Facts** (`integrity.COMPONENT_CHECKS`, `back_components`, `slide_backed`). Figures, dates (and their
+month/quarter words), commands, pick names, score words, the rater, `max`, `better` and every
+myth must be in the source (research notes, post text and brief). `cmd`, `path`, `needs`, `max`,
+`better`, `word`, `by` are removed (logged) when unbacked; any other unbacked fact sends the deck
+back to the model once, and a slide still unbacked is dropped (logged). A myth is backed only
+when most of its words are in the source AND the source corrects a belief; `better` only when the
+source says which way is better.
+
+**Not in a list post.** `compose.list_items` ignores components, and a list deck drops any the
+model adds: one card per item stays the rule.
+
+**Revision.** `text_edit` locks `step_no` / `step_of` (an edit cannot renumber), never adds a lone
+`step`, and traces a component's facts like a first compose. Structural ops (remove, reorder)
+renumber the sequences. `slide_trim.trim_slide` drops the last list item to its floor
+(`MIN_ITEMS`, derived from the table), then cuts the longest nested text; a repeating flow keeps
+9 steps; `cmd`, `path` and `key` are never cut.
