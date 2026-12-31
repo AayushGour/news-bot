@@ -697,28 +697,43 @@ def slide_backed(slide: dict, material: str) -> bool:
 #: is a product, pick or score word; a command must EQUAL a code span or a line of the source. A
 #: readout's value, unit, maximum, word and direction are judged together (``_reading_faults``).
 COMPONENT_CHECKS: dict[str, tuple[tuple[str, str], ...]] = {
-    "step": (("instruction", "figures"), ("tip", "figures"), ("cmd", "command"), ("path.*", "name")),
-    "howto": (("needs.*", "name"), ("steps.*.do", "figures"), ("steps.*.cmd", "command"),
-              ("done", "figures")),
+    "step": (("instruction", "figures"), ("instruction", "support"), ("tip", "figures"), ("cmd", "command"),
+             ("path.*", "name")),
+    "howto": (("needs.*", "name"), ("steps.*.do", "figures"), ("steps.*.do", "support"),
+              ("steps.*.cmd", "command"), ("done", "figures"), ("done", "support")),
     "timeline": (("events.*.when", "date"), ("events.*.what", "figures")),
     "readout": (("reading.by", "name"), ("rows.*.v", "figures"), ("note.text", "figures")),
     "mythbust": (("pairs.*.myth", "myth"), ("pairs.*.fact", "figures")),
-    "changes": (("changes.*.before", "figures"), ("changes.*.after", "figures")),
-    "ifthen": (("rules.*.if", "figures"), ("rules.*.then", "figures")),
-    "stairs": (("stages.*.detail", "figures"),),
-    "cycle": (("nodes.*.detail", "figures"),),
-    "picks": (("picks.*.name", "name"), ("picks.*.what", "figures")),
-    "qa": (("pairs.*.a", "figures"),),
-    "roadmap": (("lanes.*.items.*", "figures"),),
+    "changes": (("changes.*.before", "figures"), ("changes.*.after", "figures"),
+                ("changes.*.before", "before"), ("changes.*.after", "support")),
+    "ifthen": (("rules.*.if", "figures"), ("rules.*.then", "figures"), ("rules.*.then", "support")),
+    "stairs": (("stages.*.detail", "figures"), ("stages.*.detail", "support")),
+    "cycle": (("nodes.*.detail", "figures"), ("nodes.*.detail", "support")),
+    "picks": (("picks.*.name", "name"), ("picks.*.what", "figures"), ("picks.*.what", "support")),
+    "qa": (("pairs.*.a", "figures"), ("pairs.*.a", "support")),
+    "roadmap": (("lanes.*.items.*", "figures"), ("lanes.*.items.*", "support")),
 }
 #: A fact the slide can lose and still be true and drawable (a command, a unit, a maximum, a
 #: direction, a score word, who rated it, a chip): removed and logged. Any other unbacked fact
 #: sends the slide back to the model once; after that it is removed too (``strip_all``).
 COMPONENT_DROPPABLE = frozenset({"cmd", "path", "needs", "max", "unit", "better", "word", "by"})
+#: A claim of a pair that can be unbacked while its partner is true: when cutting the whole item
+#: would leave the list under its minimum, only this field goes and the rest is shown as text.
+COMPONENT_PAIRED = frozenset({"before", "after"})
+#: A "before" that only says nothing was there ("Not supported", "No bot identity", "N/A"): the
+#: source must state that absence in the sentence that names the item.
+_ABSENT = re.compile(r"^(?:no|not|none|never|without|nothing|n a|na|nil)\b|n't\b")
 #: Characters of model-written text a message back to the model may repeat (editorial).
 QUOTED_MAX = 60
 #: Editorial: share of a myth's content words the source must contain, in ONE sentence.
 MYTH_OVERLAP = 0.6
+#: Editorial: share of an ACTION's content words the source must contain (anywhere): "Restart the
+#: device if required" is not in a patch advisory that never says to restart.
+SUPPORT_OVERLAP = 0.5
+#: Word stems are compared by this many leading letters ("click"/"clicking", "disable"/"disabled").
+STEM = 5
+#: Starts a fault that is an invented action: removing one is not a step lost.
+INVENTED = "unsupported claim: "
 #: A heading line is at most this long and does not end like a sentence.
 HEADING_MAX = 60
 _STOPWORDS = frozenset(
@@ -881,12 +896,40 @@ def _name_fault(text: str, facts: _Facts) -> str | None:
     return None
 
 
+def _overlap(text: str, source_words) -> float:
+    """The share of ``text``'s content words (no stopwords) the source has, a word and its
+    ending-varied form being the same: "disable"/"disabled", "click"/"clicking"."""
+    words = [w for w in _norm_text(text).split() if w not in _STOPWORDS and len(w) > 2]
+    stems = {w[:STEM] for w in source_words}
+    have = sum(w[:STEM] in stems or any(s.startswith(w) or w.startswith(s) for s in stems if len(s) >= 3)
+               for w in words)
+    return have / len(words) if words else 1.0
+
+
+def _support_fault(text: str, facts: _Facts) -> str | None:
+    """An action the source never mentions ("Restart the device if required") is invented."""
+    if _overlap(text, facts.words) < SUPPORT_OVERLAP:
+        return f"{INVENTED}{quoted(text)} is not supported by the source"
+    return None
+
+
+def _before_fault(text: str, facts: _Facts, item: str) -> str | None:
+    """A "before" is the source's own words; one that only says "not there" counts when the source
+    says that of the item, in the sentence that names it."""
+    if not _ABSENT.search(_norm_text(text)):
+        return _support_fault(text, facts)
+    for sentence in facts.sentences:
+        if _overlap(item, sentence.words) >= MYTH_OVERLAP and any(
+                _ABSENT.search(w) for w in sentence.words):
+            return None
+    return f"{INVENTED}{quoted(text)}: the source does not say it of {quoted(item)}"
+
+
 def _myth_fault(text: str, facts: _Facts) -> str | None:
     """The source must say the myth (most of its words in ONE sentence) and call it a myth: a cue
     word in that sentence, in the heading above it, or in a next sentence starting That/This/It."""
-    words = {w for w in _norm_text(text).split() if w not in _STOPWORDS and len(w) > 2}
     for i, sentence in enumerate(facts.sentences):
-        if words and len(words & sentence.words) / len(words) >= MYTH_OVERLAP:
+        if _overlap(text, sentence.words) >= MYTH_OVERLAP:
             after = facts.sentences[i + 1].text if i + 1 < len(facts.sentences) else ""
             if _MYTH_CUE.search(f"{sentence.text} {sentence.heading}") or (
                     _NEXT_REFERS.match(after) and _MYTH_CUE.search(after)):
@@ -946,15 +989,18 @@ def _reading_faults(slide: dict, facts: _Facts) -> list[tuple[tuple, str]]:
     return faults
 
 
-_FAULT = {"date": _date_fault, "command": _command_fault, "name": _name_fault, "myth": _myth_fault}
+_FAULT = {"date": _date_fault, "command": _command_fault, "name": _name_fault, "myth": _myth_fault,
+          "support": _support_fault}
 
 
-def _fact_fault(check: str, value, facts: _Facts) -> str | None:
+def _fact_fault(check: str, value, facts: _Facts, parent: dict | None = None) -> str | None:
     """Why ``value`` is not in the source, or None when it is (or cannot be told)."""
     text = number_text(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else str(value)
     if check == "figures":
         bad = _unbacked(text, facts.numbers)
         return f"figure(s) {', '.join(bad)} are not in the source" if bad else None
+    if check == "before":
+        return _before_fault(text, facts, str((parent or {}).get("item") or ""))
     return _FAULT[check](text, facts)
 
 
@@ -970,6 +1016,14 @@ def _at(value, parts: list[str], path: tuple = ()):
         yield from _at(value[parts[0]], parts[1:], (*path, parts[0]))
 
 
+def _parent(slide: dict, path: tuple) -> dict | None:
+    """The object holding the fact at ``path``."""
+    node = slide
+    for step in path[:-1]:
+        node = node[step]
+    return node if isinstance(node, dict) else None
+
+
 def component_faults(slide: dict, material: str | _Facts) -> list[tuple[tuple, str]]:
     """``(path, reason)`` for every fact of a component slide the source does not back."""
     facts = material if isinstance(material, _Facts) else _facts(material)
@@ -977,7 +1031,7 @@ def component_faults(slide: dict, material: str | _Facts) -> list[tuple[tuple, s
         (path, reason)
         for pattern, check in COMPONENT_CHECKS.get(slide.get("type"), ())
         for path, value in _at(slide, pattern.split("."))
-        if value not in (None, "") and (reason := _fact_fault(check, value, facts))
+        if value not in (None, "") and (reason := _fact_fault(check, value, facts, _parent(slide, path)))
     ]
     return found + (_reading_faults(slide, facts) if slide.get("type") == "readout" else [])
 
@@ -990,6 +1044,20 @@ def _remove(slide: dict, path: tuple) -> None:
     del parent[path[-1]]
     if isinstance(parent, list) and not parent:
         _remove(slide, path[:-1])
+
+
+def _would_underfill(slide: dict, cut: tuple, cuts: set) -> bool:
+    """Cutting the list item at ``cut`` (with those already cut) leaves its list under its minimum."""
+    siblings = sum(1 for c in (*cuts, cut) if c[:-1] == cut[:-1])
+    kept = len(_list_at(slide, cut[:-1])) - siblings
+    return kept < MIN_ITEMS.get((slide["type"], str(cut[-2])), 1)
+
+
+def _list_at(slide: dict, path: tuple) -> list:
+    node = slide
+    for step in path:
+        node = node[step]
+    return node
 
 
 def back_components(slides: list[dict], material: str, strip_all: bool = False) -> tuple[list[dict], dict[int, list[str]]]:
@@ -1015,7 +1083,9 @@ def back_components(slides: list[dict], material: str, strip_all: bool = False) 
                 log.warning("%s slide %s: %s removed, %s", slide["type"], quoted(slide.get("headline")), where, reason)
                 ints = [i for i, x in enumerate(path) if isinstance(x, int)]
                 cut = path[: ints[-1] + 1] if strip_all and field not in COMPONENT_DROPPABLE and ints else path
-                if cut[:1] == ("steps",) and slide["type"] == "howto" and len(cut) == 2:
+                if field in COMPONENT_PAIRED and cut != path and _would_underfill(slide, cut, cuts):
+                    cut = path
+                if cut[:1] == ("steps",) and slide["type"] == "howto" and len(cut) == 2 and not reason.startswith(INVENTED):
                     fixed["_lost"] = fixed.get("_lost", 0) + 1  # a procedure that lost a step says so
                 if cut not in cuts:  # two faults in one item remove it once
                     cuts.add(cut)

@@ -30,7 +30,8 @@ from ..budget import (
 )
 from ..conversation import NeedsInput
 from ..component_clean import (
-    clean_component, clip, draws, loop_nodes, loop_slide, plain_slide, run_is_complete, step_runs,
+    clean_component, clip, draws, loop_nodes, loop_slide, overlong, plain_slide, run_is_complete,
+    step_runs,
 )
 from ..elements import (
     BG_KEY, COMPONENT_BODY, COMPONENT_COUNT_FIELD, COMPONENT_LIMITS, COMPONENT_TYPES, ELEMENTS,
@@ -1140,7 +1141,9 @@ async def compose(item: Item, llm, settings=None) -> dict:
     # (the brief is what the prompt tells the model to write from).
     slides, component_problems = settle_components(slides, material)
     raw_slides = [] if item.intent == "list" else doc.get("slides") or []
-    no_room = _no_room(raw_slides, _closers_missing(raw_slides, closing_dm, source_urls)).values()
+    no_room = [*_no_room(raw_slides, _closers_missing(raw_slides, closing_dm, source_urls)).values(),
+               *(f"slide {i + 1} ({quoted(s.get('headline'))}) {why}"
+                 for i, s in enumerate(raw_slides) if (why := too_long(s)))]
     problems = [*check_deck(slides, deck_notes(item), str(doc.get("caption", ""))), *component_problems,
                 *no_room, *_step_problems(slides, closing_dm, source_urls)]
     if problems:
@@ -1887,6 +1890,16 @@ def _closers_missing(slides: list, is_dm: bool, source_urls: list[str]) -> int:
     """How many closing slides ``ensure_closing_slide`` will still add to a deck of these raw slides."""
     types = {s.get("type") for s in slides if isinstance(s, dict)}
     return int("follow" not in types) + int(not is_dm and bool(source_urls) and not types & {"sources", "links"})
+
+
+#: How many over-long fields a message back to the model names.
+NAMED_PATHS = 4
+
+
+def too_long(slide: dict) -> str | None:
+    """Why a raw component has text far over its limits (``component_clean.overlong``), or None."""
+    paths = overlong(slide["type"], slide) if isinstance(slide, dict) and slide.get("type") in COMPONENT_LIMITS else []
+    return f"has text far over its limit ({', '.join(paths[:NAMED_PATHS])}): shorten it" if paths else None
 
 
 def _no_room(slides: list, reserve: int = 0) -> dict[int, str]:

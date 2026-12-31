@@ -313,7 +313,7 @@ async def test_an_absence_claim_hidden_in_a_nested_field_still_trips_the_integri
         {"q": "Is there research?", "a": "No studies exist on this at all."}] * 2}
     fake_llm.queue_each([_doc(slide)] * 6)
     with pytest.raises(NeedsInput):
-        await compose(_item("It is new."), fake_llm, settings)
+        await compose(_item("Studies exist on this at all and it is new."), fake_llm, settings)
 
 
 # ------------------------------------------------------------------ hostile input

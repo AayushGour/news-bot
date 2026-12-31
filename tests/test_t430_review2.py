@@ -8,7 +8,6 @@ from pipeline.component_clean import clean_component, plain_slide
 from pipeline.components import measure_direction, score_tone
 from pipeline.integrity import back_components, component_faults
 from pipeline.stages.compose import compose, settle_components
-from tests.component_decks import min_slide
 
 HOOK = {"type": "hook", "headline": "H", "sub": "s"}
 TAIL = {"type": "follow", "headline": "F", "sub": "s"}

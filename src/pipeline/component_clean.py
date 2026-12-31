@@ -28,6 +28,8 @@ from .elements import (
     FLOW_REPEAT_LIMITS,
     HEADLINE_MAX,
     ROADMAP_KEYS,
+    TEXT_SLACK,
+    TEXT_SLACK_BY_TYPE,
     Items,
     Range,
     cycle_caps,
@@ -136,8 +138,25 @@ def _clean(spec: Any, raw: Any, key: str, where: str, loose: bool) -> Any:
     return _text(raw, spec, key)  # an int cap, or None for no stated cap
 
 
+def _as_object(spec: dict, raw: Any) -> Any:
+    """An item written another way, read only when nothing needs guessing: a single-key wrapper
+    ({"rule": {...}}), or an array of plain texts in the declared field order whose length fits
+    the required..total field count (["If A", "do B"])."""
+    if isinstance(raw, dict) and len(raw) == 1 and not set(raw) & {n.rstrip("?") for n in spec}:
+        inner = next(iter(raw.values()))
+        return inner if isinstance(inner, dict) else raw
+    plain = isinstance(raw, (list, tuple)) and all(
+        isinstance(v, (str, int, float)) and not isinstance(v, bool) for v in raw)
+    if plain and not any(isinstance(sub, (dict, Items, Range)) for sub in spec.values()):
+        required = sum(not n.endswith("?") for n in spec)
+        if required <= len(raw) <= len(spec):
+            return {n.rstrip("?"): v for n, v in zip(spec, raw)}
+    return raw
+
+
 def _object(spec: dict, raw: Any, where: str, loose: bool) -> Any:
     """One nested object: every required key present and good, optional ones only if good."""
+    raw = _as_object(spec, raw)
     if not isinstance(raw, dict):
         return _MISSING
     out = {}
@@ -252,6 +271,40 @@ _RULES = {"readout": _reading_prep, "roadmap": _lanes_prep, "howto": _howto_prep
 _AFTER = {STEP_TYPE: _step_rules, LOOP_TYPE: _cycle_rules, "roadmap": _one_lane_per_key}
 
 
+def _scaled(spec: Any, slack: float) -> Any:
+    """``spec`` with every text cap widened by ``slack`` (counts and numbers are left alone)."""
+    if isinstance(spec, int) and not isinstance(spec, bool):
+        return int(spec * slack)
+    if isinstance(spec, Items):
+        return spec._replace(item=_scaled(spec.item, slack))
+    if isinstance(spec, dict):
+        return {name: _scaled(sub, slack) for name, sub in spec.items()}
+    return spec
+
+
+def overlong(kind: str, raw: dict) -> list[str]:
+    """Paths of the texts of a raw component far enough over their caps (TEXT_SLACK) that the
+    composer is asked to shorten them; the cleaning clips them only after that."""
+    spec = _scaled({"headline": HEADLINE_MAX, **COMPONENT_LIMITS[kind]}, TEXT_SLACK_BY_TYPE.get(kind, TEXT_SLACK))
+    found: list[str] = []
+
+    def walk(sub: Any, value: Any, where: str) -> None:
+        if isinstance(sub, int) and isinstance(value, str):
+            if len(" ".join(value.split())) > sub and where.rsplit(".", 1)[-1] not in VERBATIM_KEYS:
+                found.append(where)
+        elif isinstance(sub, Items) and isinstance(value, list):
+            for i, el in enumerate(value):
+                walk(sub.item, el, f"{where}.{i}")
+        elif isinstance(sub, dict):
+            value = _as_object(sub, value)
+            for name, inner in sub.items():
+                if isinstance(value, dict):
+                    walk(inner, value.get(name.rstrip("?")), f"{where}.{name.rstrip('?')}".lstrip("."))
+
+    walk(spec, raw, "")
+    return found
+
+
 def clean_component(kind: str, raw: dict, loose: bool = False) -> dict | None:
     """The component slide ``raw`` of ``kind``, within its limits; None when it cannot be one.
 
@@ -260,7 +313,8 @@ def clean_component(kind: str, raw: dict, loose: bool = False) -> dict | None:
     spec = COMPONENT_LIMITS[kind]
     raw = _RULES.get(kind, lambda r: r)(raw)
     head = _text(raw.get("headline"), spec.get("headline", HEADLINE_MAX), "headline")
-    body = _object({k: v for k, v in spec.items() if k != "headline"}, raw, kind, loose)
+    body = _object(_scaled({k: v for k, v in spec.items() if k != "headline"},
+                           TEXT_SLACK_BY_TYPE.get(kind, TEXT_SLACK)), raw, kind, loose)
     if head is _MISSING or body is _MISSING:
         log.info("%s slide %r cannot be drawn: a required field is missing or out of range", kind, raw.get("headline"))
         return None

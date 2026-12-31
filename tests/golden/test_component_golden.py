@@ -53,6 +53,8 @@ def deck() -> tuple[list[dict], list[int]]:
             add(D.min_slide(kind))
             add(D.max_slide(kind), pin=True)
             add(D.max_slide(kind, few=True))
+            add(D.max_slide(kind, slack=True))  # text the composer lets run over its cap
+            add(D.max_slide(kind, few=True, slack=True))
     four = D.max_slide("howto")  # sizing changes at 3, 4 and 5 steps
     four["steps"] = four["steps"][:4]
     add(four)

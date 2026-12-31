@@ -13,7 +13,7 @@ from pipeline.component_clean import (
     plain_slide,
     repair_step_sequences,
 )
-from pipeline.elements import COMPONENT_LIMITS, cycle_caps
+from pipeline.elements import COMPONENT_LIMITS, TEXT_SLACK, cycle_caps
 
 
 def _step(no=1, of=3, **extra):
@@ -68,9 +68,10 @@ def test_null_and_blank_optional_fields_are_dropped_and_a_model_tone_is_ignored(
 
 
 def test_text_caps_come_from_the_table_and_the_cut_is_marked():
-    out = clean_component("step", _step(instruction="word " * 40, next="x" * 90))
-    assert len(out["instruction"]) <= COMPONENT_LIMITS["step"]["instruction"]
-    assert out["instruction"].endswith("…") and len(out["next"]) == COMPONENT_LIMITS["step"]["next?"]
+    cap = COMPONENT_LIMITS["step"]["instruction"]
+    out = clean_component("step", _step(instruction="word " * 60, next="x" * 150))
+    assert len(out["instruction"]) <= int(cap * TEXT_SLACK)  # text may run a little over its cap
+    assert out["instruction"].endswith("…") and len(out["next"]) == int(COMPONENT_LIMITS["step"]["next?"] * TEXT_SLACK)
     assert len(clean_component("step", {**_step(), "headline": "h" * 99})["headline"]) <= 28
 
 

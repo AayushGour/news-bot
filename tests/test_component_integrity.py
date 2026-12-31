@@ -34,7 +34,7 @@ def _paths(slide, source=SOURCE):
 
 def _howto(cmd):
     return {"type": "howto", "headline": "Install", "steps": [
-        {"do": "Install", "cmd": cmd}, {"do": "Done"}, {"do": "Again"}]}
+        {"do": "Run pip install first", "cmd": cmd}, {"do": "Try Ember 2"}, {"do": "Run the Sorting test"}]}
 
 
 @pytest.mark.parametrize("cmd", ["pip install ember==2.0", "$ pip install ember==2.0", "`pip install ember==2.0`",
@@ -119,7 +119,7 @@ def test_roadmap_items_are_checked_for_invented_dates():
 
 
 def _picks(*names):
-    return {"type": "picks", "headline": "P", "picks": [{"name": n, "what": "good"} for n in names]}
+    return {"type": "picks", "headline": "P", "picks": [{"name": n, "what": "picks this week"} for n in names]}
 
 
 def test_a_pick_must_be_named_in_the_source():

@@ -52,6 +52,7 @@ from ..stages.compose import (
     normalise_slides,
     settle_components,
     slide_schema_for,
+    too_long,
 )
 from .model import (
     HOOK_TYPE,
@@ -284,7 +285,7 @@ def _judge_slide(
     kind = raw.get("type")
     if kind not in allowed:
         return None, [f'"type" must be one of {list(allowed)}, not {kind!r}']
-    if (over := item_overflow(raw)) is not None:  # one slide edited is never split: refuse, don't half keep
+    if (over := item_overflow(raw) or too_long(raw)) is not None:  # one slide edited is never split: refuse, don't half keep
         return None, [f"the {kind} slide {over}: shorten it"]
     slide = _finish(raw, original, kind)
     if slide is None:

@@ -43,7 +43,7 @@ def test_a_plain_measure_decides(label, want):
 
 def test_the_clean_slide_carries_the_direction_read_from_the_whole_label():
     raw = {"type": "readout", "headline": "S", "rows": [{"k": "a", "v": "b"}],
-           "reading": {"label": "Typical response latency statistics", "value": 90, "unit": "%",
+           "reading": {"label": "Typical response latency statistics for every request", "value": 90, "unit": "%",
                        "better": "higher"}}
     reading = clean_component("readout", raw)["reading"]
     assert reading["label"].endswith("…") and reading["better"] == "higher"  # not "lower" from the clipped name
@@ -206,16 +206,16 @@ def test_a_numeric_date_the_source_does_not_state_is_caught(when, source):
 
 
 def _qa(a):
-    return {"type": "qa", "headline": "Q", "pairs": [{"q": "q1", "a": a}, {"q": "q2", "a": "fine"}]}
+    return {"type": "qa", "headline": "Q", "pairs": [{"q": "q1", "a": a}, {"q": "q2", "a": "Nothing numeric here."}]}
 
 
 @pytest.mark.parametrize("answer", ["No one knows.", "One at a time.", "Use two-factor login.", "Pick one."])
 def test_small_number_words_are_not_figures(answer):
-    assert _paths(_qa(answer), "Nothing numeric here.") == []
+    assert _paths(_qa(answer), f"Nothing numeric here. {answer}") == []
 
 
 def test_a_number_word_that_is_a_real_figure_is_still_checked_as_digits():
-    assert _paths(_qa("It took 14 days."), "Nothing numeric here.") == ["pairs.0.a"]
+    assert _paths(_qa("It took 14 days."), "Nothing numeric here. It took days.") == ["pairs.0.a"]
 
 
 def test_a_name_is_checked_with_accents_folded_and_a_clipped_name_by_its_start():

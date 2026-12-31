@@ -158,6 +158,14 @@ COMPONENT_LIMITS: dict[str, dict] = {
 }
 COMPONENT_TYPES: tuple[str, ...] = tuple(COMPONENT_LIMITS)
 
+#: A text up to this many times its cap is kept whole: the renderer shrinks text and has an
+#: overflow guard, and a cut instruction is worse than slightly smaller type. Further over is a
+#: problem for the composer's one rebuild, and only after that clipped. Per type where it is
+#: lower: a loop's boxes clip their text, so they keep their exact caps; a howto and a timeline at
+#: their most items overflow in some themes at 1.3 (measured: T430 fit test, every theme).
+TEXT_SLACK = 1.3
+TEXT_SLACK_BY_TYPE: dict[str, float] = {"cycle": 1.0, "howto": 1.1, "timeline": 1.2}
+
 #: A loop of CYCLE_POLYGON_MAX + 1 or more steps is not a `cycle`: it is a `flow` with
 #: `repeat: true`, drawn with LABELS ONLY (a detail at that size is unreadable on a phone).
 #: `detail` is dropped from the page, not shrunk, so whatever produces such a flow must
