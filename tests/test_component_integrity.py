@@ -26,7 +26,7 @@ def _faults(slide, source=SOURCE):
 
 
 def _paths(slide, source=SOURCE):
-    return [p for p, _ in _faults(slide, source)]
+    return list(dict.fromkeys(p for p, _ in _faults(slide, source)))  # a path with two faults once
 
 
 # ------------------------------------------------------------------ commands
@@ -34,7 +34,7 @@ def _paths(slide, source=SOURCE):
 
 def _howto(cmd):
     return {"type": "howto", "headline": "Install", "steps": [
-        {"do": "Run pip install first", "cmd": cmd}, {"do": "Try Ember 2"}, {"do": "Run the Sorting test"}]}
+        {"do": "Install the package first", "cmd": cmd}, {"do": "Try Ember 2"}, {"do": "Run the Sorting test"}]}
 
 
 @pytest.mark.parametrize("cmd", ["pip install ember==2.0", "$ pip install ember==2.0", "`pip install ember==2.0`",
@@ -78,8 +78,8 @@ def test_an_invented_direction_is_caught_and_a_stated_one_is_not():
     assert _paths(_readout(value=41, better="lower")) == ["reading.better"]
     assert _paths(_readout(value=41, better="higher")) == []
     quality = {"label": "Quality", "value": 41}
-    assert _paths(_readout(**quality, better="higher"), "Quality was 41.") == ["reading.better"]
-    assert _paths(_readout(**quality, better="higher"), "Quality was 41. Higher quality is better.") == []
+    assert _paths(_readout(**quality, better="higher"), "Quality was 41 on the Sorting test.") == ["reading.better"]
+    assert _paths(_readout(**quality, better="higher"), "Quality was 41 on the Sorting test. Higher quality is better.") == []
 
 
 def test_a_score_word_and_the_rater_must_be_in_the_source():
@@ -133,7 +133,7 @@ def test_a_name_that_is_a_prefix_of_another_word_is_not_backed():
 
 def _myth(myth):
     return {"type": "mythbust", "headline": "M", "pairs": [
-        {"myth": myth, "fact": "Many swim"}, {"myth": "Cats hate water", "fact": "Many swim"}]}
+        {"myth": myth, "fact": "Cats hate water"}, {"myth": "Cats hate water", "fact": "Cats hate water"}]}
 
 
 def test_a_myth_the_source_states_and_corrects_is_backed():

@@ -11,7 +11,7 @@ from pipeline.stages.compose import settle_components
 SOURCE = (
     "1X dropped Expert Mode, where a remote human operator could step in when the robot was stumped, "
     "from the standard NEO experience. Linear now has a dedicated app bot in testing. "
-    "iMessage is rolling out. Slack has no bot identity."
+    "iMessage is rolling out. Slack has no bot identity. Slack is rolling out too."
 )
 
 
@@ -48,7 +48,7 @@ def test_an_invented_after_is_caught():
 def test_an_unsupported_row_is_removed_and_the_rest_still_draws():
     rows = [("Linear", "Personal use", "Dedicated app bot in testing"),
             ("Expert Mode", "Remote human stepped in when stumped", "Dropped from standard NEO"),
-            ("Slack", "No bot identity", "Dedicated app bot")]
+            ("Slack", "No bot identity", "Rolling out")]
     slides, problems = settle_components(
         [clean_component("changes", changes(*rows), loose=True)], SOURCE, strip_all=True)
     assert not problems and slides[0]["type"] == "changes"

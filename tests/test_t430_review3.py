@@ -38,16 +38,16 @@ def test_step_instruction_and_ifthen_then_are_checked_the_same_way():
     step = {"type": "step", "headline": "H", "step_no": 1, "step_of": 2, "instruction": "Call your vendor hotline"}
     assert _paths(step, ADVISORY) == ["instruction"]
     rules = {"type": "ifthen", "headline": "H", "rules": [
-        {"if": "You run it", "then": "Install the update"}, {"if": "You use it", "then": "Call your vendor hotline"}]}
+        {"if": "A patch fixes the flaw", "then": "Install the update"}, {"if": "A patch fixes the flaw", "then": "Call your vendor hotline"}]}
     assert _paths(rules, ADVISORY) == ["rules.1.then"]
 
 
-def test_a_removed_invented_action_is_not_a_lost_step_and_a_short_howto_is_plain_without_partial():
+def test_a_removed_invented_action_is_a_lost_step_and_a_short_howto_is_plain_and_partial():
     steps = _howto("Disable remote access", "Install the update", "Restart the device if required",
                    "Confirm the fix is applied")
     loose = clean_component("howto", steps, loose=True)
     settled, _ = settle_components([loose], ADVISORY, strip_all=True)
-    assert settled[0]["type"] == "point" and "(partial)" not in settled[0]["headline"]
+    assert settled[0]["type"] == "point" and settled[0]["headline"].endswith("(partial)")
     assert "Restart" not in str(settled) and "Disable remote access" in str(settled)
 
 

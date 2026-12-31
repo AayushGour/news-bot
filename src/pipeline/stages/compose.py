@@ -1931,6 +1931,12 @@ def _no_room(slides: list, reserve: int = 0) -> dict[int, str]:
     return out
 
 
+def _says_nothing(slide: dict) -> bool:
+    """A readout left with neither a value nor a word has nothing to read."""
+    reading = slide.get("reading") if slide.get("type") == "readout" else {"value": 0}
+    return not isinstance(reading, dict) or (reading.get("value") is None and not reading.get("word"))
+
+
 def settle_components(slides: list[dict], material: str, strip_all: bool = False) -> tuple[list[dict], list[str]]:
     """ONE order for every component slide, wherever it goes next: it was cleaned loosely (every
     usable fact kept), the SOURCE is asked about it (what is droppable goes; with ``strip_all``,
@@ -1942,11 +1948,11 @@ def settle_components(slides: list[dict], material: str, strip_all: bool = False
     problems = [p for found in bad.values() for p in found]
     out = []
     for slide in checked:
-        if _is_component(slide) and not draws(slide):
+        if _is_component(slide) and (not draws(slide) or _says_nothing(slide)):
             lost = slide.get("_lost", 0)
             if lost:
-                problems.append(f"the {slide['type']} slide {quoted(slide['headline'])} lost {lost} step(s): "
-                                "every step needs its action, or it must not claim to be the whole procedure")
+                problems.append(f"the {slide['type']} slide {quoted(slide['headline'])} lost {lost} step(s) or command(s) the source does not back: "
+                                "every step needs its action in the source's words, or it must not claim to be the whole procedure")
             facts = {k: v for k, v in slide.items() if not k.startswith("_")}
             if (slide := plain_slide(facts, partial=bool(lost))) is None:
                 log.info("component slide %r had nothing left once the source was asked: dropped", facts["headline"])

@@ -271,10 +271,10 @@ async def test_an_invented_command_is_removed_and_the_rest_of_the_slide_ships(fa
     src = "To start, run `pip install ember` and then check the output."
     fake_llm.queue_each([_doc(*STEPS)] * 4)
     fields = await compose(_item(src), fake_llm, settings)
-    howto = next(s for s in fields["slides"] if s["type"] == "howto")
-    assert howto["steps"][0]["cmd"] == "pip install ember"
-    assert "cmd" not in howto["steps"][1] and howto["steps"][1]["do"] == "Run it"
-    assert "ember run" in caplog.text  # logged, not silent
+    assert "howto" not in [s["type"] for s in fields["slides"]]  # a step lost its command: said, as a plain slide
+    plain = next(s for s in fields["slides"] if s["headline"].startswith("Install"))
+    assert plain["headline"].endswith("(partial)") and "pip install ember" in str(plain)
+    assert "ember run" not in str(plain) and "ember run" in caplog.text  # logged, not silent
 
 
 async def test_an_invented_figure_is_sent_back_once_and_then_the_slide_is_dropped(fake_llm, settings, caplog):

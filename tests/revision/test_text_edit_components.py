@@ -11,7 +11,7 @@ from pipeline.models import Item, Status
 from pipeline.revision import structural as s
 from pipeline.revision import text_edit as te
 from pipeline.revision.model import Action, OutcomeCode
-from pipeline.elements import COMPONENT_TYPES
+from pipeline.elements import COMPONENT_TYPES, slide_strings
 from tests.component_decks import max_slide, min_slide
 
 KINDS = sorted(set(COMPONENT_TYPES) - {"step"})
@@ -33,8 +33,11 @@ def _act(slide=1, instruction="tweak the headline"):
 async def test_an_identity_ish_edit_of_every_component_applies_and_an_unchanged_reply_is_unchanged(
         fake_llm, kind, maker):
     slide = maker(kind)
+    if kind == "readout":
+        slide["reading"].setdefault("value", 41)  # a reading with neither value nor word is no readout
     it = _item([slide])
-    material = json.dumps(slide, ensure_ascii=False)  # every figure and name is "in the source"
+    # every figure and name is "in the source", every command a whole line of it
+    material = json.dumps(slide, ensure_ascii=False) + "\n" + "\n".join(slide_strings(slide))
     fake_llm.queue({**slide, "headline": f"{slide['headline'][:20]}!"})
     new, out = await te.edit_slide(fake_llm, it, it.slides, _act(), material)
     assert out.code is OutcomeCode.APPLIED, out.reason

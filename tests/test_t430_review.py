@@ -273,7 +273,7 @@ def test_a_captioned_photo_slide_comes_out_as_it_always_did():
 # ------------------------------------------------------------------ B9 myths
 
 MYTH = {"type": "mythbust", "headline": "M", "pairs": [
-    {"myth": "Cats hate water", "fact": "Many swim"}, {"myth": "Cats hate water", "fact": "Many swim"}]}
+    {"myth": "Cats hate water", "fact": "Cats hate water"}, {"myth": "Cats hate water", "fact": "Cats hate water"}]}
 
 
 @pytest.mark.parametrize("source, backed", [
@@ -358,7 +358,7 @@ async def test_a_loop_of_thirteen_with_no_room_is_never_silently_twelve(fake_llm
     loop = {"type": "cycle", "headline": "Loop", "nodes": [{"name": f"N{i}"} for i in range(13)]}
     deck = {"slides": [HOOK, *filler, loop, TAIL], "caption": "c", "hashtags": ["a"]}
     fake_llm.queue_each([deck] * 6)
-    item = Item(id=1, source="dm", status=Status.SYNTHESIZED, raw_text="n", brief="B", research=[])
+    item = Item(id=1, source="dm", status=Status.SYNTHESIZED, raw_text=" ".join(f"N{i}" for i in range(13)), brief="B", research=[])
     fields = await compose(item, fake_llm, settings)
     shown = next(s for s in fields["slides"] if s["headline"] == "Loop")
     text = " ".join(shown.get("bullets", []))

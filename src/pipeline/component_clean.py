@@ -394,6 +394,8 @@ def _leaves(value: Any, skip: frozenset) -> list[str]:
 #: Keys that are drawing instructions, not facts.
 _NOT_FACTS = frozenset({"type", "headline", "step_no", "step_of", "key", "repeat", "tone", "prev", "next",
                         "procedure"})
+#: The key of an item that only names it: with nothing else left there is no fact to show.
+_HEADS = frozenset({"label", "item", "k", "q"})
 PROCEDURE_TYPES = ("step", "howto")
 #: A `point` holds this many lines, a `lists` slide this many in all (MAX_BODY_ITEMS: 5 a side).
 POINT_LINES, LISTS_LINES = 4, 10
@@ -406,10 +408,10 @@ def _reading_line(reading: dict) -> str:
         return None if got is _MISSING else got
 
     value, unit, top = get("value", True), get("unit") or "", get("max", True)
-    shown = "" if value is None else f"{value}{unit}" if unit == "%" else f"{value} {unit}".strip()
+    shown = "" if value is None else f"{value}{unit}" if unit.startswith("%") else f"{value} {unit}".strip()
     shown += "" if top is None else f" of {top}"
     shown += f" ({get('word')})" if get("word") else ""
-    return f"{get('label') or ''}: {shown}".strip(": ") if shown else get("label") or ""
+    return f"{get('label') or ''}: {shown}".strip(": ") if shown else ""  # a bare label says nothing
 
 
 def _lines(raw: dict) -> list[str]:
@@ -442,8 +444,9 @@ def _lines(raw: dict) -> list[str]:
                          and (t := _text(step.get(k), None, k)) is not _MISSING]
                 if parts:
                     lines.append(f"{parts[0]} ({parts[1]})" if len(parts) == 2 else parts[0])
-        elif isinstance(value, list):
-            lines += [" - ".join(parts) for el in value if (parts := _leaves(el, _NOT_FACTS))]
+        elif isinstance(value, list):  # a row that kept only its heading ("Later", "Price") says nothing
+            lines += [" - ".join(parts) for el in value if (parts := _leaves(el, _NOT_FACTS))
+                      and not (isinstance(el, dict) and not _leaves(el, _NOT_FACTS | _HEADS))]
         else:
             lines += _leaves(value, _NOT_FACTS)
     return [line for line in lines if line]
