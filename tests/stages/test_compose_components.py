@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import json
 import logging
 
@@ -318,3 +319,49 @@ async def test_an_absence_claim_hidden_in_a_nested_field_still_trips_the_integri
     fake_llm.queue_each([_doc(slide)] * 6)
     with pytest.raises(NeedsInput):
         await compose(_item("It is new."), fake_llm, settings)
+
+
+# ------------------------------------------------------------------ hostile input
+
+
+from hypothesis import HealthCheck, given, settings  # noqa: E402
+from hypothesis import strategies as st  # noqa: E402
+
+_JSON = st.recursive(
+    st.none() | st.booleans() | st.integers() | st.floats(allow_nan=True, allow_infinity=True)
+    | st.text(max_size=120),
+    lambda inner: st.lists(inner, max_size=14) | st.dictionaries(st.text(max_size=8), inner, max_size=6),
+    max_leaves=40,
+)
+
+
+@st.composite
+def _hostile(draw):
+    kind = draw(st.sampled_from([*KINDS, "flow"]))
+    fields = [*SLIDE_TYPE_FIELDS[kind], "tone", "repeat", "headline"]
+    slide = {"type": kind, **{f: draw(_JSON) for f in draw(st.lists(st.sampled_from(fields), max_size=7))}}
+    slide.setdefault("headline", "H")
+    if kind == "flow":  # a plain flow's junk is the old code's business; a loop is this one's
+        slide["repeat"] = True
+    return slide
+
+
+@settings(max_examples=400, deadline=None, suppress_health_check=[HealthCheck.too_slow])
+@given(st.lists(_hostile(), max_size=6))
+def test_no_junk_a_model_sends_crashes_the_cleaning_and_what_ships_is_stable(slides):
+    out = normalise_slides([HOOK, *slides, TAIL])
+    again = normalise_slides(copy.deepcopy(out))
+    assert [s["type"] for s in again] == [s["type"] for s in out]
+    for slide in out:
+        json.dumps(slide)  # plain data only: no NaN keys, no objects
+        assert "tone" not in slide
+        if slide["type"] == "step":
+            assert 2 <= slide["step_of"] <= 8 and 1 <= slide["step_no"] <= slide["step_of"]
+        if slide["type"] == "cycle":
+            assert 3 <= len(slide["nodes"]) <= 8
+        if slide["type"] == "flow" and slide.get("repeat"):
+            assert 9 <= len(slide["steps"]) <= 12
+        if slide["type"] in COMPONENT_TYPES:
+            for name, spec in COMPONENT_LIMITS[slide["type"]].items():
+                assert name.endswith("?") or name == "headline" or name in slide
+            assert len(slide["headline"]) <= 45
