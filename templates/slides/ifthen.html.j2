@@ -1,0 +1,4 @@
+<div class="cx">
+  <h2>{{ s.headline }}</h2>
+  <div class="it n{{ s.rules|length }}">{% for r in s.rules %}<div class="it-row"><span class="it-tag">If</span><span class="it-if">{{ r['if'] }}</span><span class="it-tag go">Then</span><span class="it-then">{{ r.then }}</span></div>{% endfor %}</div>
+</div>

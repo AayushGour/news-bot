@@ -1,0 +1,4 @@
+<div class="cx">
+  <h2>{{ s.headline }}</h2>
+  <div class="mf n{{ s.pairs|length }}">{% for p in s.pairs %}<div class="mf-pair"><div class="mf-m"><span class="tag">Myth</span><span class="tx">{{ p.myth }}</span></div><div class="mf-f"><span class="tag">Fact</span><span class="tx">{{ p.fact }}</span></div></div>{% endfor %}</div>
+</div>

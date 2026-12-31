@@ -666,6 +666,90 @@ MUTATIONS: list[Mutation] = [
         "genuine starvation look like an infrastructure failure, the "
         "opposite conflation from the pre-T194 defect but just as false",
     ),
+    # ---- T429: the component slides' score colour and loop geometry ----
+    Mutation(
+        "score-good-boundary", "src/pipeline/components.py",
+        "    if goodness >= GOOD_AT:", "    if goodness > GOOD_AT:",
+        "tests/test_components.py",
+        "T429: exactly 0.75 is good; a strict > turns 75/100 yellow",
+    ),
+    Mutation(
+        "score-fair-boundary", "src/pipeline/components.py",
+        "return TONE_FAIR if goodness >= FAIR_AT else TONE_BAD",
+        "return TONE_FAIR if goodness > FAIR_AT else TONE_BAD",
+        "tests/test_components.py",
+        "T429: exactly 0.50 is fair; a strict > turns 50/100 red",
+    ),
+    Mutation(
+        "score-better-missing", "src/pipeline/components.py",
+        "    if better is None or value is None:", "    if value is None:",
+        "tests/test_components.py",
+        "T429: no known `better` means neutral, never a guessed direction",
+    ),
+    Mutation(
+        "score-word-direction", "src/pipeline/components.py",
+        "level if better == BETTER_HIGHER else LEVEL_HIGH - level]",
+        "level if better == BETTER_LOWER else LEVEL_HIGH - level]",
+        "tests/test_components.py",
+        "T429: a High severity with lower-is-better must be bad, not good (level words are read with `better`)",
+    ),
+    Mutation(
+        "score-percent-max", "src/pipeline/components.py",
+        "PERCENT_MAX = 100", "PERCENT_MAX = 10",
+        "tests/test_components.py",
+        "T429: a % unit implies a max of 100",
+    ),
+    Mutation(
+        "score-value-range", "src/pipeline/components.py",
+        "not 0 <= value <= top", "not 0 <= value < top",
+        "tests/test_components.py",
+        "T429: a value equal to its max is in range (100/100 is good)",
+    ),
+    Mutation(
+        "score-float-noise", "src/pipeline/components.py",
+        "goodness = round(share if better == BETTER_HIGHER else 1 - share, GOODNESS_DIGITS)",
+        "goodness = share if better == BETTER_HIGHER else 1 - share",
+        "tests/test_components.py",
+        "T429: 0.6 of 0.8 is 0.7499999999999999 in floats and must still be good",
+    ),
+    Mutation(
+        "score-critical-fixed", "src/pipeline/components.py",
+        '"critical": TONE_BAD,', '"critical": TONE_GOOD,',
+        "tests/test_components.py",
+        "T429: Critical is always red, whatever `better` says",
+    ),
+    Mutation(
+        "score-none-needs-lower", "src/pipeline/components.py",
+        "(word != LOWER_ONLY_WORD or better == BETTER_LOWER)", "True",
+        "tests/test_components.py",
+        "T429: the word None is a rating only when lower is better",
+    ),
+    Mutation(
+        "score-percent-ignores-max", "src/pipeline/components.py",
+        'top = float(PERCENT_MAX) if reading.get("unit") == PERCENT else _number(reading.get("max"))',
+        'top = _number(reading.get("max")) if reading.get("max") is not None else float(PERCENT_MAX)',
+        "tests/test_components.py",
+        "T429: a % unit means out of 100 whatever max says; no unit and no max is neutral",
+    ),
+    Mutation(
+        "score-colour-from-model", "templates/slides/readout.html.j2",
+        '<div class="ro-panel {{ r.tone }}"', '<div class="ro-panel {{ s.tone or r.tone }}"',
+        "tests/test_components.py",
+        "T429: the colour is the code's; a tone key on the slide must be ignored",
+    ),
+    Mutation(
+        "cycle-label-unescaped", "templates/slides/cycle.html.j2",
+        "text-align:{{ c.box.align }}\">{{ s.nodes[loop.index0].name }}</div>",
+        "text-align:{{ c.box.align }}\">{{ s.nodes[loop.index0].name|safe }}</div>",
+        "tests/test_components.py",
+        "T429: model text in the cycle's name labels is escaped like everything else",
+    ),
+    Mutation(
+        "timeline-text-unescaped", "templates/slides/timeline.html.j2",
+        '<div class="tm-what">{{ e.what }}</div>', '<div class="tm-what">{{ e.what|safe }}</div>',
+        "tests/test_components.py",
+        "T429: component text is autoescaped; no |safe on content",
+    ),
 ]
 
 
