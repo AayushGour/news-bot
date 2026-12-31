@@ -407,6 +407,9 @@ def test_ac6_constants_unchanged():
     # T408: the two new table types sit right after "compare"; nothing else moved.
     types = head["SLIDE_TYPES"]
     types[types.index("compare") + 1:types.index("compare") + 1] = ["matrix", "lists"]
+    # T430: the twelve component types follow the old ones, in the limits table's order.
+    from pipeline.elements import COMPONENT_TYPES
+    types.extend(COMPONENT_TYPES)
     for k, v in head.items():
         assert getattr(compose, k) == v, k
     head = _head_consts("src/pipeline/intake/bot_intake.py",

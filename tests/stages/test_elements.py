@@ -10,7 +10,8 @@ from pipeline.stages import compose
 
 # Schema key order inside a slide arm comes from a set (pre-existing, run-to-run
 # unstable), so schemas are hashed with sort_keys; list order stays significant.
-# Re-pinned deliberately in T408 (matrix + lists arms, facts/compare prompt wording).
+# Re-pinned deliberately in T408 (matrix + lists arms, facts/compare prompt wording) and T430
+# (the component slide types: prompt, both schemas, and a flow's `repeat`).
 # Pinned from the pre-T384b code: field order is part of the prompt/schema bytes.
 _PINNED_SLIDE_TYPE_FIELDS = {
     "hook": ("sub",),
@@ -34,9 +35,9 @@ _PINNED_SLIDE_TYPE_FIELDS = {
 }
 
 _PINNED_HASHES = {
-    "SYSTEM": "c5d915f535e3661620bd54bb268043c550471993549bc2b3a289fd8c4ff5da3f",
-    "SLIDES_SCHEMA": "289265e826563a0bad8a1a8809cb36dfff1a2c5d8bf0d7d3ab053f4e8a7e368f",
-    "SLIDES_SCHEMA_FLAT": "d258fa3f183bd4d3df6d0f644346d70cca5300125d492d13b1b7345e36189b54",
+    "SYSTEM": "13ca3907a611d31352b42f77d43eb23683b60c6c3c9759b0b22d80694102c5f1",
+    "SLIDES_SCHEMA": "1137ba8d1e12affd42bc8524c1720a551075678322bdbfee0c875abc0ec0734d",
+    "SLIDES_SCHEMA_FLAT": "ebb14984b0400868190f28a0b626b3ca53f1afefd6d29d615be876361d42c75d",
 }
 
 
@@ -45,9 +46,12 @@ def _sha(text: str) -> str:
 
 
 def test_slide_type_fields_equal_today_including_order():
-    assert compose.SLIDE_TYPE_FIELDS == _PINNED_SLIDE_TYPE_FIELDS
+    # T430: a flow may also say it repeats; the component types read the limits table.
+    expected = {**_PINNED_SLIDE_TYPE_FIELDS, "flow": ("steps", "repeat"),
+                **{kind: elements.component_fields(kind) for kind in elements.COMPONENT_LIMITS}}
+    assert compose.SLIDE_TYPE_FIELDS == expected
     for kind, fields in _PINNED_SLIDE_TYPE_FIELDS.items():
-        assert compose.SLIDE_TYPE_FIELDS[kind] == fields  # tuple order, not set
+        assert compose.SLIDE_TYPE_FIELDS[kind][:len(fields)] == fields  # tuple order, not set
 
 
 def test_prompt_and_schemas_byte_identical():
