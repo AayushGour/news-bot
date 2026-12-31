@@ -307,7 +307,7 @@ def _leaves(value: Any, skip: frozenset) -> list[str]:
 
 
 #: Keys that are drawing instructions, not facts.
-_NOT_FACTS = frozenset({"type", "headline", "step_no", "step_of", "key", "repeat", "tone", "prev", "next", "better"})
+_NOT_FACTS = frozenset({"type", "headline", "step_no", "step_of", "key", "repeat", "tone", "prev", "next"})
 PARTIAL = " (partial)"
 #: A `point` holds this many lines, a `lists` slide this many in all (MAX_BODY_ITEMS: 5 a side).
 POINT_LINES, LISTS_LINES = 4, 10

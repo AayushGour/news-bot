@@ -1082,12 +1082,6 @@ MUTATIONS: list[Mutation] = [
         "T430 B10: a howto's needs are one line",
     ),
     Mutation(
-        "t430-plain-no-direction", "src/pipeline/component_clean.py",
-        '"tone", "prev", "next", "better"})', '"tone", "prev", "next"})',
-        "tests/test_t430_review.py",
-        "T430 B10: a plain reading carries no direction",
-    ),
-    Mutation(
         "t430-plain-groups-not-cuts", "src/pipeline/component_clean.py",
         "per = -(-len(lines) // POINT_LINES)", "per = len(lines)",
         "tests/test_t430_review.py",
