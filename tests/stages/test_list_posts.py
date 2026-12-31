@@ -99,6 +99,8 @@ def _lines(line, n=4, u="https://x.example/{i}"):
     (_lines("- Tool {i} does one job: {u}", MIN_LIST_ITEMS - 1), False),
     (_lines("- {u}"), False),                                   # only the pages describe these
     (_lines("- Site: {u}"), False),                             # a footer
+    (_lines("- Read this now: {u}"), False),                    # three words say little
+    ("- One tool does one job: https://a.example https://b.example https://c.example", False),
     (_lines("- Read more about it: {u}", u="https://x.example/a"), False),   # one link repeated
     (_lines("Tool {i} does one job: {u}"), False),              # no bullets
     (_lines("**Tool {i} does** one job: {u}"), False),          # bold is not a bullet
