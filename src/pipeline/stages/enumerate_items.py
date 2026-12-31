@@ -658,9 +658,20 @@ async def _search_items(
     return notes, confidence
 
 
-#: A bulleted or numbered line holding a link: one item of the post's own list.
-_LINKED_ITEM = re.compile(
-    r"^\W*(?:[\u2022\u25aa\u25e6\u2023\u00b7*\u2013-]|\d{1,2}[.)]).*https?://", re.M)
+_BULLET = re.compile(r"[^\w\n]*?(?:[\u2022\u25aa\u25e6\u2023\u00b7\u2013-]|\*\s|\d{1,2}[.)])")
+
+
+def _holds_its_own_list(text: str) -> bool:
+    """Does the post describe enough linked items itself, one bullet or number each?
+
+    Only described ones count: "- Site: <link>" in a footer is no item, and bare links
+    need their pages to say what they are.
+    """
+    links: set[str] = set()
+    for line in text.split("\n"):
+        if _BULLET.match(line) and len(re.findall(r"\w+", _LINK.sub(" ", line))) >= 4:
+            links.update(list(_links_in(line))[:1])
+    return len(links) >= MIN_LIST_ITEMS
 
 
 async def _listed_in_source(item: Item, plan: dict, llm, http, settings) -> list[dict]:
@@ -674,7 +685,7 @@ async def _listed_in_source(item: Item, plan: dict, llm, http, settings) -> list
         return []
     pages = [p for p in ((item.extracted or {}).get("url_texts") or [])
              if p.get("text") and p.get("url")][:MAX_SOURCES - 1]
-    if len(_LINKED_ITEM.findall(item.raw_text or "")) >= MIN_LIST_ITEMS:
+    if _holds_its_own_list(item.raw_text or ""):
         pages = []  # each page is about one item, and its parts were read as items (2006)
     sources = [
         {"url": "", "title": "The post", "text": (item.raw_text or "").strip(),
