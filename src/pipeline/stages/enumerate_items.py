@@ -19,7 +19,7 @@ import unicodedata
 from urllib.parse import urlparse
 
 from ..conversation import NeedsInput
-from ..coverage import unaddressed
+from ..coverage import story_headline, unaddressed
 from ..deck_shape import MAX_LIST_ITEMS, MIN_LIST_ITEMS
 from ..errors import Retryforever, Terminal
 from ..models import Item, Status
@@ -658,6 +658,22 @@ async def _search_items(
     return notes, confidence
 
 
+_BULLET = re.compile(r"[^\w\n]*?(?:[\u2022\u25aa\u25e6\u2023\u00b7\u2013-]|\*\s|\d{1,2}[.)])")
+
+
+def _holds_its_own_list(text: str) -> bool:
+    """Does the post describe enough linked items itself, one bullet or number each?
+
+    Only described ones count: "- Site: <link>" in a footer is no item, and bare links
+    need their pages to say what they are.
+    """
+    links: set[str] = set()
+    for line in text.split("\n"):
+        if _BULLET.match(line) and len(re.findall(r"\w+", _LINK.sub(" ", line))) >= 4:
+            links.update(list(_links_in(line))[:1])
+    return len(links) >= MIN_LIST_ITEMS
+
+
 async def _listed_in_source(item: Item, plan: dict, llm, http, settings) -> list[dict]:
     """The items the post itself names, or the pages it links to list, in their order.
 
@@ -669,6 +685,8 @@ async def _listed_in_source(item: Item, plan: dict, llm, http, settings) -> list
         return []
     pages = [p for p in ((item.extracted or {}).get("url_texts") or [])
              if p.get("text") and p.get("url")][:MAX_SOURCES - 1]
+    if _holds_its_own_list(item.raw_text or ""):
+        pages = []  # each page is about one item, and its parts were read as items (2006)
     sources = [
         {"url": "", "title": "The post", "text": (item.raw_text or "").strip(),
          "score": SOURCE_ITEM_SCORE},
@@ -681,11 +699,17 @@ async def _listed_in_source(item: Item, plan: dict, llm, http, settings) -> list
                                   http, own_links=True)
     if len(notes) < MIN_LIST_ITEMS:
         return []
-    # The number the post states is the list's size. Counting is trusted only when
-    # nothing was cut: a page is read to SOURCE_PAGE_CHARS and extraction stops at the cap.
+    # The list's size is the number in the post's own headline ("The 18 top startups"). The
+    # classifier's count alone is not it: that is 8 when it saw none, and "8." is in every
+    # numbered list. A request's number is what was asked for, not what the source holds.
+    # Counting is trusted only when nothing was cut: a page is read to SOURCE_PAGE_CHARS and
+    # extraction stops at the cap.
+    stated = plan["asked"] if item.source != "dm" and plan["asked"] >= len(notes) and re.search(
+        rf"(?<![\d.,$€£]){plan['asked']}(?![\d.,]*\d|\w|%)",
+        story_headline(item.raw_text) or "") else 0
     complete = len(notes) < MAX_SOURCE_THINGS and all(
         len(str(p["text"])) <= SOURCE_PAGE_CHARS for p in pages)
-    total = plan["asked"] if plan["count_stated"] else len(notes) if complete else 0
+    total = stated or (len(notes) if complete else 0)
     if total > wanted:
         for note in notes:
             note["total"] = total

@@ -7,6 +7,8 @@ closing slides while the cover still said eight; a deck with no items was
 published; a links slide repeated one URL. All text and names below are invented.
 """
 
+import time
+
 import pytest
 
 from pipeline.conversation import NeedsInput
@@ -14,7 +16,7 @@ from pipeline.deck_shape import MAX_LIST_ITEMS, MAX_SLIDES, MIN_LIST_ITEMS
 from pipeline.errors import Retryable
 from pipeline.models import Item, Status
 from pipeline.stages.compose import compose, normalise_slides
-from pipeline.stages.enumerate_items import MAX_ITEMS, enumerate_items
+from pipeline.stages.enumerate_items import MAX_ITEMS, _holds_its_own_list, enumerate_items
 
 # ---------------------------------------------------------------- enumerate
 
@@ -68,6 +70,64 @@ async def test_a_post_that_links_its_items_is_built_from_them_not_searched(
     assert not [c for c in fake_http.calls if c.params], "must not search"
     assert fake_llm.calls[1].role == "good"
     assert _gh("bravo") in fake_llm.calls[1].user, "the post's own links are shown"
+
+
+@pytest.mark.parametrize("line", [
+    "\u2022 [{n}]({u}) \u2014 does one job", "1. [{n}]({u}): does one job",
+    "**2. **[**{n} does one job**]({u})", "  * {n} does one job {u}"])
+async def test_a_posts_own_linked_list_is_not_read_together_with_its_pages(
+        fake_llm, fake_http, settings, line):
+    """Item 2006: the parts of the first tool's page were read as the list's items."""
+    post = "Four tools worth trying:\n" + "\n".join(line.format(n=n, u=_gh(n)) for n in TOOLS)
+    fake_llm.queue(_plan())
+    fake_llm.queue(_things(*[(n.title(), _gh(n)) for n in TOOLS]))
+
+    out = await enumerate_items(_item(post, pages=_pages()), fake_llm, fake_http, settings)
+
+    assert [n["name"] for n in out["research"]] == TOOLS
+    shown = fake_llm.calls[1].user
+    assert _gh("delta") in shown
+    assert "is a small tool for one job" not in shown, "a page's own parts are not items"
+
+
+def _lines(line, n=4, u="https://x.example/{i}"):
+    return "\n".join(line.format(i=i, u=u.format(i=i)) for i in range(n))
+
+
+@pytest.mark.parametrize("text,own", [
+    (_lines("- Tool {i} does one job: {u}", MIN_LIST_ITEMS), True),
+    (_lines("- Tool {i} does one job: {u}", MIN_LIST_ITEMS - 1), False),
+    (_lines("- {u}"), False),                                   # only the pages describe these
+    (_lines("- Site: {u}"), False),                             # a footer
+    (_lines("- Read this now: {u}"), False),                    # three words say little
+    ("- One tool does one job: https://a.example https://b.example https://c.example", False),
+    (_lines("- Read more about it: {u}", u="https://x.example/a"), False),   # one link repeated
+    (_lines("Tool {i} does one job: {u}"), False),              # no bullets
+    (_lines("**Tool {i} does** one job: {u}"), False),          # bold is not a bullet
+])
+def test_what_counts_as_a_posts_own_list(text, own):
+    assert _holds_its_own_list(text) is own
+
+
+@pytest.mark.parametrize("text", [
+    "\n" * 5000 + "\u2022" * 5000, "\n" * 5000 + "-" * 5000, "- " * 5000, ".\n" * 5000,
+    "- " + "[(" * 5000, "- " + "https://" * 1300, "- " + "a." * 5000])
+def test_a_hostile_post_cannot_stall_the_list_check(text):
+    start = time.perf_counter()
+    _holds_its_own_list(text)
+    assert time.perf_counter() - start < 1
+
+
+async def test_two_linked_lines_do_not_hide_the_article_that_holds_the_list(
+        fake_llm, fake_http, settings):
+    article = "https://news.example/best-tools"
+    fake_llm.queue(_plan())
+    fake_llm.queue({"things": [
+        {"name": n.title(), "detail": "d", "source": "2", "url": ""} for n in TOOLS]})
+    post = f"The best small tools of the year, tested by us:\n- [The list]({article})\n- [Archive](https://news.example/old)"
+    await enumerate_items(_item(post, pages=[(article, "1. Alpha 2. Bravo 3. Charlie")]),
+                          fake_llm, fake_http, settings)
+    assert "2. Bravo" in fake_llm.calls[-1].user
 
 
 async def test_the_list_can_live_in_a_linked_article(fake_llm, fake_http, settings):
@@ -763,3 +823,88 @@ async def test_two_pages_holding_three_or_more_things_are_enough(fake_llm, fake_
     out = await enumerate_items(_item("dev tools worth using", pages=[]),
                                 fake_llm, fake_http, settings)
     assert len(out["research"]) == MIN_LIST_ITEMS
+
+
+async def test_a_name_that_is_nearly_right_never_takes_another_items_name(fake_llm, settings):
+    """One article lists them all, so they share its url and it cannot tell them apart."""
+    page = "https://news.example/best"
+    names = ["Mint", "Coral", "Reed", "Slate"]
+    notes = [{**n, "claim": x, "name": x, "url": page}
+             for x, n in zip(names, _web_notes(4, page, [page]), strict=True)]
+    deck = _deck(4, hook="4 startups")
+    for slide, x in zip([s for s in deck["slides"] if s["type"] == "repo"], names, strict=True):
+        slide.update(name=f"{x} AI", url=page)
+    fake_llm.queue(deck)
+    out = await compose(_list_item(4, research=notes), fake_llm, settings)
+    assert [s["name"] for s in out["slides"] if s["type"] == "repo"] == [f"{x} AI" for x in names]
+
+
+async def test_a_card_keeps_its_name_when_the_note_has_none(fake_llm, settings):
+    notes = [{k: v for k, v in n.items() if k != "name"} for n in _notes(3)]
+    deck = _deck(3, hook="3 tools")
+    for slide, n in zip([s for s in deck["slides"] if s["type"] == "repo"], notes, strict=True):
+        slide["url"] = n["url"]
+    fake_llm.queue(deck)
+    out = await compose(_list_item(3, research=notes), fake_llm, settings)
+    cards = [s for s in out["slides"] if s["type"] == "repo"]
+    assert len(cards) == 3 and all(s.get("name") for s in cards)
+
+
+@pytest.mark.parametrize("text, count, found, total", [
+    ("Free tools that 3 developers shared this week", 8, 4, None),   # 8 is the classifier's default
+    ("The 18 top startups of the year", 18, 9, 18),
+    ("The 18 top startups of the year", 8, 9, 9),                    # wrong count: what was read
+    ("Tools with 3,600 users and version 1.8", 8, 4, None),
+    ("Tools with 1.8 million users", 8, 4, None),
+    ("Tools that run on 8GB laptops", 8, 4, None),
+    ("Tools for under $8", 8, 4, None),
+    ("The 9 best tools of the year", 9, 12, 12),
+    ("Predictions for next year\n" + "\n".join(f"{i}. Thing {i}" for i in range(1, 13)), 8, 12, 12),
+])
+async def test_a_total_is_the_number_in_the_posts_headline(
+        fake_llm, fake_http, settings, text, count, found, total):
+    page = "https://news.example/best"
+    fake_llm.queue(_plan(count=count, catalogue="web"))
+    fake_llm.queue(_things(*[(f"Thing {i}", "") for i in range(found)]))
+    out = await enumerate_items(_item(f"{text}, and why they are worth your time {page}",
+                                      pages=[(page, "short")]), fake_llm, fake_http, settings)
+    assert _total_of(out) == {total}
+
+
+async def test_a_rewrite_that_loses_items_does_not_replace_the_deck(fake_llm, settings):
+    fake_llm.queue(_deck(6, hook="10 tools"))
+    fake_llm.queue(_deck(4, hook="4 tools"))
+    out = await compose(_list_item(6), fake_llm, settings)
+    assert len([s for s in out["slides"] if s["type"] == "repo"]) == 6
+
+
+async def test_a_request_for_five_shows_five_and_claims_no_total_for_the_source(
+        fake_llm, fake_http, settings):
+    page = "https://news.example/best"
+    fake_llm.queue(_plan(count=5, catalogue="web"))
+    fake_llm.queue(_things(*[(f"Thing {i}", "") for i in range(12)]))
+    out = await enumerate_items(_item(f"Give me five tools from this article {page}", source="dm",
+                                      pages=[(page, "short")]), fake_llm, fake_http, settings)
+    assert len(out["research"]) == 5 and _total_of(out) == {12}, "five shown, of the twelve read"
+
+
+async def test_an_intro_slide_does_not_spoil_a_correct_cover(fake_llm, settings):
+    deck = _deck(5, hook="5 tools")
+    deck["slides"].insert(1, {"type": "point", "headline": "Why these", "bullets": ["a", "b"]})
+    fake_llm.queue(deck)
+    out = await compose(_list_item(5), fake_llm, settings)
+    assert len(fake_llm.calls) == 1 and out["slides"][0]["headline"] == "5 tools"
+
+
+async def test_a_card_whose_name_is_off_keeps_a_link_from_the_list_only(fake_llm, settings):
+    page = "https://news.example/best"
+    notes = [{**n, "url": page} for n in _web_notes(4, page, [page])]
+    deck = _deck(4, hook="4 startups")
+    cards = [s for s in deck["slides"] if s["type"] == "repo"]
+    for i, slide in enumerate(cards):
+        slide.update(name=f"Near miss {i}", url=page if i else "https://evil.example/x", stars=42000)
+    fake_llm.queue(deck)
+    out = await compose(_list_item(4, research=notes), fake_llm, settings)
+    urls = [s.get("url") for s in out["slides"] if s["type"] == "repo"]
+    assert urls == [None, page, page, page]
+    assert not any(s.get("stars") for s in out["slides"])

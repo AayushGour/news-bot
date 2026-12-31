@@ -14,6 +14,7 @@ from typing import Any, Awaitable, Callable
 
 from .conversation import NeedsInput, ask
 from .db import Database
+from .deck_shape import overflow_note
 from .errors import Recompose, Retryable, Retryforever, Terminal
 from .models import WORKER_HALTS, Item, Status
 from .slide_trim import TRIMMED_KEY, trim_slide
@@ -194,8 +195,7 @@ class Worker:
                 return
             await self.db.transition(
                 item.id, Status.SYNTHESIZED,
-                {"regen_note": f"Slide {exc.slide_index + 1} did not fit: {exc.reason}. "
-                               f"Shorten it."},
+                {"regen_note": overflow_note(exc.slide_index, exc.reason)},
                 detail=str(exc),
             )
 

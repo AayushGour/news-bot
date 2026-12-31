@@ -32,6 +32,7 @@ from ..conversation import NeedsInput
 from ..elements import BG_KEY, ELEMENTS, IMAGE_MODES, MIN_ITEMS, PRESETS
 from ..deck_shape import (  # noqa: F401  (re-exported)
     CLOSING_TYPES, MAX_LIST_ITEMS, MAX_SLIDES, MIN_LIST_ITEMS, MIN_SLIDES, SLIDE_TYPES,
+    is_overflow_note,
 )
 from ..rich_text import (
     BODY_MAX_CHARS,
@@ -47,7 +48,7 @@ from ..coverage import OFF_STORY_KEY, missing_topics, post_text, story_of, unadd
 from ..integrity import (
     HEADLINE_COUNT_RE, check_deck, headline_counts, internal_mentions, source_mentions,
 )
-from ..errors import Retryable
+from ..errors import Retryable, Retryforever
 from ..models import Item, Status
 from .. import series
 from ..slide_trim import ELLIPSIS
@@ -949,7 +950,13 @@ async def compose(item: Item, llm, settings=None) -> dict:
     # A channel post has no clauses (research.py), so its own headline is the one ask: the
     # deck must be about the story it was made from (items 1974, 1959).
     asks = item.clauses or ([story] if story else [])
-    missing = await unaddressed(llm, asks, _deck_text(slides))
+    # The story is untrusted and can be long: fenced, and named back by its id.
+    fence = None if item.clauses else secrets.token_hex(8)
+
+    async def judge(slides: list[dict]) -> list[str]:
+        return await unaddressed(llm, asks, _deck_text(slides), nonce=fence)
+
+    missing = await judge(slides)
     story_miss = bool(missing) and bool(story) and not item.clauses
     # The same one rewrite also removes our own vocabulary ("the post says", "research
     # notes") from what readers see; there is no second rewrite for it.
@@ -963,6 +970,8 @@ async def compose(item: Item, llm, settings=None) -> dict:
             again = await llm.good(
                 SYSTEM, "\n\n".join(retry), **_deck_schemas(), temperature=0.6,
             )
+        except Retryforever:  # an outage says nothing about the deck: the item waits
+            raise
         except Retryable as exc:  # keep the first deck, as the video path does
             log.warning("item %s: the rewrite failed (%s); keeping the first deck", item.id, exc)
         else:
@@ -973,7 +982,7 @@ async def compose(item: Item, llm, settings=None) -> dict:
     if item.intent in ("video", "list"):
         def faults(slides: list[dict], doc: dict) -> list[str]:
             if item.intent == "list":
-                return _cover_count_faults(slides, _source_total(item))
+                return _cover_count_faults(slides, _source_total(item), len(deck_notes(item)))
             # A regenerated deck may lack a topic because the operator asked for that.
             lost = [] if item.slides else missing_topics(topics, _all_text(slides, {}))
             return [
@@ -992,7 +1001,10 @@ async def compose(item: Item, llm, settings=None) -> dict:
             )
             redone = normalise_slides(again.get("slides") or [], images)
             left = faults(redone, again)
-            if len(left) <= len(wrong) and len(redone) >= MIN_SLIDES:
+            # A rewrite that fixes the cover by losing items is worse than the wrong cover.
+            kept = item.intent != "list" or len(list_items(redone)) >= min(
+                len(list_items(slides)), MAX_LIST_ITEMS)
+            if kept and len(left) <= len(wrong) and len(redone) >= MIN_SLIDES:
                 slides, doc, wrong = redone, again, left
             if wrong:
                 log.warning("item %s: still wrong after a rewrite:\n%s", item.id, "\n".join(wrong))
@@ -1009,7 +1021,7 @@ async def compose(item: Item, llm, settings=None) -> dict:
             + "\n".join(f"  - {p}" for p in problems)
             + "\n\nRebuild it around what the notes actually say. State any "
               "gap in one line at most, and never as a finding."
-            + _carried_notes(missing, story_miss, leaked_now)
+            + _carried_notes(story_miss, leaked_now)
             + override
         ]
         doc = await llm.good(
@@ -1030,7 +1042,9 @@ async def compose(item: Item, llm, settings=None) -> dict:
 
     # The deck that ships is the one judged: a first deck kept after a failed rewrite is
     # off-story as it stands. Marked in the preview, never parked, never rewritten again.
-    off_story = story_miss and (not redone or bool(await unaddressed(llm, asks, _deck_text(slides))))
+    off_story = story_miss and (not redone or bool(await judge(slides)))
+    if is_overflow_note(item.regen_note):  # the same deck, shortened: what was marked stays marked
+        off_story = bool((item.integrity or {}).get(OFF_STORY_KEY))
 
     if item.intent == "list":
         slides = _restore_repo_facts(slides, deck_notes(item))
@@ -2063,9 +2077,12 @@ def _note_for(slide: dict, notes: list[dict]) -> dict | None:
     if len(same) > 1:  # same-named repositories keep their own facts
         same = [n for n in same
                 if str(n.get("owner", "")).lower() == str(slide.get("owner", "")).lower()]
+    if same:
+        return same[0]
     url = str(slide.get("url", "")).rstrip("/").lower()
-    return same[0] if same else next(
-        (n for n in notes if url and str(n.get("url", "")).rstrip("/").lower() == url), None)
+    linked = [n for n in notes if url and str(n.get("url", "")).rstrip("/").lower() == url]
+    # Things listed on one page share its url, which then says nothing about which one this is.
+    return linked[0] if len(linked) == 1 else None
 
 
 def _restore_repo_facts(slides: list[dict], notes: list[dict]) -> list[dict]:
@@ -2089,15 +2106,18 @@ def _restore_repo_facts(slides: list[dict], notes: list[dict]) -> list[dict]:
     since an unverifiable guess must not survive; present — including a real
     `0` — writes it, because `0 not in (None, "")`.
     """
+    known = {str(n["url"]).rstrip("/").lower() for n in notes if n.get("url")}
     for slide in slides:
         if slide.get("type") != "repo":
             continue
         note = _note_for(slide, notes)
+        if not note and str(slide.get("url", "")).rstrip("/").lower() in known:
+            note = {"url": slide["url"]}  # a real page of this list, just not whose
         for field in REPO_FACT_FIELDS:
             value = (note or {}).get(field)
             if value not in (None, ""):
                 slide[field] = value
-            elif note or field != "name":  # an unmatched slide keeps only its own name
+            elif field != "name":  # never the name: a card without one has no title
                 slide.pop(field, None)
         # The prompt asks for a one-line `sub` on every repo slide, and the
         # model sometimes just does not write one — which renders as a name, a
@@ -2149,9 +2169,10 @@ def _revision_notes(missing: list[str], story_miss: bool, leaked: bool) -> str:
     return "REVISION REQUESTED — " + "\n\n".join(asked) if asked else ""
 
 
-def _carried_notes(missing: list[str], story_miss: bool, leaked: bool) -> str:
-    """The same instructions, for the rewrite that follows a failed integrity check."""
-    notes = _revision_notes(missing, story_miss, leaked)
+def _carried_notes(story_miss: bool, leaked: bool) -> str:
+    """The same instructions, for the rewrite that follows a failed integrity check. Not the
+    missed clauses: "a slide of its own" would ask again for the claim just rejected."""
+    notes = _revision_notes([], story_miss, leaked)
     return "\n\n" + notes if notes else ""
 
 
@@ -2279,13 +2300,14 @@ def _source_total(item: Item) -> int:
     return max((int(n.get("total") or 0) for n in deck_notes(item)), default=0)
 
 
-def _cover_count_faults(slides: list[dict], total: int) -> list[str]:
+def _cover_count_faults(slides: list[dict], total: int, found: int) -> list[str]:
     """A cover that counts items, and not the ones the deck holds, is asked for again.
 
     No number is safe to rewrite by pattern ("Windows 11 tools"), so the composer does it.
     """
     cover = str(next((s for s in slides if s.get("type") == "hook"), {}).get("headline", ""))
-    shown = min(len(list_items(slides)), MAX_LIST_ITEMS)
+    # Never more than were found: an intro slide is not an item, and looks like one.
+    shown = min(len(list_items(slides)), MAX_LIST_ITEMS, found)
     if (shown < MIN_LIST_ITEMS or not headline_counts(cover)
             or shown in map(int, re.findall(r"\d+", cover))):
         return []  # too few items is refused later, whatever the cover says
