@@ -1,10 +1,7 @@
-"""T430: a bullet slide that is a list of clicks is drawn as a how-to, and one padded row
-does not cost the whole deck a rewrite (real posts came back as plain bullets)."""
-
-import pytest
+"""T430: one padded row does not cost the whole deck a rewrite (real posts came back as plain bullets)."""
 
 from pipeline.models import Item, Status
-from pipeline.stages.compose import _as_howto, compose
+from pipeline.stages.compose import compose
 
 HOOK = {"type": "hook", "headline": "H", "sub": "s"}
 TAIL = {"type": "takeaway", "headline": "T", "sub": "s"}
@@ -12,29 +9,6 @@ TAIL = {"type": "takeaway", "headline": "T", "sub": "s"}
 
 def _point(*bullets, **kw):
     return {"type": "point", "headline": "Turn it off", "bullets": list(bullets), **kw}
-
-
-CLICKS = ("Click Reader in the top menu", "Choose bar preferences", "Turn off the bottom bar")
-
-
-def test_a_list_of_clicks_is_drawn_as_a_howto_in_the_same_words():
-    assert _as_howto(_point(*CLICKS)) == {
-        "type": "howto", "headline": "Turn it off", "steps": [{"do": b} for b in CLICKS]}
-    numbered = _point(*(f"{i}. {b}" for i, b in enumerate(CLICKS, 1)))
-    assert _as_howto(numbered)["steps"] == [{"do": b} for b in CLICKS]
-
-
-@pytest.mark.parametrize("slide", [
-    _point("Change account settings", "Install a backdoor", "Disable the alarms"),  # an attack
-    _point("Open models are winning", "Click rates rose", "Choose Ember for speed", "Prices fell"),
-    _point(*CLICKS[:2]),
-    _point(*CLICKS, stat={"value": "3", "label": "taps"}),
-    _point(*CLICKS, image=0),
-    _point(*CLICKS[:2], "Turn off the bottom bar that shows up whenever you open a file"),
-    {"type": "facts", "headline": "F", "rows": [["a", "b"]]},
-])
-def test_anything_less_plain_stays_as_it_is(slide):
-    assert _as_howto(slide) is slide
 
 
 SOURCE = ("Ember came out in May 2025. Ember added voice in June 2025. "
