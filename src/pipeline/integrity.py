@@ -29,7 +29,7 @@ import unicodedata
 from difflib import SequenceMatcher
 from typing import NamedTuple
 
-from .components import measure_direction
+from .components import measure_direction, number_text
 from .elements import COMPONENT_LIMITS, MIN_ITEMS, slide_strings
 
 log = logging.getLogger(__name__)
@@ -693,9 +693,9 @@ def slide_backed(slide: dict, material: str) -> bool:
 # ---------------------------------------------------------------- component facts (T430)
 
 #: Which facts of each component type must be traced to the source, as ``field path: check``.
-#: ``*`` is every item of a list. A figure is any number in the text; a date is a ``when``
-#: (figures AND its month/quarter words); a name is a command, product, pick or score word. A
-#: readout's value, maximum, word and direction are judged together (``_reading_faults``).
+#: ``*`` is every item of a list. A figure is any number in the text; a date is a ``when``; a name
+#: is a product, pick or score word; a command must EQUAL a code span or a line of the source. A
+#: readout's value, unit, maximum, word and direction are judged together (``_reading_faults``).
 COMPONENT_CHECKS: dict[str, tuple[tuple[str, str], ...]] = {
     "step": (("instruction", "figures"), ("tip", "figures"), ("cmd", "command"), ("path.*", "name")),
     "howto": (("needs.*", "name"), ("steps.*.do", "figures"), ("steps.*.cmd", "command"),
@@ -711,22 +711,22 @@ COMPONENT_CHECKS: dict[str, tuple[tuple[str, str], ...]] = {
     "qa": (("pairs.*.a", "figures"),),
     "roadmap": (("lanes.*.items.*", "figures"),),
 }
-#: A fact the slide can lose and still be true and drawable (a command, a maximum, a direction,
-#: a score word, who rated it, a chip): removed and logged. Any other unbacked fact sends the
-#: slide back to the model, and a slide still unbacked after that is dropped.
-COMPONENT_DROPPABLE = frozenset({"cmd", "path", "needs", "max", "better", "word", "by"})
+#: A fact the slide can lose and still be true and drawable (a command, a unit, a maximum, a
+#: direction, a score word, who rated it, a chip): removed and logged. Any other unbacked fact
+#: sends the slide back to the model once; after that it is removed too (``strip_all``).
+COMPONENT_DROPPABLE = frozenset({"cmd", "path", "needs", "max", "unit", "better", "word", "by"})
 #: Characters of model-written text a message back to the model may repeat (editorial).
 QUOTED_MAX = 60
-#: Editorial: share of a myth's content words the source must contain.
+#: Editorial: share of a myth's content words the source must contain, in ONE sentence.
 MYTH_OVERLAP = 0.6
-#: A heading line above a sentence is at most this long and does not end like a sentence.
+#: A heading line is at most this long and does not end like a sentence.
 HEADING_MAX = 60
 _STOPWORDS = frozenset(
     "a an and are as at be by can do does for in is it not of on or that the their they this to was were will with you your".split())
-#: Only words that really correct a belief: not "actually", "never" or "isn't".
-_MYTH_CUE = re.compile(
-    r"\b(?:myths?|misconceptions?|false|debunk(?:ed|s)?|contrary to|common belief"
-    r"|(?:people|many|some|most|everyone|you) (?:believe|think|assume)[sd]?)\b", re.I)
+#: The source must call it a myth: these words only, in the myth's sentence, in the heading above
+#: it, or in a next sentence that starts That/This/It.
+_MYTH_CUE = re.compile(r"\b(?:myths?|misconceptions?|debunk(?:ed|s)?|contrary to popular belief)\b", re.I)
+_NEXT_REFERS = re.compile(r"^\s*(?:that|this|it)\b", re.I)
 _BETTER_WORDS = r"(?:better|good|best)"
 _DIRECTION_CUE = {
     "higher": re.compile(rf"\b(?:higher|more|bigger|larger)\b[^.]{{0,20}}\b{_BETTER_WORDS}\b"
@@ -734,141 +734,184 @@ _DIRECTION_CUE = {
     "lower": re.compile(rf"\b(?:lower|less|smaller|fewer)\b[^.]{{0,20}}\b{_BETTER_WORDS}\b"
                         rf"|\b{_BETTER_WORDS}\b[^.]{{0,10}}\blower\b", re.I),
 }
-_MONTHS = ("jan feb mar apr may jun jul aug sep oct nov dec").split()
-_MONTH_NAMES = frozenset(
-    "january february march april may june july august september october november december "
-    "jan feb mar apr jun jul aug sep sept oct nov dec".split())
-_QUARTER = re.compile(r"^q[1-4]$")
-_NAMED_QUARTER = re.compile(r"\b(first|1st|second|2nd|third|3rd|fourth|4th) quarter\b")
-_QUARTER_NO = {"first": 1, "1st": 1, "second": 2, "2nd": 2, "third": 3, "3rd": 3, "fourth": 4, "4th": 4}
+#: Units that are one unit written two ways.
+_UNIT_GROUPS = ({"ms", "millisecond", "milliseconds"}, {"s", "sec", "secs", "second", "seconds"},
+                {"h", "hr", "hrs", "hour", "hours"}, {"min", "mins", "minute", "minutes"},
+                {"gb", "gigabyte", "gigabytes"}, {"mb", "megabyte", "megabytes"}, {"usd", "dollar", "dollars"})
+
+# Dates, in the source and on the slide, are read to one form (year, month, day) and compared.
+_MONTH = (r"(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?"
+          r"|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)")
+_MONTHS = "jan feb mar apr may jun jul aug sep oct nov dec".split()
+_DAY = r"(\d{1,2})(?:st|nd|rd|th)?"
 _ISO_DATE = re.compile(r"\b(\d{4})-(\d{1,2})-(\d{1,2})\b")
 _SLASH_DATE = re.compile(r"\b(\d{1,2})[/.](\d{1,2})[/.](\d{4})\b")
-_SHORT_YEAR = re.compile(r"['\u2019](\d\d)\b")
+_NAMED_DATE = re.compile(
+    rf"(?:\b{_DAY}(?: of)?\s+)?\b{_MONTH}\b\.?(?:\s+{_DAY}\b)?(?:,?\s+['’]?(\d{{4}}|\d\d)\b)?", re.I)
+_QUARTER = re.compile(r"\bq([1-4])\b")
+_NAMED_QUARTER = re.compile(r"\b(first|1st|second|2nd|third|3rd|fourth|4th) quarter\b")
+_QUARTER_NO = {"first": 1, "1st": 1, "second": 2, "2nd": 2, "third": 3, "3rd": 3, "fourth": 4, "4th": 4}
+
+
+def quoted(text) -> str:
+    """Model-written text repeated in a message to the model: bounded, one line, quoted."""
+    return repr(str(text)[:QUOTED_MAX])
+
+
+def _year(text: str | None) -> int | None:
+    return None if not text else int(text) + (2000 if len(text) == 2 else 0)
+
+
+def _scan_dates(text: str) -> tuple[list[list[tuple]], str]:
+    """The dates in ``text``, each as its readings ``(year|None, month, day|None)`` (12/03/2026 is
+    read both ways), and ``text`` without them. March 5th, 5 March, "the 5th of March" and
+    2026-03-05 are one date; "March '26" is March 2026."""
+    found: list[list[tuple]] = []
+
+    def numeric(match, order):
+        a, b, c = match.groups()
+        year, pairs = (int(a), [(b, c)]) if order == "iso" else (int(c), [(a, b), (b, a)])
+        found.append([(year, int(m) - 1, int(d)) for m, d in pairs if 1 <= int(m) <= 12 and 1 <= int(d) <= 31])
+        return " "
+
+    text = _ISO_DATE.sub(lambda m: numeric(m, "iso"), text)
+    text = _SLASH_DATE.sub(lambda m: numeric(m, "slash"), text)
+
+    def named(match):
+        before, month, after, year = match.groups()
+        day = before or after
+        found.append([(_year(year), _MONTHS.index(month[:3].lower()), int(day) if day else None)])
+        return " "
+
+    text = _NAMED_DATE.sub(named, text)
+    return [f for f in found if f], text
+
+
+def _same_date(slide: tuple, source: tuple) -> bool:
+    (y, m, d), (sy, sm, sd) = slide, source
+    return m == sm and (d is None or d == sd) and (y is None or y == sy)
+
+
+def _quarters(norm: str) -> frozenset:
+    """"third quarter" and "Q3" are the same quarter."""
+    return frozenset(int(q) for q in _QUARTER.findall(_NAMED_QUARTER.sub(
+        lambda m: f"q{_QUARTER_NO[m.group(1)]}", norm)))
 
 
 class _Sentence(NamedTuple):
     text: str
     numbers: frozenset  # its figures, typed
     words: frozenset
-    heading: str  # the short line above it, if the line above reads as a heading
+    heading: str  # the last heading line above it
 
 
 class _Facts(NamedTuple):
-    """The source, read once: its figures, its lines (a command ends at a line end), its
-    sentences, and its words and dates."""
+    """The source, read once: its figures, its commands (code spans and whole lines), its
+    sentences, its words, its dates and its quarters."""
 
     numbers: set
-    lines: list
+    commands: frozenset
     sentences: list
     padded: str
     words: frozenset
-    dates: frozenset  # its month names (by their first three letters, so "Mar" is "March") and quarters
+    dates: list
+    quarters: frozenset
 
 
-def _quarters(norm: str) -> str:
-    """"third quarter" is "q3": the same quarter, however it is written."""
-    return _NAMED_QUARTER.sub(lambda m: f"q{_QUARTER_NO[m.group(1)]}", norm)
+def _command_forms(material: str) -> frozenset:
+    """Every text a source offers as a command: an inline code span, a line of a fenced block, or a
+    whole line (a list marker or a "$ " prompt aside). A command is backed only if it EQUALS one,
+    so `a && b` backs "a && b" and neither "a" nor "b"."""
+    def norm(text: str) -> str:
+        return re.sub(r"^(?:[$>#]|[-*]|\d+[.)])\s+", "", " ".join(text.split()))
 
-
-def _date_words(words) -> frozenset:
-    return frozenset(w[:3] if w in _MONTH_NAMES else w for w in words if w in _MONTH_NAMES or _QUARTER.match(w))
+    forms = {norm(m) for m in re.findall(r"`+([^`\n]+?)`+", material or "")}
+    forms |= {norm(line) for line in (material or "").splitlines()}
+    return frozenset(f for f in forms if f and not f.endswith("\\"))
 
 
 def _facts(material: str) -> _Facts:
-    lines = [re.sub(r"\s+", " ", line).strip() for line in (material or "").splitlines()]
-    sentences, above = [], ""
-    for line in lines:
+    sentences, heading = [], ""
+    for line in (re.sub(r"\s+", " ", raw).strip() for raw in (material or "").splitlines()):
         if not line:
             continue
-        heading = above if above and len(above) <= HEADING_MAX and not above.endswith((".", "!", "?")) else ""
+        if len(line) <= HEADING_MAX and (line.startswith("#") or not line.endswith((".", "!", "?", ":"))):
+            heading = line
+            continue
         for text in re.split(r"(?<=[.!?])\s+", line):
             sentences.append(_Sentence(text, frozenset(typed_numbers_in(text)),
                                        frozenset(_norm_text(text).split()), heading))
-        above = line
-    norm = _quarters(_norm_text(material))
-    return _Facts(typed_numbers_in(material), [line for line in lines if line], sentences, f" {norm} ",
-                  frozenset(norm.split()), _date_words(norm.split()))
-
-
-def _q(text) -> str:
-    """Model-written text repeated in a message to the model: bounded, one line, quoted."""
-    return repr(str(text)[:QUOTED_MAX])
+    norm = _norm_text(material)
+    return _Facts(typed_numbers_in(material), _command_forms(material), sentences, f" {norm} ",
+                  frozenset(norm.split()), _scan_dates(material or "")[0], _quarters(norm))
 
 
 def _unbacked(text: str, numbers) -> list[str]:
     """The figures in ``text`` no number in ``numbers`` backs. A number WORD ("one", "no one",
     "two-factor") is prose, not a figure."""
-    return sorted(f"{v:g}" for v, c in typed_numbers_in(text)
+    return sorted(number_text(v) for v, c in typed_numbers_in(text)
                   if c not in ("word", "raw_mag") and not _token_backed(v, c, numbers))
 
 
-def _numeric_date_faults(text: str, facts: _Facts) -> str | None:
-    """Fault for a date written in digits (2026-03-12, 12/03/2026), None when backed or not one."""
-    readings = [(int(y), int(m), int(d)) for y, m, d in _ISO_DATE.findall(text)]
-    for a, b, y in _SLASH_DATE.findall(text):  # day first or month first: either reading may match
-        readings += [(int(y), int(m), int(d)) for m, d in ((a, b), (b, a)) if 1 <= int(m) <= 12]
-    if not readings:
-        return None
-    if any(text in line for line in facts.lines):
-        return None
-    for year, month, day in readings:
-        if (1 <= month <= 12 and 1 <= day <= 31 and any((float(year), c) in facts.numbers for c in ("num",))
-                and _MONTHS[month - 1] in facts.dates and any((float(day), c) in facts.numbers for c in ("num",))):
-            return None
-    return f"the date {_q(text)} is not in the source"
-
-
 def _date_fault(text: str, facts: _Facts) -> str | None:
-    if (fault := _numeric_date_faults(text, facts)) is not None or (
-            _ISO_DATE.search(text) or _SLASH_DATE.search(text)):
-        return fault
-    text = _SHORT_YEAR.sub(r"20\1", text)
-    if bad := _unbacked(text, facts.numbers):
-        return f"figure(s) {', '.join(bad)} are not in the source"
-    missing = _date_words(_quarters(_norm_text(text)).split()) - facts.dates
-    return f"{', '.join(sorted(missing))} is not in the source" if missing else None
+    dates, rest = _scan_dates(text)
+    for readings in dates:
+        if not any(_same_date(r, s) for r in readings for known in facts.dates for s in known):
+            return f"the date in {quoted(text)} is not in the source"
+    if (missing := _quarters(_norm_text(text)) - facts.quarters):
+        return f"quarter(s) {sorted(missing)} are not in the source"
+    bad = _unbacked(rest, facts.numbers)
+    return f"figure(s) {', '.join(bad)} are not in the source" if bad else None
 
 
 def _command_fault(text: str, facts: _Facts) -> str | None:
-    """A command is backed only as a WHOLE command on a line of the source: after a space, a quote,
-    a backtick, "(" or the line start, and before a quote, a backtick, ")", sentence punctuation
-    or the line end. Not inside a longer word ("digital" for git), not a longer argument
-    ("ember==2.0.1", "/tmp/x") and not a prefix of a longer command line: a cut command is
-    dangerous."""
-    command = re.sub(r"^[$>#]\s*", "", re.sub(r"\s+", " ", text.strip().strip("`").strip()))
-    if not command:
+    """A command must EQUAL a code span, a fenced line or a whole line of the source (and never end
+    in a backslash): no prose matching, since a cut command is dangerous."""
+    command = re.sub(r"^[$>#]\s+", "", " ".join(text.strip().strip("`").split()))
+    if command and command in facts.commands and not command.endswith("\\"):
         return None
-    whole = re.compile(r"(?<![^\s\"'`(])" + re.escape(command) + r"(?=\s*$|[\"'`)]|[.,;:!?](?:\s|$))")
-    if any(whole.search(line) for line in facts.lines):
-        return None
-    return f"command {_q(text)} is not in the source as a whole command"
+    return f"command {quoted(text)} is not in the source as a whole code span or line"
 
 
 def _name_fault(text: str, facts: _Facts) -> str | None:
     clipped = text.endswith("…")  # a name cut at its cap is checked by its start
     norm = _norm_text(text[:-1] if clipped else text)
     if norm and (f" {norm}" if clipped else f" {norm} ") not in facts.padded:
-        return f"{_q(text)} is not in the source"
+        return f"{quoted(text)} is not in the source"
     return None
 
 
 def _myth_fault(text: str, facts: _Facts) -> str | None:
-    """The source must say the myth (most of its words in ONE sentence) and correct it: a real
-    correction word in that sentence, the next one, or a short heading above it."""
+    """The source must say the myth (most of its words in ONE sentence) and call it a myth: a cue
+    word in that sentence, in the heading above it, or in a next sentence starting That/This/It."""
     words = {w for w in _norm_text(text).split() if w not in _STOPWORDS and len(w) > 2}
     for i, sentence in enumerate(facts.sentences):
         if words and len(words & sentence.words) / len(words) >= MYTH_OVERLAP:
             after = facts.sentences[i + 1].text if i + 1 < len(facts.sentences) else ""
-            if any(_MYTH_CUE.search(t) for t in (sentence.text, after, sentence.heading)):
+            if _MYTH_CUE.search(f"{sentence.text} {sentence.heading}") or (
+                    _NEXT_REFERS.match(after) and _MYTH_CUE.search(after)):
                 return None
-    return f"the source does not state and correct the myth {_q(text)}"
+    return f"the source does not call {quoted(text)} a myth"
+
+
+def _unit_in(unit: str, sentence: _Sentence) -> bool:
+    """Every word of the unit is in the sentence, as written or as an equivalent ("hrs" for "hours")."""
+    return all(any(alt in sentence.words for alt in next((g for g in _UNIT_GROUPS if w in g), {w}))
+               for w in _norm_text(unit).split())
+
+
+def _says_word(sentence: _Sentence, word: str) -> bool:
+    """The sentence says ``word`` and does not deny it ("not good")."""
+    norm = _norm_text(sentence.text)
+    return f" {word} " in f" {norm} " and not re.search(
+        rf"\b(?:not|never|no|\w+n't)\b(?: \w+){{0,2}} {re.escape(word)}\b", norm)
 
 
 def _reading_faults(slide: dict, facts: _Facts) -> list[tuple[tuple, str]]:
-    """A reading's value (with its unit), maximum, word and direction, judged TOGETHER: the
-    value in some sentence, and the maximum and the word in that same sentence. A direction the
-    measure's name already decides is not asked of the source; otherwise a cue ("higher accuracy
-    is better") must be in one sentence that also names the measure."""
+    """A reading's value, unit, maximum, word and direction, judged TOGETHER: the value (as a
+    percentage when the unit is %, also as "85 out of 100") in some sentence, and the unit,
+    maximum and word in that same sentence. A direction the measure's name decides is not asked of
+    the source; otherwise a cue ("higher accuracy is better") must be in a sentence naming the measure."""
     reading = slide.get("reading")
     if not isinstance(reading, dict):
         return []
@@ -878,16 +921,24 @@ def _reading_faults(slide: dict, facts: _Facts) -> list[tuple[tuple, str]]:
     if value is None:
         about = [s for s in facts.sentences if label & s.words]
     else:
-        text = f"{value:g}%" if unit == "%" else f"{value:g}"
-        about = [s for s in facts.sentences
-                 if not _unbacked(text, s.numbers) and (unit in ("", "%") or unit.lower() in s.text.lower())]
+        shown = number_text(value)
+        out_of_100 = re.compile(rf"\b{re.escape(shown)}\s*(?:/|out of)\s*100\b")
+
+        def states(sentence: _Sentence) -> bool:
+            if unit == "%":
+                return not _unbacked(f"{shown}%", sentence.numbers) or bool(out_of_100.search(sentence.text))
+            return not _unbacked(shown, sentence.numbers)
+
+        about = [s for s in facts.sentences if states(s)]
         if not about:
-            faults.append((("reading", "value"), f"{text}{'' if unit in ('', '%') else ' ' + unit} is not stated as such in one sentence"))
-    if reading.get("max") is not None and not any(not _unbacked(f"{reading['max']:g}", s.numbers) for s in about):
+            faults.append((("reading", "value"), f"{shown}{unit if unit == '%' else ''} is not stated as such in one sentence"))
+    if unit not in ("", "%") and about and not any(_unit_in(unit, s) for s in about):
+        faults.append((("reading", "unit"), f"the unit {quoted(unit)} is not in the sentence of the value"))
+    if reading.get("max") is not None and not any(not _unbacked(number_text(reading["max"]), s.numbers) for s in about):
         faults.append((("reading", "max"), "the maximum is not in the sentence of the value"))
     word = _norm_text(str(reading.get("word") or ""))
-    if word and not any(f" {word} " in f" {_norm_text(s.text)} " for s in about):
-        faults.append((("reading", "word"), f"{_q(reading['word'])} is not in the sentence of the value"))
+    if word and not any(_says_word(s, word) for s in about):
+        faults.append((("reading", "word"), f"{quoted(reading['word'])} is not said in the sentence of the value"))
     better = reading.get("better")
     if better in _DIRECTION_CUE and better != measure_direction(reading.get("label")) and not any(
             label & s.words and _DIRECTION_CUE[better].search(s.text) for s in facts.sentences):
@@ -900,7 +951,7 @@ _FAULT = {"date": _date_fault, "command": _command_fault, "name": _name_fault, "
 
 def _fact_fault(check: str, value, facts: _Facts) -> str | None:
     """Why ``value`` is not in the source, or None when it is (or cannot be told)."""
-    text = f"{value:g}" if isinstance(value, float) else str(value)
+    text = number_text(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else str(value)
     if check == "figures":
         bad = _unbacked(text, facts.numbers)
         return f"figure(s) {', '.join(bad)} are not in the source" if bad else None
@@ -941,10 +992,12 @@ def _remove(slide: dict, path: tuple) -> None:
         _remove(slide, path[:-1])
 
 
-def back_components(slides: list[dict], material: str) -> tuple[list[dict], dict[int, list[str]]]:
+def back_components(slides: list[dict], material: str, strip_all: bool = False) -> tuple[list[dict], dict[int, list[str]]]:
     """The deck with every unbacked DROPPABLE component fact removed (logged), and
     ``{id(slide): problems}`` (the slides of the returned deck) for slides still carrying an unbacked
     fact that is not droppable. Keyed by identity: positions change when slides are replaced.
+    ``strip_all`` (the composer has had its one chance) removes those facts too, a whole list
+    item at a time, and reports nothing: what remains is settled as plain text.
 
     Component slides are checked against ``material``; every other slide is returned as it was."""
     facts = _facts(material)
@@ -954,15 +1007,21 @@ def back_components(slides: list[dict], material: str) -> tuple[list[dict], dict
         if not faults:
             out.append(slide)
             continue
-        fixed, problems = copy.deepcopy(slide), []
+        fixed, problems, cuts = copy.deepcopy(slide), [], set()
         for path, reason in sorted(faults, key=lambda f: tuple(str(x).zfill(6) for x in f[0]), reverse=True):
             field = next(x for x in reversed(path) if isinstance(x, str))
             where = ".".join(map(str, path))
-            if field in COMPONENT_DROPPABLE:
-                log.warning("%s slide %s: %s dropped, %s", slide["type"], _q(slide.get("headline")), where, reason)
-                _remove(fixed, path)
+            if field in COMPONENT_DROPPABLE or strip_all:
+                log.warning("%s slide %s: %s removed, %s", slide["type"], quoted(slide.get("headline")), where, reason)
+                ints = [i for i, x in enumerate(path) if isinstance(x, int)]
+                cut = path[: ints[-1] + 1] if strip_all and field not in COMPONENT_DROPPABLE and ints else path
+                if cut[:1] == ("steps",) and slide["type"] == "howto" and len(cut) == 2:
+                    fixed["_lost"] = fixed.get("_lost", 0) + 1  # a procedure that lost a step says so
+                if cut not in cuts:  # two faults in one item remove it once
+                    cuts.add(cut)
+                    _remove(fixed, cut)
             else:
-                problems.append(f"the {slide['type']} slide {_q(slide.get('headline'))} ({where}): {reason}")
+                problems.append(f"the {slide['type']} slide {quoted(slide.get('headline'))} ({where}): {reason}")
         out.append(fixed)
         if problems:
             bad[id(fixed)] = problems

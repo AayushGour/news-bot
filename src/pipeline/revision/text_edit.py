@@ -50,6 +50,7 @@ from ..stages.compose import (
     is_body_cta,
     item_overflow,
     normalise_slides,
+    settle_components,
     slide_schema_for,
 )
 from .model import (
@@ -294,6 +295,10 @@ def _judge_slide(
     if original is not None and slide == _finish(original, original, kind):
         return slide, []  # identical reply: UNCHANGED, before any gate (nothing to blame on it)
 
+    settled, component_problems = settle_components([slide], material)  # the source, then plain text
+    if component_problems:
+        return None, component_problems
+    slide = settled[0] if settled else slide
     new_deck = list(deck)
     if original is None:
         new_deck.insert(index, slide)

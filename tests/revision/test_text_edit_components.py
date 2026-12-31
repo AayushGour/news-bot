@@ -61,7 +61,8 @@ async def test_an_edit_may_not_add_a_command_the_source_does_not_state(fake_llm)
     edited = {**slide, "steps": [{"do": "Install it", "cmd": "sudo rm -rf /"}, *slide["steps"][1:]]}
     fake_llm.queue_each([edited, edited])
     new, out = await te.edit_slide(fake_llm, it, it.slides, _act(), material)
-    assert new is None and out.code is OutcomeCode.REJECTED_INTEGRITY
+    assert new is None  # the invented command is removed as the edit is settled: nothing is left to apply
+    assert out.code in (OutcomeCode.UNCHANGED, OutcomeCode.REJECTED_INTEGRITY)
 
 
 async def test_an_edit_may_not_invent_a_myth(fake_llm):

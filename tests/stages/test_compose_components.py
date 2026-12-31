@@ -167,7 +167,8 @@ def test_a_plain_flow_is_unchanged_by_the_loop_rules():
     {"type": "cycle", "headline": "L", "nodes": [{"name": "a"}, {"name": "b"}]},
 ])
 def test_a_component_that_cannot_be_drawn_is_a_plain_point_with_its_facts(raw):
-    out = _norm(raw)
+    from pipeline.stages.compose import settle_components
+    out, _ = settle_components(_norm(raw), json.dumps(raw))  # the source is asked first, then plain text
     if not out:  # nothing but junk to keep
         assert raw["type"] in ("picks", "qa")
         return
@@ -185,7 +186,7 @@ def test_a_gap_in_a_sequence_is_never_renumbered_away_by_the_cleaning():
 
 
 def test_a_headline_counting_the_picks_is_corrected_when_two_of_them_were_unusable():
-    picks = [{"name": f"Tool {i}", "what": "does a thing"} for i in range(3)] + [None, {"name": "x"}]
+    picks = [{"name": f"Tool {i}", "what": "does a thing"} for i in range(3)] + [None, 7]
     out = _norm({"type": "picks", "headline": "5 tools worth it", "picks": picks})
     assert len(out[0]["picks"]) == 3 and out[0]["headline"] == "3 tools worth it"
 
@@ -284,9 +285,10 @@ async def test_an_invented_figure_is_sent_back_once_and_then_the_slide_is_droppe
     fake_llm.queue_each([_doc(bad, point)] * 5)
     fields = await compose(_item("The price went from $5 to $6 and seats stay the same."), fake_llm, settings)
     assert "changes" not in [s["type"] for s in fields["slides"]]
+    assert "$9" not in " ".join(str(s) for s in fields["slides"])  # a plain slide, without the bad fact at most
     retry = [c for c in fake_llm.calls if "REJECTED" in c.user]
     assert retry and "$9" in retry[0].user or "9" in retry[0].user
-    assert "dropped 1 component slide" in caplog.text
+    assert "removed" in caplog.text  # logged, not silent
 
 
 async def test_a_good_component_ships_and_numbers_the_steps(fake_llm, settings):
@@ -340,8 +342,9 @@ def _hostile(draw):
 @settings(max_examples=400, deadline=None, suppress_health_check=[HealthCheck.too_slow])
 @given(st.lists(_hostile(), max_size=6))
 def test_no_junk_a_model_sends_crashes_the_cleaning_and_what_ships_is_stable(slides):
-    out = normalise_slides([HOOK, *slides, TAIL])
-    again = normalise_slides(copy.deepcopy(out))
+    from pipeline.stages.compose import settle_components
+    out, _ = settle_components(normalise_slides([HOOK, *slides, TAIL]), json.dumps(slides, default=str))
+    again, _ = settle_components(normalise_slides(copy.deepcopy(out)), json.dumps(slides, default=str))
     assert [s["type"] for s in again] == [s["type"] for s in out]
     for slide in out:
         json.dumps(slide)  # plain data only: no NaN keys, no objects
@@ -417,15 +420,17 @@ async def test_a_step_sequence_the_closing_slides_would_cut_is_never_published_t
     assert "step" not in kinds
     overview = next(s for s in fields["slides"] if s["headline"] == "The steps, in short")
     assert "S8" in " ".join([*overview.get("left", []), *overview.get("right", []), *overview.get("bullets", [])])
-    assert any("would be cut" in c.user for c in fake_llm.calls)
+    assert any("would not ship whole" in c.user for c in fake_llm.calls)
 
 
 def test_a_readout_with_too_many_rows_is_asked_about_then_capped():
     rows = [{"k": f"k{i}", "v": "v"} for i in range(6)]
     slide = {**min_slide("readout"), "rows": rows}
     assert list(C._no_room([slide])) == [0]
-    out = normalise_slides([HOOK, slide, TAIL])[1]
-    assert len(out["rows"]) == 4
+    from pipeline.stages.compose import settle_components
+    out = settle_components(normalise_slides([HOOK, slide, TAIL]), json.dumps(slide))[0][1]
+    assert out["type"] == "point" or out["type"] == "lists"  # six rows are not a readout: plain, none lost
+    assert all(f"k{i}: v" in str(out) for i in range(6))
 
 
 def test_a_flow_whose_steps_are_not_a_list_does_not_crash():

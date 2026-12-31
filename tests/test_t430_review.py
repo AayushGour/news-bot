@@ -63,7 +63,7 @@ def test_the_value_and_its_unit_must_be_stated_together():
     assert _paths(_readout(value=41, unit="%"), "Accuracy was 41%.") == []
     assert _paths(_readout(value=41, unit="%"), "Accuracy was 41 points.") == ["reading.value"]
     assert _paths(_readout(value=41, unit="ms"), "Latency was 41 ms.") == []
-    assert _paths(_readout(value=41, unit="ms"), "Accuracy was 41 percent.") == ["reading.value"]
+    assert _paths(_readout(value=41, unit="ms"), "Accuracy was 41 percent.") == ["reading.unit"]  # only the unit is off
 
 
 def test_word_and_max_must_be_in_the_sentence_of_the_value():
@@ -128,7 +128,7 @@ async def test_an_incomplete_sequence_is_sent_back_and_then_shown_as_a_partial_o
     steps = [_step(1, 4), _step(2, 4), _step(4, 4)]  # step 3 is missing
     fake_llm.queue_each([_deck(*steps)] * 6)
     fields = await compose(_item("do it"), fake_llm, settings)
-    assert any("steps" in c.user and "incomplete" in c.user for c in fake_llm.calls)
+    assert any("would not ship whole" in c.user for c in fake_llm.calls)
     assert "step" not in [s["type"] for s in fields["slides"]]
     overview = next(s for s in fields["slides"] if "partial" in s["headline"])
     assert "S4" in " ".join(overview["bullets"])
@@ -141,7 +141,7 @@ async def test_dropping_an_unbacked_slide_is_by_identity_when_an_overview_moves_
     fake_llm.queue_each([_deck(*steps, bad, {"type": "point", "headline": "Keep", "bullets": ["a"]})] * 6)
     fields = await compose(_item("do it. price $5"), fake_llm, settings)
     heads = [s["headline"] for s in fields["slides"]]
-    assert "Price" not in heads and "Keep" in heads and "T" in heads
+    assert "$9" not in str(fields["slides"]) and "Keep" in heads and "T" in heads  # the right slide was cut
 
 
 async def test_a_howto_that_loses_a_step_is_sent_back_once(fake_llm, settings):
@@ -167,10 +167,10 @@ def _howto(cmd):
     ("pip install ember", "To start, run pip install ember and then check", False),
     ("pip install ember", "To start, run `pip install ember` and then check", True),
     ("pip install ember", "run:\n  pip install ember\nthen", True),
-    ("pip install ember", "Run pip install ember.", True),
-    ("pip install ember", '"pip install ember"', True),
+    ("pip install ember", "Run pip install ember.", False),
+    ("pip install ember", '"pip install ember"', False),
     ("git status", "$ git status", True),
-    ("git", "use git, then", True),
+    ("git", "use git, then", False),
 ])
 def test_a_command_is_backed_only_as_a_whole_command(cmd, source, backed):
     assert (_paths(_howto(cmd), source) == []) is backed
@@ -277,7 +277,7 @@ MYTH = {"type": "mythbust", "headline": "M", "pairs": [
 
 
 @pytest.mark.parametrize("source, backed", [
-    ("Cats hate water, people believe. In fact many cats swim.", True),
+    ("Cats hate water, people believe. In fact many cats swim.", False),
     ("A common myth: cats hate water. Many cats swim.", True),
     ("Myths\nCats hate water.", True),
     ("Cats hate water. That is a misconception.", True),

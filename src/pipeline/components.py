@@ -79,7 +79,7 @@ def _number(value: object) -> float | None:
 #: a low character loss is good". Editorial, and deliberately narrow: only a plain name decides
 #: (see ``measure_direction``); anything else is unknown, and a wrong colour is worse than none.
 HIGHER_BETTER = frozenset({
-    "accuracy", "precision", "recall", "success", "uptime", "coverage", "satisfaction", "f1", "pass",
+    "accuracy", "precision", "uptime", "coverage", "satisfaction", "f1", "pass", "success",
 })
 LOWER_BETTER = frozenset({
     "loss", "error", "errors", "failure", "failures", "latency", "delay", "downtime", "vulnerability",
@@ -87,26 +87,26 @@ LOWER_BETTER = frozenset({
 })
 #: A trailing word that only says how the measure is expressed.
 _UNIT_WORDS = frozenset({"rate", "score", "level", "percentage", "percent", "ratio"})
-#: Words that turn a measure into another one ("loss of accuracy", "attack success rate",
-#: "error correction"): a name with any of them is not plain.
-_TWISTS = frozenset({
-    "of", "in", "for", "on", "per", "vs", "to", "after", "before", "without", "with", "and", "or",
-    "attack", "attacks", "jailbreak", "exploit", "fraud", "drop", "drops", "reduction", "reduced",
-    "savings", "correction", "recovery", "free", "fixed", "patched", "improvement", "efficiency",
-    "detection",
+#: The only words allowed before the measure: neutral nouns. Anything else ("loss OF accuracy",
+#: "ATTACK success", "ZERO downtime", "FEWER errors", "product recall") makes the name unknown.
+_ALLOWED = frozenset({
+    "character", "word", "test", "model", "overall", "average", "median", "top", "known", "response",
+    "scan", "sign-in", "benchmark", "task", "token", "question", "answer", "mean", "final", "user",
 })
+#: "success" alone means a measure only as "success", "task success" or "test success".
+_SUCCESS_BEFORE = frozenset({"task", "test"})
 #: The only names that hold two measure words: "error detection accuracy" is about accuracy,
 #: "accuracy loss" about loss.
 _COMPOUNDS = frozenset({("error", "detection", "accuracy"), ("accuracy", "loss")})
-_WORDS = re.compile(r"[a-z0-9]+")
+_WORDS = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 
 
 def measure_direction(label: object) -> str | None:
     """"higher" or "lower" from a measure's name, or None when it is not a plain one.
 
     Trailing rate/score/level are dropped; the LAST word must be a known measure and every
-    other word harmless: no second measure word (bar the two compounds above), no preposition
-    and none of ``_TWISTS``. Read the name whole, before any clipping."""
+    other word one of the neutral nouns in ``_ALLOWED`` (digits and "top-1" too). Read the name
+    whole, before any clipping. A wrong colour is worse than none."""
     if not isinstance(label, str):
         return None
     words = _WORDS.findall(label.lower())
@@ -118,7 +118,9 @@ def measure_direction(label: object) -> str | None:
     for compound in _COMPOUNDS:  # the one place two measure words may meet
         if tuple(words[-len(compound):]) == compound:
             others = words[:-len(compound)]
-    if any(w in _TWISTS or w in HIGHER_BETTER | LOWER_BETTER for w in others):
+    if any(w not in _ALLOWED and not re.fullmatch(r"\d+|top-\d+", w) for w in others):
+        return None
+    if words[-1] == "success" and (len(others) > 1 or set(others) - _SUCCESS_BEFORE):
         return None
     return BETTER_HIGHER if words[-1] in HIGHER_BETTER else BETTER_LOWER
 
@@ -150,11 +152,17 @@ def score_tone(reading: dict) -> str:
        else bad.
     """
     word, better = _word(reading), _better(reading)
+    by_number = _number_tone(reading, better)
     if word in FIXED_WORDS:
-        return FIXED_WORDS[word]
+        # a word and a number that say opposite things decide nothing
+        return TONE_NONE if {FIXED_WORDS[word], by_number} == {TONE_GOOD, TONE_BAD} else FIXED_WORDS[word]
     if word in LEVEL_WORDS and better and (word != LOWER_ONLY_WORD or better == BETTER_LOWER):
         level = LEVEL_WORDS[word]
         return _HIGHER_BETTER_TONES[level if better == BETTER_HIGHER else LEVEL_HIGH - level]
+    return by_number
+
+
+def _number_tone(reading: dict, better: str | None) -> str:
     value = _number(reading.get("value"))
     if better is None or value is None:
         return TONE_NONE

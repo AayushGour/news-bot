@@ -16,7 +16,7 @@ def tone(label, value, unit="%", **extra):
 
 
 @pytest.mark.parametrize("label, want", [
-    ("Accuracy", "higher"), ("Pass rate", "higher"), ("Uptime", "higher"), ("Recall", "higher"),
+    ("Accuracy", "higher"), ("Pass rate", "higher"), ("Uptime", "higher"), ("Recall", None),
     ("Character loss", "lower"), ("Error rate", "lower"), ("Latency", "lower"), ("Downtime", "lower"),
     ("Hallucination rate", "lower"), ("CVSS score", "lower"), ("Risk score", "lower"),
     ("Known vulnerabilities", "lower"), ("Cost", "lower"),

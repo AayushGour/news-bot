@@ -88,8 +88,9 @@ def test_score_tone_rule(reading, want):
 def test_fixed_words_mean_the_same_whatever_better_says(word, want):
     for better in ("higher", "lower", None, "sideways", []):
         assert tone(word=word, better=better) == want
-    # ... and beat a number that says the opposite
-    assert tone(word=word, better="higher", value=0 if want == "good" else 100, max=100) == want
+    # ... but a word and a number that say OPPOSITE things (T430 R2) decide nothing
+    opposite = tone(word=word, better="higher", value=0 if want == "good" else 100, max=100)
+    assert opposite == ("none" if want in ("good", "bad") else want)
 
 
 @pytest.mark.parametrize("word, level", [
@@ -114,7 +115,7 @@ def test_none_is_a_rating_only_when_lower_is_better():
 
 def test_critical_and_severe_are_red_even_when_higher_is_better():
     assert tone(better="higher", word="Critical") == "bad"
-    assert tone(better="higher", word="Severe", value=100, max=100) == "bad"
+    assert tone(better="higher", word="Severe", value=100, max=100) == "none"  # the number says the opposite
 
 
 def test_other_words_never_override_a_number():

@@ -245,7 +245,7 @@ def test_cycle_centre_is_capped_and_optional():
 def test_a_plain_slide_keeps_every_fact_of_a_slide_that_could_not_be_drawn():
     raw = {"type": "mythbust", "headline": "H", "pairs": [{"myth": "Cats hate water", "fact": "Many swim"}],
            "tone": "red"}
-    assert plain_slide(raw)["bullets"] == ["Cats hate water - Many swim"]
+    assert plain_slide(raw)["bullets"] == ["Myth: Cats hate water. Fact: Many swim"]
 
 
 def test_a_plain_slide_skips_drawing_instructions_and_nulls():

@@ -32,8 +32,8 @@ from .elements import (
     Range,
     cycle_caps,
 )
-from .components import measure_direction
-from .slide_trim import ELLIPSIS
+from .components import measure_direction, number_text
+from .slide_trim import ELLIPSIS, PARTIAL, PROCEDURE_KEY
 
 log = logging.getLogger(__name__)
 
@@ -70,7 +70,7 @@ def _text(raw: Any, cap: int | None, key: str) -> Any:
     if isinstance(raw, (int, float)):
         if isinstance(raw, float) and not math.isfinite(raw):
             return _MISSING
-        raw = f"{raw:g}" if isinstance(raw, float) else str(raw)
+        raw = number_text(raw)
     text = " ".join(str(raw).split())
     if not text:
         return _MISSING
@@ -118,51 +118,53 @@ def _whole(raw: Any, spec: Range) -> Any:
     return raw
 
 
-def _clean(spec: Any, raw: Any, key: str, where: str) -> Any:
-    """``raw`` as ``spec`` says, or ``_MISSING`` when it cannot be."""
+def _clean(spec: Any, raw: Any, key: str, where: str, loose: bool) -> Any:
+    """``raw`` as ``spec`` says, or ``_MISSING`` when it cannot be. ``loose`` keeps every fact that
+    is usable by itself (no minimum, no maximum, no required field): what a slide that cannot be
+    drawn as its type is made plain from, AFTER the source has been asked about it."""
     if isinstance(spec, Range):
         return _whole(raw, spec)
     if isinstance(spec, Items):
-        return _items(spec, raw, key, where)
+        return _items(spec, raw, key, where, loose)
     if isinstance(spec, tuple):  # a fixed set of words
         word = raw.strip().lower() if isinstance(raw, str) else None
         return word if word in spec else _MISSING
     if isinstance(spec, dict):
-        return _object(spec, raw, where)
+        return _object(spec, raw, where, loose)
     if spec is float:
         return _number(raw)
     return _text(raw, spec, key)  # an int cap, or None for no stated cap
 
 
-def _object(spec: dict, raw: Any, where: str) -> Any:
+def _object(spec: dict, raw: Any, where: str, loose: bool) -> Any:
     """One nested object: every required key present and good, optional ones only if good."""
     if not isinstance(raw, dict):
         return _MISSING
     out = {}
     for name, sub in spec.items():
         key = name.rstrip("?")
-        value = _clean(sub, raw.get(key), key, f"{where}.{key}")
+        value = _clean(sub, raw.get(key), key, f"{where}.{key}", loose)
         if value is _MISSING:
-            if not name.endswith("?"):
+            if not name.endswith("?") and not loose:
                 return _MISSING
             if raw.get(key) not in (None, ""):
-                log.info("component %s: unusable optional value dropped", f"{where}.{key}")
+                log.info("component %s: unusable value dropped", f"{where}.{key}")
             continue
         out[key] = value
-    return out
+    return out or _MISSING
 
 
-def _items(spec: Items, raw: Any, key: str, where: str) -> Any:
+def _items(spec: Items, raw: Any, key: str, where: str, loose: bool) -> Any:
     """A list of ``spec.min``..``spec.max`` good items; a bad item is dropped, and logged."""
     if not isinstance(raw, list):
         return _MISSING
-    items = [v for v in (_clean(spec.item, el, key, where) for el in raw) if v is not _MISSING]
+    items = [v for v in (_clean(spec.item, el, key, where, loose) for el in raw) if v is not _MISSING]
     if len(items) < len(raw):
         log.info("component %s: dropped %d of %d unusable item(s)", where, len(raw) - len(items), len(raw))
-    if len(items) > spec.max:
+    if len(items) > spec.max and not loose:
         log.warning("component %s: %d items, kept the first %d", where, len(items), spec.max)
         items = items[: spec.max]
-    return items if len(items) >= spec.min else _MISSING
+    return items if items and (loose or len(items) >= spec.min) else _MISSING
 
 
 # ---------------------------------------------------------------- per-type rules
@@ -196,58 +198,77 @@ def _lanes_prep(raw: dict) -> dict:
     return {**raw, "lanes": lanes}
 
 
-def _one_lane_per_key(slide: dict) -> dict:
+def _one_lane_per_key(slide: dict, loose: bool) -> dict:
     """Two lanes with one key become one while its items fit; the rest is logged, in time order."""
     merged: dict[str, dict] = {}
     cap = COMPONENT_LIMITS["roadmap"]["lanes"].item["items"].max
-    for lane in slide["lanes"]:
+    for lane in slide.get("lanes", []):
         first = merged.setdefault(lane["key"], lane)
         if first is lane:
             continue
-        room = cap - len(first["items"])
-        first["items"] = first["items"] + lane["items"][:room]
-        if len(lane["items"]) > room:
+        room = cap - len(first.get("items", []))
+        first["items"] = first.get("items", []) + lane.get("items", [])[:room]
+        if len(lane.get("items", [])) > room:
             log.warning("roadmap: %d item(s) of a repeated %r lane did not fit", len(lane["items"]) - room, lane["key"])
-    slide["lanes"] = sorted(merged.values(), key=lambda lane: ROADMAP_KEYS.index(lane["key"]))
+    if "lanes" in slide:
+        slide["lanes"] = sorted(merged.values(), key=lambda lane: ROADMAP_KEYS.index(lane["key"]))
     return slide
 
 
-def _step_rules(slide: dict) -> dict | None:
-    """step_no <= step_of; a step with a path, a command AND a tip loses the tip."""
-    if slide["step_no"] > slide["step_of"]:
+def _step_rules(slide: dict, loose: bool) -> dict | None:
+    """step_no <= step_of; a step with a path, a command AND a tip loses the tip. A loose step
+    whose numbers do not hold has none: it is settled as plain text."""
+    if "step_no" in slide and "step_of" in slide and slide["step_no"] > slide["step_of"]:
         log.warning("step %d of %d: not a step of its own sequence", slide["step_no"], slide["step_of"])
-        return None
+        if not loose:
+            return None
+        del slide["step_no"], slide["step_of"]
     if all(f in slide for f in STEP_CROWD):
-        log.warning("step %d: path, command and tip together are too much text; tip dropped: %r",
-                    slide["step_no"], slide["tip"])
+        log.warning("step: path, command and tip together are too much text; tip dropped: %r", slide["tip"])
         del slide["tip"]
     return slide
 
 
-def _cycle_rules(slide: dict) -> dict:
+def _cycle_rules(slide: dict, loose: bool) -> dict:
     """Cut each node's name and detail to the caps of a loop THIS many steps long."""
-    for node in slide["nodes"]:
-        for key, cap in zip(("name", "detail"), cycle_caps(len(slide["nodes"]))):
-            if key in node:
-                node[key] = clip(node[key], cap)
+    nodes = slide.get("nodes", [])
+    if CYCLE_MIN <= len(nodes) <= CYCLE_POLYGON_MAX:
+        for node in nodes:
+            for key, cap in zip(("name", "detail"), cycle_caps(len(nodes))):
+                if key in node:
+                    node[key] = clip(node[key], cap)
     return slide
 
 
-_RULES = {"readout": _reading_prep, "roadmap": _lanes_prep}
+def _howto_prep(raw: dict) -> dict:
+    """A step written as a bare string is a step: {"do": text}."""
+    steps = raw.get("steps")
+    if isinstance(steps, list):
+        raw = {**raw, "steps": [{"do": st} if isinstance(st, str) else st for st in steps]}
+    return raw
+
+
+_RULES = {"readout": _reading_prep, "roadmap": _lanes_prep, "howto": _howto_prep}
 _AFTER = {STEP_TYPE: _step_rules, LOOP_TYPE: _cycle_rules, "roadmap": _one_lane_per_key}
 
 
-def clean_component(kind: str, raw: dict) -> dict | None:
-    """The component slide ``raw`` of ``kind``, within its limits; None when it cannot be one."""
+def clean_component(kind: str, raw: dict, loose: bool = False) -> dict | None:
+    """The component slide ``raw`` of ``kind``, within its limits; None when it cannot be one.
+
+    ``loose`` keeps every usable fact whether or not the slide can be drawn (see ``_clean``); a
+    howto that lost steps says how many in ``_lost``. Settling decides what is drawn, and what is plain."""
     spec = COMPONENT_LIMITS[kind]
     raw = _RULES.get(kind, lambda r: r)(raw)
     head = _text(raw.get("headline"), spec.get("headline", HEADLINE_MAX), "headline")
-    body = _object({k: v for k, v in spec.items() if k != "headline"}, raw, kind)
+    body = _object({k: v for k, v in spec.items() if k != "headline"}, raw, kind, loose)
     if head is _MISSING or body is _MISSING:
         log.info("%s slide %r cannot be drawn: a required field is missing or out of range", kind, raw.get("headline"))
         return None
-    slide = {"type": kind, "headline": head, **body}
-    slide = _AFTER.get(kind, lambda s: s)(slide)
+    slide = _AFTER.get(kind, lambda s, loose: s)({"type": kind, "headline": head, **body}, loose)
+    if slide is not None and loose and kind == "howto" and isinstance(raw.get("steps"), list):
+        lost = len(raw["steps"]) - len(slide.get("steps", []))
+        if lost > 0:
+            slide["_lost"] = lost
     return slide
 
 
@@ -269,22 +290,23 @@ def loop_nodes(raw: dict) -> list[dict]:
     return nodes
 
 
-def loop_slide(raw: dict) -> dict | None:
+def loop_slide(raw: dict, loose: bool = False) -> dict | None:
     """A `cycle` or a repeating `flow` as the slide its length makes it, or None.
 
     3-8 steps are a cycle (drawn as boxes or a polygon), 9-12 a `flow` with `repeat` that
     draws labels only, fewer than 3 is no loop. Loops over 12 steps are split before they
-    get here (``compose._split_overflow``)."""
+    get here (``compose._split_overflow``); ``loose`` keeps every step of one that was not, and
+    of a short one, as a plain cycle for settling."""
     nodes = loop_nodes(raw)
     head = _text(raw.get("headline"), HEADLINE_MAX, "headline")
-    if head is _MISSING or len(nodes) < CYCLE_MIN:
+    if head is _MISSING or not nodes or (len(nodes) < CYCLE_MIN and not loose):
         return None
-    if len(nodes) > FLOW_REPEAT_MAX:
+    if len(nodes) > FLOW_REPEAT_MAX and not loose:
         log.warning("loop %r has %d steps: kept the first %d", head, len(nodes), FLOW_REPEAT_MAX)
         nodes = nodes[:FLOW_REPEAT_MAX]
-    if len(nodes) <= CYCLE_POLYGON_MAX:
+    if len(nodes) <= CYCLE_POLYGON_MAX or len(nodes) > FLOW_REPEAT_MAX:
         slide = {"headline": head, "nodes": nodes, "center": raw.get("center")}
-        return clean_component(LOOP_TYPE, slide)
+        return clean_component(LOOP_TYPE, slide, loose)
     lost = sum("detail" in n for n in nodes)
     if lost:
         log.warning("loop %r has %d steps: a 9+ loop draws labels only, %d detail(s) not shown",
@@ -292,6 +314,15 @@ def loop_slide(raw: dict) -> dict | None:
     cap = FLOW_REPEAT_LIMITS["steps"].item
     return {"type": FLOW_TYPE, "headline": head, "repeat": True,
             "steps": [{"label": clip(n["name"], cap)} for n in nodes]}
+
+
+def draws(slide: dict) -> bool:
+    """Can this (loosely cleaned) component be drawn as its own type, exactly as it is?"""
+    if slide.get("_lost"):
+        return False
+    own = {k: v for k, v in slide.items() if not k.startswith("_")}
+    strict = loop_slide(own) if slide["type"] == LOOP_TYPE or own.get("repeat") else clean_component(slide["type"], own)
+    return strict == own
 
 
 # ---------------------------------------------------------------- repair: plain slide + step sequences
@@ -307,8 +338,9 @@ def _leaves(value: Any, skip: frozenset) -> list[str]:
 
 
 #: Keys that are drawing instructions, not facts.
-_NOT_FACTS = frozenset({"type", "headline", "step_no", "step_of", "key", "repeat", "tone", "prev", "next"})
-PARTIAL = " (partial)"
+_NOT_FACTS = frozenset({"type", "headline", "step_no", "step_of", "key", "repeat", "tone", "prev", "next",
+                        "procedure"})
+PROCEDURE_TYPES = ("step", "howto")
 #: A `point` holds this many lines, a `lists` slide this many in all (MAX_BODY_ITEMS: 5 a side).
 POINT_LINES, LISTS_LINES = 4, 10
 
@@ -331,9 +363,13 @@ def _lines(raw: dict) -> list[str]:
     joined "name - what"), a howto's needs on one line, a reading as "Accuracy: 41%"."""
     lines: list[str] = []
     for key, value in raw.items():
-        if key in _NOT_FACTS:
+        if key in _NOT_FACTS or key.startswith("_"):
             continue
-        if key == "reading" and isinstance(value, dict):
+        if key == "pairs" and raw.get("type") == "mythbust" and isinstance(value, list):
+            lines += [f"Myth: {m}. Fact: {f}" for p in value if isinstance(p, dict)
+                      and (m := _text(p.get("myth"), None, "myth")) is not _MISSING
+                      and (f := _text(p.get("fact"), None, "fact")) is not _MISSING]
+        elif key == "reading" and isinstance(value, dict):
             lines.append(_reading_line(value))
         elif key == "path" and isinstance(value, list):  # a trail: Settings > Security
             lines.append("Path: " + " > ".join(_leaves(value, _NOT_FACTS)))
@@ -369,14 +405,15 @@ def plain_slide(raw: dict, partial: bool = False) -> dict | None:
         return None
     if partial:
         head = clip(head, HEADLINE_MAX - len(PARTIAL)) + PARTIAL
+    mark = {PROCEDURE_KEY: True} if raw.get("type") in PROCEDURE_TYPES or raw.get(PROCEDURE_KEY) else {}
     if len(lines) <= POINT_LINES:
-        return {"type": "point", "headline": head, "bullets": lines}
+        return {"type": "point", "headline": head, "bullets": lines, **mark}
     if len(lines) <= LISTS_LINES:
         half = -(-len(lines) // 2)
         return {"type": "lists", "headline": head, "left_title": "First", "right_title": "Then",
-                "left": lines[:half], "right": lines[half:]}
+                "left": lines[:half], "right": lines[half:], **mark}
     per = -(-len(lines) // POINT_LINES)
-    return {"type": "point", "headline": head,
+    return {"type": "point", "headline": head, **mark,
             "bullets": ["; ".join(lines[i:i + per]) for i in range(0, len(lines), per)]}
 
 

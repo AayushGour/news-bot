@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import copy
 
-from .elements import COMPONENT_LIMITS, ELEMENTS, FLOW_REPEAT_LIMITS, MIN_ITEMS, PRESETS, component_fields
+from .elements import COMPONENT_LIMITS, HEADLINE_MAX, ELEMENTS, FLOW_REPEAT_LIMITS, MIN_ITEMS, PRESETS, component_fields
 
 #: ``items.integrity`` key: the 1-based slides that were shortened to make them fit.
 TRIMMED_KEY = "trimmed_slides"
@@ -26,6 +26,9 @@ MIN_TEXT_CHARS = 40
 #: Each text cut keeps this share of the current length.
 TEXT_KEEP = 0.8
 ELLIPSIS = "…"
+#: A plain slide made from a procedure carries this key, and says so when a trim cuts a line of it.
+PROCEDURE_KEY = "procedure"
+PARTIAL = " (partial)"
 #: Component types that are a procedure: their text is shortened before anything else goes.
 PROCEDURES = ("step", "howto")
 
@@ -80,6 +83,10 @@ def _drop_last(slide: dict, field: str) -> dict:
     from .stages.compose import _RECEIVED_COUNT_KEY, reconcile_headline_counts
 
     out = {**slide, field: slide[field][:-1]}
+    if slide.get(PROCEDURE_KEY) and not str(slide.get("headline", "")).endswith(PARTIAL):
+        head = str(slide["headline"])
+        room = HEADLINE_MAX - len(PARTIAL)
+        out["headline"] = (head if len(head) <= room else head[: room - 1].rstrip() + ELLIPSIS) + PARTIAL
     out[_RECEIVED_COUNT_KEY] = len(slide[field])
     return reconcile_headline_counts([out])[0]  # also drops the marker key
 
