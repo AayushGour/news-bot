@@ -72,8 +72,8 @@ def _step(**kw):
 
 
 def test_text_a_little_over_its_cap_is_not_cut():
-    out = clean_component("step", _step(instruction="Update your device to the patched version now please"))
-    assert out["instruction"] == "Update your device to the patched version now please"  # 52 <= 1.3 x 40... cap 80
+    out = clean_component("step", _step(instruction=" ".join(["abcd"] * 20)))
+    assert out["instruction"] == " ".join(["abcd"] * 20)  # 99 characters: over the cap of 80, under 1.3 x 80
     tl = {"type": "timeline", "headline": "T", "events": [
         {"when": "2026", "what": "w" * 84}, {"when": "2027", "what": "x"}, {"when": "2028", "what": "y"}]}
     assert len(clean_component("timeline", tl)["events"][0]["what"]) == 84  # cap 70, a timeline takes 1.2 x
@@ -119,3 +119,21 @@ def test_an_array_that_does_not_fit_the_field_count_is_not_guessed_at(rows):
 def test_a_wrapper_with_two_keys_is_not_unwrapped():
     raw = [{"rule": {"if": "a", "then": "b"}, "extra": 1}] * 2
     assert clean_component("ifthen", {"type": "ifthen", "headline": "H", "rules": raw}) is None
+
+
+# ------------------------------------------------------------------ L2 through the composer
+
+async def test_far_over_text_goes_back_to_the_model_once_and_is_clipped_after(fake_llm, settings):
+    from pipeline.models import Item, Status
+    from pipeline.stages.compose import compose
+    words = "alpha beta gamma delta " * 20
+    qa = {"type": "qa", "headline": "Why", "pairs": [{"q": "Why?", "a": words.strip()}, {"q": "How?", "a": "alpha beta"}]}
+    doc = {"slides": [{"type": "hook", "headline": "H", "sub": "s"}, qa,
+                      {"type": "takeaway", "headline": "T", "sub": "s"}], "caption": "c", "hashtags": ["a"]}
+    fake_llm.queue_each([doc] * 5)
+    item = Item(id=1, source="channel", status=Status.SYNTHESIZED, raw_text=words, brief="b",
+                research=[{"claim": words, "sources": ["https://a.example/1"]}])
+    fields = await compose(item, fake_llm, settings)
+    assert any("shorten" in c.user for c in fake_llm.calls[1:])
+    answer = next(s for s in fields["slides"] if s["type"] == "qa")["pairs"][0]["a"]
+    assert len(answer) <= 143 and answer.endswith("…")

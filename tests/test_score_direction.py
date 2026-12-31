@@ -22,7 +22,8 @@ def tone(label, value, unit="%", **extra):
     ("Known vulnerabilities", "lower"), ("Cost", "lower"),
     ("Error detection accuracy", "higher"), ("Loss recovery success", None),
     ("Accuracy loss", "lower"), ("Vibes", None), ("Score", None), ("", None), (None, None), (5, None),
-    ("Terrorism", None),  # whole words only: "error" inside "terror" is nothing
+    ("Zero downtime", None), ("Product recall", None), ("Fewer errors", None), ("Attack accuracy", None),
+    ("Prompt injection success", None), ("Terrorism", None),  # whole words only: "error" inside "terror" is nothing
 ])
 def test_the_name_of_the_measure_gives_its_direction(label, want):
     assert measure_direction(label) == want

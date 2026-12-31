@@ -363,3 +363,16 @@ async def test_a_loop_of_thirteen_with_no_room_is_never_silently_twelve(fake_llm
     shown = next(s for s in fields["slides"] if s["headline"] == "Loop")
     text = " ".join(shown.get("bullets", []))
     assert all(f"N{i}" in text for i in range(13))
+
+
+def test_the_direction_is_read_from_a_label_longer_than_its_cap():
+    label = "Overall average test model response accuracy"  # longer than the label cap: clipped on the slide
+    raw = {"type": "readout", "headline": "S", "rows": [{"k": "a", "v": "b"}],
+           "reading": {"label": label, "value": 90, "unit": "%", "better": "lower"}}
+    reading = clean_component("readout", raw)["reading"]
+    assert reading["label"].endswith("…") and reading["better"] == "higher"
+
+
+def test_a_number_word_is_not_a_figure():
+    from pipeline.integrity import _unbacked
+    assert _unbacked("No one knows. Use two-factor login. Pick one.", set()) == []

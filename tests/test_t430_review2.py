@@ -265,3 +265,21 @@ def test_the_two_message_helpers_are_one():
     from pipeline.integrity import quoted
     from pipeline.stages import compose as C
     assert not hasattr(C, "_quoted") and len(quoted("x" * 300)) < 80
+
+
+def _howto(cmd):
+    return {"type": "howto", "headline": "H", "steps": [
+        {"do": "Run the tool", "cmd": cmd}, {"do": "Run the tool again"}, {"do": "Run the tool twice"}]}
+
+
+def test_a_command_that_ends_in_a_backslash_is_never_backed():
+    source = "Run the tool:\n```\npip install ember \\\n  --upgrade\n```"
+    assert _paths(_howto("pip install ember \\"), source) == ["steps.0.cmd"]
+    assert _paths(_howto("pip install ember"), "Run the tool: `pip install ember`") == []
+
+
+def test_the_word_false_is_not_a_myth_cue():
+    myth = {"type": "mythbust", "headline": "M", "pairs": [
+        {"myth": "Cats hate water", "fact": "Many cats swim"}, {"myth": "Cats hate water", "fact": "Many swim"}]}
+    assert _paths(myth, "It is false that cats hate water.") == ["pairs.0.myth", "pairs.1.myth"]
+    assert _paths(myth, "It is a myth that cats hate water.") == []
