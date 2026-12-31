@@ -518,8 +518,8 @@ async def test_a_source_with_more_items_than_fit_records_its_total(
     names = [f"tool{i}" for i in range(12)]
     fake_llm.queue(_plan(count=12))
     fake_llm.queue(_things(*[(n, _gh(n)) for n in names]))
-    out = await enumerate_items(_item("Tools worth trying:\n" + _post(names).split("\n", 1)[1],
-                                      pages=_pages(names)), fake_llm, fake_http, settings)
+    post = "Tools worth trying:\n" + "\n".join(f"- {n} does one job: {_gh(n)}" for n in names)
+    out = await enumerate_items(_item(post, pages=_pages(names)), fake_llm, fake_http, settings)
     assert {n["total"] for n in out["research"]} == {12}
     assert len(out["research"]) == MAX_LIST_ITEMS
 
@@ -714,7 +714,7 @@ async def test_the_total_is_the_number_the_post_states(fake_llm, fake_http, sett
     assert len(out["research"]) == MAX_LIST_ITEMS and _total_of(out) == {18}
 
 
-async def test_a_counted_total_is_claimed_only_when_nothing_was_cut(
+async def test_items_counted_in_an_article_are_no_total_but_more_is_known(
         fake_llm, fake_http, settings):
     page = "https://news.example/best"
 
@@ -728,8 +728,21 @@ async def test_a_counted_total_is_claimed_only_when_nothing_was_cut(
                                            pages=[(page, text)]),
                                      llm, fake_http, settings)
 
-    assert _total_of(await run("short")) == {12}
-    assert _total_of(await run("word " * 6000)) == {None}, "the page was cut at 12,000 characters"
+    for text in ("short", "word " * 6000):
+        out = await run(text)
+        assert _total_of(out) == {None}, "the same article counts to another number next time"
+        assert all(n["more"] is True for n in out["research"])
+
+
+async def test_the_composer_is_told_when_the_source_has_more_than_the_deck(fake_llm, settings):
+    fake_llm.queue(_deck(7, hook="7 of the year's worst hacks"))
+    await compose(_list_item(7, research=[{**n, "more": True} for n in _notes(7)]), fake_llm, settings)
+    assert "the source lists more" in fake_llm.calls[0].user
+    assert len(fake_llm.calls) == 1
+    fake_llm.calls.clear()
+    fake_llm.queue(_deck(7, hook="7 hacks"))
+    await compose(_list_item(7), fake_llm, settings)
+    assert "the source lists more" not in fake_llm.calls[0].user
 
 
 async def test_a_repo_slide_that_matches_no_note_loses_every_invented_fact(
@@ -853,13 +866,13 @@ async def test_a_card_keeps_its_name_when_the_note_has_none(fake_llm, settings):
 @pytest.mark.parametrize("text, count, found, total", [
     ("Free tools that 3 developers shared this week", 8, 4, None),   # 8 is the classifier's default
     ("The 18 top startups of the year", 18, 9, 18),
-    ("The 18 top startups of the year", 8, 9, 9),                    # wrong count: what was read
+    ("The 18 top startups of the year", 8, 9, None),                 # wrong count: no number
     ("Tools with 3,600 users and version 1.8", 8, 4, None),
     ("Tools with 1.8 million users", 8, 4, None),
     ("Tools that run on 8GB laptops", 8, 4, None),
     ("Tools for under $8", 8, 4, None),
-    ("The 9 best tools of the year", 9, 12, 12),
-    ("Predictions for next year\n" + "\n".join(f"{i}. Thing {i}" for i in range(1, 13)), 8, 12, 12),
+    ("The 9 best tools of the year", 9, 12, None),
+    ("Predictions for next year\n" + "\n".join(f"{i}. Thing {i}" for i in range(1, 13)), 8, 12, None),
 ])
 async def test_a_total_is_the_number_in_the_posts_headline(
         fake_llm, fake_http, settings, text, count, found, total):
@@ -885,7 +898,7 @@ async def test_a_request_for_five_shows_five_and_claims_no_total_for_the_source(
     fake_llm.queue(_things(*[(f"Thing {i}", "") for i in range(12)]))
     out = await enumerate_items(_item(f"Give me five tools from this article {page}", source="dm",
                                       pages=[(page, "short")]), fake_llm, fake_http, settings)
-    assert len(out["research"]) == 5 and _total_of(out) == {12}, "five shown, of the twelve read"
+    assert len(out["research"]) == 5 and _total_of(out) == {None}
 
 
 async def test_an_intro_slide_does_not_spoil_a_correct_cover(fake_llm, settings):
