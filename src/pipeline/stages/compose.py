@@ -35,8 +35,8 @@ from ..component_clean import (
 )
 from ..elements import (
     BG_KEY, COMPONENT_BODY, COMPONENT_COUNT_FIELD, COMPONENT_LIMITS, COMPONENT_TYPES, ELEMENTS,
-    CYCLE_NODE_CAPS, FLOW_REPEAT_LIMITS, HEADLINE_MAX, IMAGE_MODES, MIN_ITEMS, PRESETS, Items, Range, component_fields,
-    slide_strings,
+    CYCLE_NODE_CAPS, FLOW_REPEAT_LIMITS, HEADLINE_MAX, IMAGE_MODES, MIN_ITEMS, PRESETS, TEXT_SLACK_BY_TYPE, Items, Range,
+    component_fields, slide_strings,
 )
 from ..deck_shape import (  # noqa: F401  (re-exported)
     CLOSING_TYPES, MAX_LIST_ITEMS, MAX_SLIDES, MIN_LIST_ITEMS, MIN_SLIDES, SLIDE_TYPES,
@@ -1158,8 +1158,17 @@ async def compose(item: Item, llm, settings=None) -> dict:
     no_room = [*_no_room(raw_slides, _closers_missing(raw_slides, closing_dm, source_urls)).values(),
                *(f"slide {i + 1} ({quoted(s.get('headline'))}) {why}"
                  for i, s in enumerate(raw_slides) if (why := too_long(s)))]
-    problems = [*check_deck(slides, deck_notes(item), str(doc.get("caption", ""))), *component_problems,
+    problems = [*check_deck(slides, deck_notes(item), str(doc.get("caption", ""))),
                 *no_room, *_step_problems(slides, closing_dm, source_urls)]
+    if component_problems and not problems:
+        # One padded row is no reason for another deck, which mostly comes back as plain
+        # bullets: the row goes. Not so when a slide would change type or a procedure a step.
+        stripped, _ = settle_components(build(doc), material, strip_all=True)
+        if ([s["type"] for s in stripped] == [s["type"] for s in slides]
+                and not any("(partial)" in str(s.get("headline")) for s in stripped)):
+            log.info("item %s: removed without a rewrite: %s", item.id, "; ".join(component_problems))
+            slides, component_problems = stripped, []
+    problems += component_problems
     if problems:
         log.warning("item %s deck failed integrity: %s", item.id, "; ".join(problems))
         leaked_now = item.intent not in ("list", "video") and internal_mentions(_reader_text(slides, doc))
@@ -1197,6 +1206,8 @@ async def compose(item: Item, llm, settings=None) -> dict:
     if is_overflow_note(item.regen_note):  # the same deck, shortened: what was marked stays marked
         off_story = bool((item.integrity or {}).get(OFF_STORY_KEY))
 
+    if item.intent != "list":
+        slides = [_as_howto(s) for s in slides]
     if item.intent == "list":
         slides = _restore_repo_facts(slides, deck_notes(item))
         # The index is built from the notes, never the model's: its links can be invented
@@ -1974,6 +1985,28 @@ def _says_nothing(slide: dict) -> bool:
     """A readout left with neither a value nor a word has nothing to read."""
     reading = slide.get("reading") if slide.get("type") == "readout" else {"value": 0}
     return not isinstance(reading, dict) or (reading.get("value") is None and not reading.get("word"))
+
+
+#: What an instruction starts with, and the ones only an instruction starts with ("Change
+#: account settings" may be what an attacker does; "Click" is not).
+_CLICK = r"click|tap|choose|select|toggle|scroll|press|swipe|go to"
+_ACTION = re.compile(rf"(?:{_CLICK}|open|turn o(?:n|ff)|enter|type|install|update|restart|save|sign (?:in|out)"
+                     r"|log (?:in|out)|enable|disable|search|copy|paste|close|check|set|find)\b", re.I)
+_CLICK_ACTION = re.compile(rf"(?:{_CLICK})\b", re.I)
+
+
+def _as_howto(slide: dict) -> dict:
+    """A bullet slide that is plainly a list of clicks, drawn as the "howto" it is, in the same words."""
+    steps = [re.sub(r"^\d[.)]\s*", "", str(b)) for b in slide.get("bullets") or []]
+    limits = COMPONENT_LIMITS["howto"]["steps"]
+    longest = int(limits.item["do"] * TEXT_SLACK_BY_TYPE["howto"])
+    if (slide.get("type") != "point" or slide.get("stat") or "image" in slide
+            or not limits.min <= len(steps) <= limits.max
+            or not all(_ACTION.match(s) and len(s) <= longest for s in steps)
+            or sum(bool(_CLICK_ACTION.match(s)) for s in steps) < 2):
+        return slide
+    return {**{k: v for k, v in slide.items() if k != "bullets"},
+            "type": "howto", "steps": [{"do": s} for s in steps]}
 
 
 def settle_components(slides: list[dict], material: str, strip_all: bool = False) -> tuple[list[dict], list[str]]:

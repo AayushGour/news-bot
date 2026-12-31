@@ -88,7 +88,7 @@ def test_a_flow_may_say_it_repeats():
 def test_the_prompt_names_every_type_with_its_caps_and_says_when_not_to_force_it():
     for kind in COMPONENT_TYPES:
         assert f'- "{kind}":' in SYSTEM
-    assert "a plain slide is right otherwise" in SYSTEM
+    assert "never force one" in SYSTEM and "never pad" in SYSTEM
     assert "<<" not in SYSTEM
     # a number in the table is a number in the prompt
     assert "events 3-5 x {when 30, what 70}" in SYSTEM and "instruction 80" in SYSTEM
