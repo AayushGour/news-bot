@@ -702,17 +702,15 @@ async def _listed_in_source(item: Item, plan: dict, llm, http, settings) -> list
     # The list's size is the number in the post's own headline ("The 18 top startups"). The
     # classifier's count alone is not it: that is 8 when it saw none, and "8." is in every
     # numbered list. A request's number is what was asked for, not what the source holds.
-    # Counting is trusted only when nothing was cut: a page is read to SOURCE_PAGE_CHARS and
-    # extraction stops at the cap.
+    # Counting is trusted only for a list the post itself holds: the items read out of one
+    # article came to 11, 12 and 13 on three runs (2017).
     stated = plan["asked"] if item.source != "dm" and plan["asked"] >= len(notes) and re.search(
         rf"(?<![\d.,$€£]){plan['asked']}(?![\d.,]*\d|\w|%)",
         story_headline(item.raw_text) or "") else 0
-    complete = len(notes) < MAX_SOURCE_THINGS and all(
-        len(str(p["text"])) <= SOURCE_PAGE_CHARS for p in pages)
-    total = stated or (len(notes) if complete else 0)
-    if total > wanted:
+    counted = len(notes) if not pages and len(notes) < MAX_SOURCE_THINGS else 0
+    if (stated or len(notes)) > wanted:
         for note in notes:
-            note["total"] = total
+            note.update({"total": stated or counted} if stated or counted else {"more": True})
     notes = notes[:wanted]
     await _attach_logos(notes, item, http, settings)
     return notes
