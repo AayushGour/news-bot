@@ -940,7 +940,10 @@ async def compose(item: Item, llm, settings=None) -> dict:
         parts.append(
             f"COUNT: there are exactly {shown} items. Say {shown} in the hook and the caption"
             + (f"; the source lists {total}, so say \"{shown} of the {total}\", never "
-               f"\"{total}\" and never a plain \"top {shown}\"." if total > shown else "."))
+               f"\"{total}\" and never a plain \"top {shown}\"." if total > shown
+               else f"; the source lists more, and how many is not known: write \"{shown} of "
+                    f"the ...\" with no total, never \"the {shown}\" or \"top {shown}\"."
+               if any(n.get("more") for n in deck_notes(item)) else "."))
 
         # An enumeration is one slide per thing. The news guidance about
         # hooks, flow and comparison does not apply — the reader wants the
