@@ -22,11 +22,13 @@ code rather than requested in a prompt.
 
 from __future__ import annotations
 
+import copy
 import logging
 import re
 from difflib import SequenceMatcher
+from typing import NamedTuple
 
-from .elements import MIN_ITEMS
+from .elements import COMPONENT_LIMITS, MIN_ITEMS, slide_strings
 
 log = logging.getLogger(__name__)
 
@@ -164,6 +166,11 @@ GAP_PHRASES = re.compile(
 MAX_GAP_SLIDES = 1
 
 
+def _component_text(slide: dict) -> str:
+    """What a component slide says in its nested fields: no other check reads `events[1].what`."""
+    return " ".join(slide_strings(slide)) if slide.get("type") in COMPONENT_LIMITS else ""
+
+
 def gap_slides(slides: list[dict]) -> list[int]:
     """1-based positions of slides that are mostly about what is missing."""
     found = []
@@ -171,6 +178,7 @@ def gap_slides(slides: list[dict]) -> list[int]:
         body = " ".join([
             str(slide.get("headline", "")), str(slide.get("sub", "")),
             " ".join(map(str, slide.get("bullets", []) or [])), str(slide.get("body", "")),
+            _component_text(slide),
         ])
         if GAP_PHRASES.search(body):
             found.append(index)
@@ -249,7 +257,7 @@ def check_deck(slides: list[dict], notes: list[dict], caption: str = "") -> list
         " ".join([
             str(s.get("headline", "")), str(s.get("sub", "")),
             str(s.get("quote", "")), " ".join(map(str, s.get("bullets", []) or [])),
-            str(s.get("body", "")),
+            str(s.get("body", "")), _component_text(s),
         ]) for s in slides
     ) + " " + (caption or "")
 
@@ -674,4 +682,162 @@ def slide_backed(slide: dict, material: str) -> bool:
     if kind == "kpi":
         tiles = [t for t in (slide.get("tiles") or []) if isinstance(t, dict)]
         return bool(tiles) and all(kpi_tile_backed(t, material) for t in tiles)  # T277: no tiles = nothing backed
+    if kind in COMPONENT_CHECKS:
+        return not component_faults(slide, material)
     return True
+
+
+# ---------------------------------------------------------------- component facts (T430)
+
+#: Which facts of each component type must be traced to the source, as ``field path: check``.
+#: ``*`` is every item of a list. A figure is any number in the text; a date is a ``when``
+#: (figures AND its month/quarter words); a name is a command, product, pick or score word.
+COMPONENT_CHECKS: dict[str, tuple[tuple[str, str], ...]] = {
+    "step": (("instruction", "figures"), ("tip", "figures"), ("cmd", "command"), ("path.*", "name")),
+    "howto": (("needs.*", "name"), ("steps.*.do", "figures"), ("steps.*.cmd", "command"),
+              ("done", "figures")),
+    "timeline": (("events.*.when", "date"), ("events.*.what", "figures")),
+    "readout": (("reading.value", "figures"), ("reading.max", "figures"),
+                ("reading.better", "direction"), ("reading.word", "name"), ("reading.by", "name"),
+                ("rows.*.v", "figures"), ("note.text", "figures")),
+    "mythbust": (("pairs.*.myth", "myth"), ("pairs.*.fact", "figures")),
+    "changes": (("changes.*.before", "figures"), ("changes.*.after", "figures")),
+    "ifthen": (("rules.*.if", "figures"), ("rules.*.then", "figures")),
+    "stairs": (("stages.*.detail", "figures"),),
+    "cycle": (("nodes.*.detail", "figures"),),
+    "picks": (("picks.*.name", "name"), ("picks.*.what", "figures")),
+    "qa": (("pairs.*.a", "figures"),),
+    "roadmap": (("lanes.*.items.*", "figures"),),
+}
+#: A fact the slide can lose and still be true and drawable (a command, a maximum, a direction,
+#: a score word, who rated it, a chip): removed and logged. Any other unbacked fact sends the
+#: slide back to the model, and a slide still unbacked after that is dropped.
+COMPONENT_DROPPABLE = frozenset({"cmd", "path", "needs", "max", "better", "word", "by"})
+#: Editorial: share of a myth's content words the source must contain.
+MYTH_OVERLAP = 0.6
+_STOPWORDS = frozenset(
+    "a an and are as at be by can do does for in is it not of on or that the their they this to was were will with you your".split())
+_MYTH_CUE = re.compile(
+    r"\b(?:myths?|misconceptions?|misunderstand\w*|mistaken|not true|untrue|false|wrong|incorrect"
+    r"|actually|contrary|debunk\w*|rumou?rs?|belie(?:f|fs|ve|ves|ved)|assum\w+|isn'?t|doesn'?t|aren'?t|never)\b", re.I)
+_DIRECTION_CUE = {
+    "higher": re.compile(r"\b(?:higher|more|bigger|larger)\b[^.]{0,20}\b(?:better|good|best)\b|\bthe (?:higher|more)\b"
+                         r"|\bbetter\b[^.]{0,10}\bhigher\b", re.I),
+    "lower": re.compile(r"\b(?:lower|less|smaller|fewer)\b[^.]{0,20}\b(?:better|good|best)\b|\bthe (?:lower|less|fewer)\b"
+                        r"|\bbetter\b[^.]{0,10}\blower\b", re.I),
+}
+_MONTHS = frozenset(
+    "january february march april may june july august september october november december "
+    "jan feb mar apr jun jul aug sep sept oct nov dec".split())
+_QUARTER = re.compile(r"^q[1-4]$")
+
+
+class _Facts(NamedTuple):
+    """The source, read once: its figures, its text spaced for whole-word matches, its words."""
+
+    numbers: set
+    flat: str
+    padded: str
+    words: frozenset
+    dates: frozenset  # its month names (by their first three letters, so "Mar" is "March") and quarters
+
+
+def _date_words(words) -> frozenset:
+    return frozenset(w[:3] if w in _MONTHS else w for w in words if w in _MONTHS or _QUARTER.match(w))
+
+
+def _facts(material: str) -> _Facts:
+    norm = _norm_text(material)
+    return _Facts(typed_numbers_in(material), re.sub(r"\s+", " ", material or ""),
+                  f" {norm} ", frozenset(norm.split()), _date_words(norm.split()))
+
+
+def _fact_fault(check: str, value, facts: _Facts) -> str | None:
+    """Why ``value`` is not in the source, or None when it is (or cannot be told)."""
+    text = f"{value:g}" if isinstance(value, float) else str(value)
+    if check in ("figures", "date"):
+        bad = unbacked_figures(text, facts.numbers)
+        if bad:
+            return f"figure(s) {', '.join(bad)} are not in the source"
+        if check == "date":
+            missing = _date_words(_norm_text(text).split()) - facts.dates
+            if missing:
+                return f"{', '.join(sorted(missing))} is not in the source"
+    elif check == "command":
+        command = re.sub(r"^[$>#]\s*", "", re.sub(r"\s+", " ", text.strip().strip("`").strip()))
+        if command and command not in facts.flat:
+            return f"command {text!r} is not in the source"
+    elif check == "name":
+        norm = _norm_text(text)
+        if norm and f" {norm} " not in facts.padded:
+            return f"{text!r} is not in the source"
+    elif check == "direction":
+        cue = _DIRECTION_CUE.get(str(value).lower())
+        if cue is not None and not cue.search(facts.flat):
+            return f"the source does not say {value} is better"
+    elif check == "myth":
+        words = [w for w in _norm_text(text).split() if w not in _STOPWORDS and len(w) > 2]
+        found = sum(w in facts.words for w in words)
+        if not words or found / len(words) < MYTH_OVERLAP or not _MYTH_CUE.search(facts.flat):
+            return f"the source does not state the myth {text!r}"
+    return None
+
+
+def _at(value, parts: list[str], path: tuple = ()):
+    """(path, value) for every place ``parts`` (``a.*.b``) reaches in ``value``."""
+    if not parts:
+        yield path, value
+    elif parts[0] == "*":
+        if isinstance(value, list):
+            for i, item in enumerate(value):
+                yield from _at(item, parts[1:], (*path, i))
+    elif isinstance(value, dict) and parts[0] in value:
+        yield from _at(value[parts[0]], parts[1:], (*path, parts[0]))
+
+
+def component_faults(slide: dict, material: str | _Facts) -> list[tuple[tuple, str]]:
+    """``(path, reason)`` for every fact of a component slide the source does not back."""
+    facts = material if isinstance(material, _Facts) else _facts(material)
+    return [
+        (path, reason)
+        for pattern, check in COMPONENT_CHECKS.get(slide.get("type"), ())
+        for path, value in _at(slide, pattern.split("."))
+        if value not in (None, "") and (reason := _fact_fault(check, value, facts))
+    ]
+
+
+def _remove(slide: dict, path: tuple) -> None:
+    """Delete the field (or list item) at ``path``; a list emptied this way goes too."""
+    parent = slide
+    for step in path[:-1]:
+        parent = parent[step]
+    del parent[path[-1]]
+    if isinstance(parent, list) and not parent:
+        _remove(slide, path[:-1])
+
+
+def back_components(slides: list[dict], material: str) -> tuple[list[dict], dict[int, list[str]]]:
+    """The deck with every unbacked DROPPABLE component fact removed (logged), and
+    ``{slide index: problems}`` for slides still carrying an unbacked fact that is not.
+
+    Component slides are checked against ``material``; every other slide is returned as it was."""
+    facts = _facts(material)
+    out, bad = [], {}
+    for index, slide in enumerate(slides):
+        faults = component_faults(slide, facts) if slide.get("type") in COMPONENT_CHECKS else []
+        if not faults:
+            out.append(slide)
+            continue
+        fixed, problems = copy.deepcopy(slide), []
+        for path, reason in sorted(faults, key=lambda f: tuple(str(x).zfill(6) for x in f[0]), reverse=True):
+            field = next(x for x in reversed(path) if isinstance(x, str))
+            where = ".".join(map(str, path))
+            if field in COMPONENT_DROPPABLE:
+                log.warning("%s slide %r: %s dropped, %s", slide["type"], slide.get("headline"), where, reason)
+                _remove(fixed, path)
+            else:
+                problems.append(f"the {slide['type']} slide {slide.get('headline')!r} ({where}): {reason}")
+        out.append(fixed)
+        if problems:
+            bad[index] = problems
+    return out, bad

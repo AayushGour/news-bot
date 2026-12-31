@@ -172,3 +172,54 @@ def cycle_caps(count: int) -> tuple[int, int]:
         if count <= most:
             return name, detail
     raise ValueError(f"a cycle of {count} nodes is drawn as a flow, not a cycle")
+
+
+# ---------------------------------------------------------------- reading COMPONENT_LIMITS (T430)
+
+#: The slide fields a component type sets besides its headline (the table's names, no "?").
+def component_fields(kind: str) -> tuple[str, ...]:
+    return tuple(n for name in COMPONENT_LIMITS[kind] if (n := name.rstrip("?")) != "headline")
+
+
+#: Component type -> the one field whose presence means "this slide has content" (the first
+#: required field that is not a number: a step's `step_no` alone is no step).
+COMPONENT_BODY: dict[str, str] = {
+    kind: next(n for n, spec in fields.items()
+               if not n.endswith("?") and n != "headline" and not isinstance(spec, Range))
+    for kind, fields in COMPONENT_LIMITS.items()
+}
+#: Component type -> its main required list, the one a headline may count ("5 picks").
+COMPONENT_COUNT_FIELD: dict[str, str] = {
+    kind: next(n for n, spec in fields.items() if not n.endswith("?") and isinstance(spec, Items))
+    for kind, fields in COMPONENT_LIMITS.items()
+    if any(not n.endswith("?") and isinstance(spec, Items) for n, spec in fields.items())
+}
+# A list's floor is the same fact for the composer, the trim and the checks.
+MIN_ITEMS.update({(kind, name.rstrip("?")): spec.min
+                  for kind, fields in COMPONENT_LIMITS.items()
+                  for name, spec in fields.items() if isinstance(spec, Items)})
+
+#: Slide keys that are not text a reader reads (or are urls): `slide_strings` skips them.
+_NOT_TEXT_KEYS = frozenset({"type", "image", "image_mode", "logo", BG_KEY, "url", "urls", "links", "pct",
+                             "key", "better"})
+
+
+def slide_strings(slide: dict) -> list[str]:
+    """Every string a slide shows, nested lists and objects included, in field order.
+
+    The one walker for text checks that must see a component's nested fields
+    (``events[2].what``, ``lanes[0].items[1]``): a check that read only ``bullets`` and
+    ``sub`` would never see a command or a myth."""
+    def walk(value):
+        if isinstance(value, str):
+            if value.strip():
+                yield value
+        elif isinstance(value, dict):
+            for key, inner in value.items():
+                if key not in _NOT_TEXT_KEYS:
+                    yield from walk(inner)
+        elif isinstance(value, (list, tuple)):
+            for inner in value:
+                yield from walk(inner)
+
+    return list(walk(slide))
