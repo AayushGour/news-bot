@@ -70,6 +70,16 @@ def test_a_flow_written_as_text_keeps_every_step():
     assert [x["detail"] for x in out] == ["", "Security", "", "hold the button"]
 
 
+def test_a_zero_is_a_value_and_a_step_may_call_its_detail_value():
+    deck = [{"type": "facts", "headline": "F", "rows": [
+                {"label": "Price", "value": 0}, {"label": "Users", "value": 5}]},
+            {"type": "flow", "headline": "G", "steps": [
+                {"label": f"S{i}", "value": f"does {i}"} for i in range(3)]}]
+    facts, flow = normalise_slides(deck, [])[:2]
+    assert facts["rows"] == [["Price", "0"], ["Users", "5"]]
+    assert [x["detail"] for x in flow["steps"]] == ["does 0", "does 1", "does 2"]
+
+
 def test_a_very_long_row_is_read_in_time():
     start = time.perf_counter()
     for text in (" " * 40_000 + "x", "a | " * 10_000, "- " * 20_000, "\t" * 40_000):

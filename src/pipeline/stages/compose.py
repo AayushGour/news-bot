@@ -1470,7 +1470,7 @@ def _clean_row(row) -> list | None:
     while isinstance(row, (list, tuple)) and len(row) == 1:
         row = row[0]
     if isinstance(row, dict) and "label" in row:
-        row = [row["label"], row.get("value") or row.get("detail")]
+        row = [row["label"], row.get("value", row.get("detail"))]
     elif isinstance(row, str):
         row = _text_pair(row)
     else:
@@ -1530,7 +1530,7 @@ def _clean_step(step) -> dict | None:
     label = str(step.get("label", "")).strip()
     if not label:
         return None
-    return {"label": label, "detail": str(step.get("detail", "")).strip()}
+    return {"label": label, "detail": str(step.get("detail", step.get("value", ""))).strip()}
 
 
 def _clean_tile(tile) -> dict | None:
