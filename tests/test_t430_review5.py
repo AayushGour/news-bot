@@ -219,3 +219,48 @@ def test_ten_thousand_backticks_are_cheap():
     start = time.perf_counter()
     _facts("`" * 10000 + " run `ls` ok")
     assert time.perf_counter() - start < 0.1
+
+
+# ------------------------------------------------------------------ pins found by the mutation sweep
+
+def test_a_one_word_action_is_backed_through_the_synonym_table():
+    src = "Turn on 2FA. Pick an app. Scan the code."
+    assert paths(howto(("Use two-factor", None), ("Pick an app", None), ("Scan the code", None)), src) == []
+    assert paths(howto(("Use two-step", None), ("Pick an app", None), ("Scan the code", None)), src) == []
+
+
+@pytest.mark.parametrize("do, src, bad", [
+    ("Run rm -rf ./tmp", "Open the config. Then confirm -rf ./tmp today.", True),  # inside a longer word
+    ("Run npm install", "Open the config. Then npm install --save-dev lodash now.", True),  # front of a longer command
+    ("Run npm install", "Open the config. Then npm install now.", False),
+])
+def test_a_run_in_the_source_must_stand_alone(do, src, bad):
+    slide = howto((do, None), ("Open the config", None), ("Open the config", None))
+    assert ("steps.0.do" in paths(slide, src)) is bad
+
+
+def test_the_items_own_words_cannot_carry_a_claim():
+    src = "Slack and Teams chat. Something unrelated happened."
+    assert "changes.0.after" in paths(changes(("Slack and Teams", "Chat", "Slack Teams bots blockchain"),
+                                              ("Slack and Teams", "Chat", "Chat")), src)
+
+
+def test_a_denied_verb_does_not_back_a_longer_action():
+    src = "Open Settings. Do not restart the main server. Choose the app. Scan the code."
+    assert "steps.0.do" in paths(howto(("Restart the main server", None), ("Choose the app", None),
+                                       ("Scan the code", None)), src)
+
+
+def test_a_wall_of_backticks_is_cheap():
+    from pipeline.integrity import _facts
+    start = time.perf_counter()
+    _facts("`" * 10000)
+    assert time.perf_counter() - start < 0.1
+
+
+def test_a_word_and_its_ending_are_one_word():
+    from pipeline.integrity import _overlap
+    assert _overlap("Click the button", {"clicking", "button"}) == 1.0
+    assert _overlap("Disable access", {"disabled", "access"}) == 1.0
+    assert _overlap("Edit files", {"edits", "files"}) == 1.0
+    assert _overlap("Workspace", {"worked"}) == 0.0  # a longer word that merely starts like it is not it
