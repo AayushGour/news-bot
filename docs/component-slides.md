@@ -150,6 +150,20 @@ plain slide. A procedure that lost a step is "(partial)".
   `changes.after`, `stairs.detail`, `cycle.detail`, `picks.what`, `qa.a`, `roadmap` items. A changes
   `before` needs the same, and one that only says "not there" ("Not supported", "No X", "N/A") needs
   the source to say it of that item in its sentence. Removing an invented action is not a "lost step".
+- support is judged on content words: a claim of up to 2 needs all of them, 3 may lack one, from 4 on
+  half may be missing (`integrity._supported`); "two-factor"/"2FA" is the one synonym table
+  (`_ONE_THING`); a verb the source only denies ("do not restart") does not back "Restart".
+- more support rows: `mythbust.fact`, `ifthen.if`, `cycle` node names, `timeline.what`, readout rows.
+- a command hidden in an action's words (a backtick, flag, pipe, path or tool word) must be in the
+  source as written from that token on, not as the front of a longer command
+  (`_prose_command_fault`); a step whose own `cmd` is backed is supported.
+- `changes`: the item's own words do not count; the rest must be said in a sentence naming the item
+  (or the next one starting It/This/They) (`_paired_fault`).
+- a percentage that follows a change word ("fell 80%", "12% faster") is shown as "% change" and is
+  never coloured; "fell TO 4%" stays a level. Lane labels are date-checked and fall back to
+  Now/Next/Later. A readout left with no value and no word is plain; a row that kept only its heading
+  is not shown.
+- a howto that lost ANY step or command (also an unbacked `cmd`) is "(partial)".
 - droppable (removed, logged): `cmd path needs max unit better word by`. Any other unbacked fact goes
   back to the model once and is then removed a whole list item at a time (for `changes`, when that
   would leave the list under its minimum only the unbacked side goes, and the slide is plain text
