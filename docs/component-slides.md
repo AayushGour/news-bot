@@ -103,37 +103,57 @@ The model writes these slides; the code decides what ships. Everything reads the
 generated from the table (`compose._component_prompt`; the "when" words are `COMPONENT_WHEN`).
 It says a plain slide is right when the source lacks the shape. About +1.7k characters.
 
-**Validation** (`component_clean.clean_component`, called by `compose.normalise_slides`):
+**Validation** (`component_clean.clean_component`, called by `compose.normalise_slides`). It cleans
+LOOSELY (every usable fact kept; `loose=True`); `draws(slide)` says whether the strict clean of the
+result is the same slide.
 
 - only declared fields survive; null, blank and unusable optional fields are dropped; a model's
   `tone` is ignored (the colour is `components.score_tone`'s).
-- every text is a trimmed string within its cap (cut at a word, with "…"); a `cmd` over its cap is
-  dropped, never cut. A list is a list of objects with their required text; an unusable item is
-  dropped and logged; the count must be in range.
-- `step_no` / `step_of` are whole numbers (`"2"`, `5.0` accepted), `step_of` 2-8, `step_no <= step_of`.
-  A step may carry two of `path`, `cmd`, `tip`, not three: the tip is dropped (logged).
-  `compose.normalise_slides` then numbers each sequence 1..N of N in deck order
-  (`repair_step_sequences`): a removed, dropped or moved step renumbers the rest; a lone step
-  becomes a plain point with its facts.
-- `reading.value` / `max` accept `41`, `"41"`, `"41%"` (the `%` becomes `unit`), `1,200`; above
-  `component_clean.NUMBER_MAX` (1e12) or not a number, the field is absent. `better` is lower-cased.
-- `roadmap` keys are `now|next|later`, one lane each, in that order; a lane with no label is named
-  after its key.
-- loops: 3-8 steps are a `cycle` (name/detail caps by count), 9-12 a `flow` with `repeat` (labels
-  only, details logged as not shown), more than 12 become consecutive plain `flow` slides. A `flow`
-  with `repeat` and 3-8 steps is a `cycle`.
-- over its maximum, the one list of a `timeline`, `mythbust`, `changes`, `howto`, `ifthen`, `stairs`,
-  `picks` or `qa` is split over consecutive slides (balanced, "(cont.)"), as `point` and `lists` are.
-- a slide that cannot be a component (too few items, a missing required field) is a plain `point`
-  with the same facts (`plain_bullets`), logged.
+- every text is a trimmed string. Up to `elements.TEXT_SLACK` (1.3) times its cap it is kept whole
+  (the renderer shrinks and has an overflow guard); `TEXT_SLACK_BY_TYPE` lowers it where a type cannot
+  take that (`cycle` 1.0, `howto` 1.1, `timeline` 1.2; measured by the golden fit test in every
+  theme, which draws every type at its slack). Past it (`component_clean.overlong`) the deck goes
+  back to the model once ("shorten"); only then is it cut at a word with "…". A `cmd` over its cap is
+  dropped, never cut.
+- a list is a list of objects. An old row style is read when nothing needs guessing: an array of plain
+  texts in the declared field order (length between the required and total fields) and a single-key
+  wrapper (`{"rule": {...}}`).
+- `step_no` / `step_of` are whole numbers, `step_of` 2-8, `step_no <= step_of`. A step may carry two of
+  `path`, `cmd`, `tip`, not three. Compose NEVER renumbers a procedure: a sequence with a step missing,
+  or one the closing slides would push out, is a problem for the one rebuild, then ONE overview
+  ("The steps, in short", "(partial)" when a step is missing). Only an operator removal or move
+  renumbers (`repair_step_sequences`).
+- `reading.value` / `max` accept `41`, `"41"`, `"41%"`; `better` comes from the measure's NAME
+  (`components.measure_direction`: the last word a known measure, every other word a neutral noun
+  from a short allow-list), whatever the model says.
+- loops: 3-8 steps are a `cycle`, 9-12 a `flow` with `repeat`, more become consecutive plain `flow`s.
+- over its maximum, a list is split over consecutive slides; if the split would not fit the deck, the
+  deck goes back once.
 
-**Facts** (`integrity.COMPONENT_CHECKS`, `back_components`, `slide_backed`). Figures, dates (and their
-month/quarter words), commands, pick names, score words, the rater, `max`, `better` and every
-myth must be in the source (research notes, post text and brief). `cmd`, `path`, `needs`, `max`,
-`better`, `word`, `by` are removed (logged) when unbacked; any other unbacked fact sends the deck
-back to the model once, and a slide still unbacked is dropped (logged). A myth is backed only
-when most of its words are in the source AND the source corrects a belief; `better` only when the
-source says which way is better.
+**ONE order for every component** (`compose.settle_components`, used by compose, rebuild and edits):
+clean loosely, ask the source (`integrity.back_components`), strip, and ONLY THEN, if the survivors
+cannot be drawn as the type, `component_clean.plain_slide` from them. Nothing unchecked reaches a
+plain slide. A procedure that lost a step is "(partial)".
+
+**Facts** (`integrity.COMPONENT_CHECKS`; one table row per field, one function per kind of check):
+
+- figures, dates (read to one form: ISO, d/m/y either way, "5th of March", "March '26"), pick names,
+  score words and `by`, the readout's value+unit, `max`, `word` and direction (judged together, in the
+  sentence of the value).
+- a command is backed only if it EQUALS a whole inline code span, a whole line of a fenced block or a
+  whole source line (joined by `&& ; |` only as the whole text; never ending in `\`). No prose
+  matching.
+- a myth only if the source itself says myth/misconception/debunked/"contrary to popular belief"
+  in that sentence, in a heading above, or in a next sentence starting That/This/It.
+- support (`SUPPORT_OVERLAP` 0.5 of the content words, word endings ignored): procedure actions
+  (`step.instruction`, `howto.steps.do`, `ifthen.then`), and the claims easy to pad: `howto.done`,
+  `changes.after`, `stairs.detail`, `cycle.detail`, `picks.what`, `qa.a`, `roadmap` items. A changes
+  `before` needs the same, and one that only says "not there" ("Not supported", "No X", "N/A") needs
+  the source to say it of that item in its sentence. Removing an invented action is not a "lost step".
+- droppable (removed, logged): `cmd path needs max unit better word by`. Any other unbacked fact goes
+  back to the model once and is then removed a whole list item at a time (for `changes`, when that
+  would leave the list under its minimum only the unbacked side goes, and the slide is plain text
+  from what is left).
 
 **Not in a list post.** `compose.list_items` ignores components, and a list deck drops any the
 model adds: one card per item stays the rule.
