@@ -70,6 +70,35 @@ async def test_a_post_that_links_its_items_is_built_from_them_not_searched(
     assert _gh("bravo") in fake_llm.calls[1].user, "the post's own links are shown"
 
 
+@pytest.mark.parametrize("line", [
+    "\u2022 [{n}]({u}) \u2014 does a job", "1. [{n}]({u}): does a job", "**2. **[**{n}**]({u})"])
+async def test_a_posts_own_linked_list_is_not_read_together_with_its_pages(
+        fake_llm, fake_http, settings, line):
+    """Item 2006: the parts of the first tool's page were read as the list's items."""
+    post = "Four tools worth trying:\n" + "\n".join(line.format(n=n, u=_gh(n)) for n in TOOLS)
+    fake_llm.queue(_plan())
+    fake_llm.queue(_things(*[(n.title(), _gh(n)) for n in TOOLS]))
+
+    out = await enumerate_items(_item(post, pages=_pages()), fake_llm, fake_http, settings)
+
+    assert [n["name"] for n in out["research"]] == TOOLS
+    shown = fake_llm.calls[1].user
+    assert _gh("delta") in shown
+    assert "is a small tool for one job" not in shown, "a page's own parts are not items"
+
+
+async def test_two_linked_lines_do_not_hide_the_article_that_holds_the_list(
+        fake_llm, fake_http, settings):
+    article = "https://news.example/best-tools"
+    fake_llm.queue(_plan())
+    fake_llm.queue({"things": [
+        {"name": n.title(), "detail": "d", "source": "2", "url": ""} for n in TOOLS]})
+    post = f"The best small tools of the year, tested by us:\n- [The list]({article})\n- [Archive](https://news.example/old)"
+    await enumerate_items(_item(post, pages=[(article, "1. Alpha 2. Bravo 3. Charlie")]),
+                          fake_llm, fake_http, settings)
+    assert "2. Bravo" in fake_llm.calls[-1].user
+
+
 async def test_the_list_can_live_in_a_linked_article(fake_llm, fake_http, settings):
     article = "https://news.example/best-tools"
     fake_llm.queue(_plan())

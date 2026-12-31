@@ -658,6 +658,11 @@ async def _search_items(
     return notes, confidence
 
 
+#: A bulleted or numbered line holding a link: one item of the post's own list.
+_LINKED_ITEM = re.compile(
+    r"^\W*(?:[\u2022\u25aa\u25e6\u2023\u00b7*\u2013-]|\d{1,2}[.)]).*https?://", re.M)
+
+
 async def _listed_in_source(item: Item, plan: dict, llm, http, settings) -> list[dict]:
     """The items the post itself names, or the pages it links to list, in their order.
 
@@ -669,6 +674,8 @@ async def _listed_in_source(item: Item, plan: dict, llm, http, settings) -> list
         return []
     pages = [p for p in ((item.extracted or {}).get("url_texts") or [])
              if p.get("text") and p.get("url")][:MAX_SOURCES - 1]
+    if len(_LINKED_ITEM.findall(item.raw_text or "")) >= MIN_LIST_ITEMS:
+        pages = []  # each page is about one item, and its parts were read as items (2006)
     sources = [
         {"url": "", "title": "The post", "text": (item.raw_text or "").strip(),
          "score": SOURCE_ITEM_SCORE},
