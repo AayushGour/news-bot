@@ -7,6 +7,8 @@ closing slides while the cover still said eight; a deck with no items was
 published; a links slide repeated one URL. All text and names below are invented.
 """
 
+import time
+
 import pytest
 
 from pipeline.conversation import NeedsInput
@@ -14,7 +16,7 @@ from pipeline.deck_shape import MAX_LIST_ITEMS, MAX_SLIDES, MIN_LIST_ITEMS
 from pipeline.errors import Retryable
 from pipeline.models import Item, Status
 from pipeline.stages.compose import compose, normalise_slides
-from pipeline.stages.enumerate_items import MAX_ITEMS, enumerate_items
+from pipeline.stages.enumerate_items import MAX_ITEMS, _holds_its_own_list, enumerate_items
 
 # ---------------------------------------------------------------- enumerate
 
@@ -68,6 +70,64 @@ async def test_a_post_that_links_its_items_is_built_from_them_not_searched(
     assert not [c for c in fake_http.calls if c.params], "must not search"
     assert fake_llm.calls[1].role == "good"
     assert _gh("bravo") in fake_llm.calls[1].user, "the post's own links are shown"
+
+
+@pytest.mark.parametrize("line", [
+    "\u2022 [{n}]({u}) \u2014 does one job", "1. [{n}]({u}): does one job",
+    "**2. **[**{n} does one job**]({u})", "  * {n} does one job {u}"])
+async def test_a_posts_own_linked_list_is_not_read_together_with_its_pages(
+        fake_llm, fake_http, settings, line):
+    """Item 2006: the parts of the first tool's page were read as the list's items."""
+    post = "Four tools worth trying:\n" + "\n".join(line.format(n=n, u=_gh(n)) for n in TOOLS)
+    fake_llm.queue(_plan())
+    fake_llm.queue(_things(*[(n.title(), _gh(n)) for n in TOOLS]))
+
+    out = await enumerate_items(_item(post, pages=_pages()), fake_llm, fake_http, settings)
+
+    assert [n["name"] for n in out["research"]] == TOOLS
+    shown = fake_llm.calls[1].user
+    assert _gh("delta") in shown
+    assert "is a small tool for one job" not in shown, "a page's own parts are not items"
+
+
+def _lines(line, n=4, u="https://x.example/{i}"):
+    return "\n".join(line.format(i=i, u=u.format(i=i)) for i in range(n))
+
+
+@pytest.mark.parametrize("text,own", [
+    (_lines("- Tool {i} does one job: {u}", MIN_LIST_ITEMS), True),
+    (_lines("- Tool {i} does one job: {u}", MIN_LIST_ITEMS - 1), False),
+    (_lines("- {u}"), False),                                   # only the pages describe these
+    (_lines("- Site: {u}"), False),                             # a footer
+    (_lines("- Read this now: {u}"), False),                    # three words say little
+    ("- One tool does one job: https://a.example https://b.example https://c.example", False),
+    (_lines("- Read more about it: {u}", u="https://x.example/a"), False),   # one link repeated
+    (_lines("Tool {i} does one job: {u}"), False),              # no bullets
+    (_lines("**Tool {i} does** one job: {u}"), False),          # bold is not a bullet
+])
+def test_what_counts_as_a_posts_own_list(text, own):
+    assert _holds_its_own_list(text) is own
+
+
+@pytest.mark.parametrize("text", [
+    "\n" * 5000 + "\u2022" * 5000, "\n" * 5000 + "-" * 5000, "- " * 5000, ".\n" * 5000,
+    "- " + "[(" * 5000, "- " + "https://" * 1300, "- " + "a." * 5000])
+def test_a_hostile_post_cannot_stall_the_list_check(text):
+    start = time.perf_counter()
+    _holds_its_own_list(text)
+    assert time.perf_counter() - start < 1
+
+
+async def test_two_linked_lines_do_not_hide_the_article_that_holds_the_list(
+        fake_llm, fake_http, settings):
+    article = "https://news.example/best-tools"
+    fake_llm.queue(_plan())
+    fake_llm.queue({"things": [
+        {"name": n.title(), "detail": "d", "source": "2", "url": ""} for n in TOOLS]})
+    post = f"The best small tools of the year, tested by us:\n- [The list]({article})\n- [Archive](https://news.example/old)"
+    await enumerate_items(_item(post, pages=[(article, "1. Alpha 2. Bravo 3. Charlie")]),
+                          fake_llm, fake_http, settings)
+    assert "2. Bravo" in fake_llm.calls[-1].user
 
 
 async def test_the_list_can_live_in_a_linked_article(fake_llm, fake_http, settings):
