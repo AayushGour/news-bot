@@ -53,8 +53,6 @@ def deck() -> tuple[list[dict], list[int]]:
             add(D.min_slide(kind))
             add(D.max_slide(kind), pin=True)
             add(D.max_slide(kind, few=True))
-            add(D.max_slide(kind, slack=True))  # text the composer lets run over its cap
-            add(D.max_slide(kind, few=True, slack=True))
     four = D.max_slide("howto")  # sizing changes at 3, 4 and 5 steps
     four["steps"] = four["steps"][:4]
     add(four)
@@ -108,3 +106,15 @@ async def test_components_fit_and_match_golden(theme, settings, tmp_path):
         if got.size != want.size or ImageChops.difference(got, want).getbbox():
             bad.append(f"{n:02d}({slides[index]['type']})")
     assert not bad, f"{theme}: slides differ from golden: {', '.join(bad)}"
+
+
+@pytest.mark.parametrize("theme", available_themes())
+async def test_text_at_the_composers_slack_fits_every_theme(theme, settings, tmp_path):
+    """The composer keeps text up to ``TEXT_SLACK`` times its cap (less for a few types): that must
+    fit, or trip the guard, in every theme. Rendered apart from the pixel deck, whose page counters
+    the goldens pin."""
+    slides = [D.max_slide(k, few=few, slack=True) for k in E.COMPONENT_TYPES if k != "cycle" for few in (False, True)]
+    cfg = replace(settings, media_dir=tmp_path / "media", template_dir=ROOT / "templates",
+                  theme_path=ROOT / "config" / "theme.json", theme=theme)
+    out = await render(Item(id=1, source="channel", status=Status.COMPOSED, slides=slides), cfg)
+    assert len(out["rendered_paths"]) == len(slides)
