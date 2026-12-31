@@ -25,9 +25,11 @@ from __future__ import annotations
 import copy
 import logging
 import re
+import unicodedata
 from difflib import SequenceMatcher
 from typing import NamedTuple
 
+from .components import measure_direction
 from .elements import COMPONENT_LIMITS, MIN_ITEMS, slide_strings
 
 log = logging.getLogger(__name__)
@@ -401,7 +403,8 @@ def headline_count_slides(slides: list[dict], intent: str) -> list[int]:
 
 def _norm_text(s: str) -> str:
     """Normalize text: lowercase, fold curly quotes, replace punctuation with spaces, collapse whitespace."""
-    s = (s or "").lower()
+    s = unicodedata.normalize("NFKD", (s or "").lower())
+    s = "".join(c for c in s if not unicodedata.combining(c))  # "Café" is "cafe"
     # Fold curly quotes to ASCII straight quotes
     s = (s.replace("\u2018", "'").replace("\u2019", "'")
           .replace("\u201c", '"').replace("\u201d", '"'))
@@ -691,15 +694,14 @@ def slide_backed(slide: dict, material: str) -> bool:
 
 #: Which facts of each component type must be traced to the source, as ``field path: check``.
 #: ``*`` is every item of a list. A figure is any number in the text; a date is a ``when``
-#: (figures AND its month/quarter words); a name is a command, product, pick or score word.
+#: (figures AND its month/quarter words); a name is a command, product, pick or score word. A
+#: readout's value, maximum, word and direction are judged together (``_reading_faults``).
 COMPONENT_CHECKS: dict[str, tuple[tuple[str, str], ...]] = {
     "step": (("instruction", "figures"), ("tip", "figures"), ("cmd", "command"), ("path.*", "name")),
     "howto": (("needs.*", "name"), ("steps.*.do", "figures"), ("steps.*.cmd", "command"),
               ("done", "figures")),
     "timeline": (("events.*.when", "date"), ("events.*.what", "figures")),
-    "readout": (("reading.value", "figures"), ("reading.max", "figures"),
-                ("reading.better", "direction"), ("reading.word", "name"), ("reading.by", "name"),
-                ("rows.*.v", "figures"), ("note.text", "figures")),
+    "readout": (("reading.by", "name"), ("rows.*.v", "figures"), ("note.text", "figures")),
     "mythbust": (("pairs.*.myth", "myth"), ("pairs.*.fact", "figures")),
     "changes": (("changes.*.before", "figures"), ("changes.*.after", "figures")),
     "ifthen": (("rules.*.if", "figures"), ("rules.*.then", "figures")),
@@ -713,74 +715,196 @@ COMPONENT_CHECKS: dict[str, tuple[tuple[str, str], ...]] = {
 #: a score word, who rated it, a chip): removed and logged. Any other unbacked fact sends the
 #: slide back to the model, and a slide still unbacked after that is dropped.
 COMPONENT_DROPPABLE = frozenset({"cmd", "path", "needs", "max", "better", "word", "by"})
+#: Characters of model-written text a message back to the model may repeat (editorial).
+QUOTED_MAX = 60
 #: Editorial: share of a myth's content words the source must contain.
 MYTH_OVERLAP = 0.6
+#: A heading line above a sentence is at most this long and does not end like a sentence.
+HEADING_MAX = 60
 _STOPWORDS = frozenset(
     "a an and are as at be by can do does for in is it not of on or that the their they this to was were will with you your".split())
+#: Only words that really correct a belief: not "actually", "never" or "isn't".
 _MYTH_CUE = re.compile(
-    r"\b(?:myths?|misconceptions?|misunderstand\w*|mistaken|not true|untrue|false|wrong|incorrect"
-    r"|actually|contrary|debunk\w*|rumou?rs?|belie(?:f|fs|ve|ves|ved)|assum\w+|isn'?t|doesn'?t|aren'?t|never)\b", re.I)
+    r"\b(?:myths?|misconceptions?|false|debunk(?:ed|s)?|contrary to|common belief"
+    r"|(?:people|many|some|most|everyone|you) (?:believe|think|assume)[sd]?)\b", re.I)
+_BETTER_WORDS = r"(?:better|good|best)"
 _DIRECTION_CUE = {
-    "higher": re.compile(r"\b(?:higher|more|bigger|larger)\b[^.]{0,20}\b(?:better|good|best)\b|\bthe (?:higher|more)\b"
-                         r"|\bbetter\b[^.]{0,10}\bhigher\b", re.I),
-    "lower": re.compile(r"\b(?:lower|less|smaller|fewer)\b[^.]{0,20}\b(?:better|good|best)\b|\bthe (?:lower|less|fewer)\b"
-                        r"|\bbetter\b[^.]{0,10}\blower\b", re.I),
+    "higher": re.compile(rf"\b(?:higher|more|bigger|larger)\b[^.]{{0,20}}\b{_BETTER_WORDS}\b"
+                         rf"|\b{_BETTER_WORDS}\b[^.]{{0,10}}\bhigher\b", re.I),
+    "lower": re.compile(rf"\b(?:lower|less|smaller|fewer)\b[^.]{{0,20}}\b{_BETTER_WORDS}\b"
+                        rf"|\b{_BETTER_WORDS}\b[^.]{{0,10}}\blower\b", re.I),
 }
-_MONTHS = frozenset(
+_MONTHS = ("jan feb mar apr may jun jul aug sep oct nov dec").split()
+_MONTH_NAMES = frozenset(
     "january february march april may june july august september october november december "
     "jan feb mar apr jun jul aug sep sept oct nov dec".split())
 _QUARTER = re.compile(r"^q[1-4]$")
+_NAMED_QUARTER = re.compile(r"\b(first|1st|second|2nd|third|3rd|fourth|4th) quarter\b")
+_QUARTER_NO = {"first": 1, "1st": 1, "second": 2, "2nd": 2, "third": 3, "3rd": 3, "fourth": 4, "4th": 4}
+_ISO_DATE = re.compile(r"\b(\d{4})-(\d{1,2})-(\d{1,2})\b")
+_SLASH_DATE = re.compile(r"\b(\d{1,2})[/.](\d{1,2})[/.](\d{4})\b")
+_SHORT_YEAR = re.compile(r"['\u2019](\d\d)\b")
+
+
+class _Sentence(NamedTuple):
+    text: str
+    numbers: frozenset  # its figures, typed
+    words: frozenset
+    heading: str  # the short line above it, if the line above reads as a heading
 
 
 class _Facts(NamedTuple):
-    """The source, read once: its figures, its text spaced for whole-word matches, its words."""
+    """The source, read once: its figures, its lines (a command ends at a line end), its
+    sentences, and its words and dates."""
 
     numbers: set
-    flat: str
+    lines: list
+    sentences: list
     padded: str
     words: frozenset
     dates: frozenset  # its month names (by their first three letters, so "Mar" is "March") and quarters
 
 
+def _quarters(norm: str) -> str:
+    """"third quarter" is "q3": the same quarter, however it is written."""
+    return _NAMED_QUARTER.sub(lambda m: f"q{_QUARTER_NO[m.group(1)]}", norm)
+
+
 def _date_words(words) -> frozenset:
-    return frozenset(w[:3] if w in _MONTHS else w for w in words if w in _MONTHS or _QUARTER.match(w))
+    return frozenset(w[:3] if w in _MONTH_NAMES else w for w in words if w in _MONTH_NAMES or _QUARTER.match(w))
 
 
 def _facts(material: str) -> _Facts:
-    norm = _norm_text(material)
-    return _Facts(typed_numbers_in(material), re.sub(r"\s+", " ", material or ""),
-                  f" {norm} ", frozenset(norm.split()), _date_words(norm.split()))
+    lines = [re.sub(r"\s+", " ", line).strip() for line in (material or "").splitlines()]
+    sentences, above = [], ""
+    for line in lines:
+        if not line:
+            continue
+        heading = above if above and len(above) <= HEADING_MAX and not above.endswith((".", "!", "?")) else ""
+        for text in re.split(r"(?<=[.!?])\s+", line):
+            sentences.append(_Sentence(text, frozenset(typed_numbers_in(text)),
+                                       frozenset(_norm_text(text).split()), heading))
+        above = line
+    norm = _quarters(_norm_text(material))
+    return _Facts(typed_numbers_in(material), [line for line in lines if line], sentences, f" {norm} ",
+                  frozenset(norm.split()), _date_words(norm.split()))
+
+
+def _q(text) -> str:
+    """Model-written text repeated in a message to the model: bounded, one line, quoted."""
+    return repr(str(text)[:QUOTED_MAX])
+
+
+def _unbacked(text: str, numbers) -> list[str]:
+    """The figures in ``text`` no number in ``numbers`` backs. A number WORD ("one", "no one",
+    "two-factor") is prose, not a figure."""
+    return sorted(f"{v:g}" for v, c in typed_numbers_in(text)
+                  if c not in ("word", "raw_mag") and not _token_backed(v, c, numbers))
+
+
+def _numeric_date_faults(text: str, facts: _Facts) -> str | None:
+    """Fault for a date written in digits (2026-03-12, 12/03/2026), None when backed or not one."""
+    readings = [(int(y), int(m), int(d)) for y, m, d in _ISO_DATE.findall(text)]
+    for a, b, y in _SLASH_DATE.findall(text):  # day first or month first: either reading may match
+        readings += [(int(y), int(m), int(d)) for m, d in ((a, b), (b, a)) if 1 <= int(m) <= 12]
+    if not readings:
+        return None
+    if any(text in line for line in facts.lines):
+        return None
+    for year, month, day in readings:
+        if (1 <= month <= 12 and 1 <= day <= 31 and any((float(year), c) in facts.numbers for c in ("num",))
+                and _MONTHS[month - 1] in facts.dates and any((float(day), c) in facts.numbers for c in ("num",))):
+            return None
+    return f"the date {_q(text)} is not in the source"
+
+
+def _date_fault(text: str, facts: _Facts) -> str | None:
+    if (fault := _numeric_date_faults(text, facts)) is not None or (
+            _ISO_DATE.search(text) or _SLASH_DATE.search(text)):
+        return fault
+    text = _SHORT_YEAR.sub(r"20\1", text)
+    if bad := _unbacked(text, facts.numbers):
+        return f"figure(s) {', '.join(bad)} are not in the source"
+    missing = _date_words(_quarters(_norm_text(text)).split()) - facts.dates
+    return f"{', '.join(sorted(missing))} is not in the source" if missing else None
+
+
+def _command_fault(text: str, facts: _Facts) -> str | None:
+    """A command is backed only as a WHOLE command on a line of the source: after a space, a quote,
+    a backtick, "(" or the line start, and before a quote, a backtick, ")", sentence punctuation
+    or the line end. Not inside a longer word ("digital" for git), not a longer argument
+    ("ember==2.0.1", "/tmp/x") and not a prefix of a longer command line: a cut command is
+    dangerous."""
+    command = re.sub(r"^[$>#]\s*", "", re.sub(r"\s+", " ", text.strip().strip("`").strip()))
+    if not command:
+        return None
+    whole = re.compile(r"(?<![^\s\"'`(])" + re.escape(command) + r"(?=\s*$|[\"'`)]|[.,;:!?](?:\s|$))")
+    if any(whole.search(line) for line in facts.lines):
+        return None
+    return f"command {_q(text)} is not in the source as a whole command"
+
+
+def _name_fault(text: str, facts: _Facts) -> str | None:
+    clipped = text.endswith("…")  # a name cut at its cap is checked by its start
+    norm = _norm_text(text[:-1] if clipped else text)
+    if norm and (f" {norm}" if clipped else f" {norm} ") not in facts.padded:
+        return f"{_q(text)} is not in the source"
+    return None
+
+
+def _myth_fault(text: str, facts: _Facts) -> str | None:
+    """The source must say the myth (most of its words in ONE sentence) and correct it: a real
+    correction word in that sentence, the next one, or a short heading above it."""
+    words = {w for w in _norm_text(text).split() if w not in _STOPWORDS and len(w) > 2}
+    for i, sentence in enumerate(facts.sentences):
+        if words and len(words & sentence.words) / len(words) >= MYTH_OVERLAP:
+            after = facts.sentences[i + 1].text if i + 1 < len(facts.sentences) else ""
+            if any(_MYTH_CUE.search(t) for t in (sentence.text, after, sentence.heading)):
+                return None
+    return f"the source does not state and correct the myth {_q(text)}"
+
+
+def _reading_faults(slide: dict, facts: _Facts) -> list[tuple[tuple, str]]:
+    """A reading's value (with its unit), maximum, word and direction, judged TOGETHER: the
+    value in some sentence, and the maximum and the word in that same sentence. A direction the
+    measure's name already decides is not asked of the source; otherwise a cue ("higher accuracy
+    is better") must be in one sentence that also names the measure."""
+    reading = slide.get("reading")
+    if not isinstance(reading, dict):
+        return []
+    label = {w for w in _norm_text(str(reading.get("label") or "")).split() if w not in _STOPWORDS and len(w) > 2}
+    value, unit = reading.get("value"), str(reading.get("unit") or "")
+    faults = []
+    if value is None:
+        about = [s for s in facts.sentences if label & s.words]
+    else:
+        text = f"{value:g}%" if unit == "%" else f"{value:g}"
+        about = [s for s in facts.sentences
+                 if not _unbacked(text, s.numbers) and (unit in ("", "%") or unit.lower() in s.text.lower())]
+        if not about:
+            faults.append((("reading", "value"), f"{text}{'' if unit in ('', '%') else ' ' + unit} is not stated as such in one sentence"))
+    if reading.get("max") is not None and not any(not _unbacked(f"{reading['max']:g}", s.numbers) for s in about):
+        faults.append((("reading", "max"), "the maximum is not in the sentence of the value"))
+    word = _norm_text(str(reading.get("word") or ""))
+    if word and not any(f" {word} " in f" {_norm_text(s.text)} " for s in about):
+        faults.append((("reading", "word"), f"{_q(reading['word'])} is not in the sentence of the value"))
+    better = reading.get("better")
+    if better in _DIRECTION_CUE and better != measure_direction(reading.get("label")) and not any(
+            label & s.words and _DIRECTION_CUE[better].search(s.text) for s in facts.sentences):
+        faults.append((("reading", "better"), f"the source does not say {better} is better for this measure"))
+    return faults
+
+
+_FAULT = {"date": _date_fault, "command": _command_fault, "name": _name_fault, "myth": _myth_fault}
 
 
 def _fact_fault(check: str, value, facts: _Facts) -> str | None:
     """Why ``value`` is not in the source, or None when it is (or cannot be told)."""
     text = f"{value:g}" if isinstance(value, float) else str(value)
-    if check in ("figures", "date"):
-        bad = unbacked_figures(text, facts.numbers)
-        if bad:
-            return f"figure(s) {', '.join(bad)} are not in the source"
-        if check == "date":
-            missing = _date_words(_norm_text(text).split()) - facts.dates
-            if missing:
-                return f"{', '.join(sorted(missing))} is not in the source"
-    elif check == "command":
-        command = re.sub(r"^[$>#]\s*", "", re.sub(r"\s+", " ", text.strip().strip("`").strip()))
-        if command and command not in facts.flat:
-            return f"command {text!r} is not in the source"
-    elif check == "name":
-        norm = _norm_text(text)
-        if norm and f" {norm} " not in facts.padded:
-            return f"{text!r} is not in the source"
-    elif check == "direction":
-        cue = _DIRECTION_CUE.get(str(value).lower())
-        if cue is not None and not cue.search(facts.flat):
-            return f"the source does not say {value} is better"
-    elif check == "myth":
-        words = [w for w in _norm_text(text).split() if w not in _STOPWORDS and len(w) > 2]
-        found = sum(w in facts.words for w in words)
-        if not words or found / len(words) < MYTH_OVERLAP or not _MYTH_CUE.search(facts.flat):
-            return f"the source does not state the myth {text!r}"
-    return None
+    if check == "figures":
+        bad = _unbacked(text, facts.numbers)
+        return f"figure(s) {', '.join(bad)} are not in the source" if bad else None
+    return _FAULT[check](text, facts)
 
 
 def _at(value, parts: list[str], path: tuple = ()):
@@ -798,12 +922,13 @@ def _at(value, parts: list[str], path: tuple = ()):
 def component_faults(slide: dict, material: str | _Facts) -> list[tuple[tuple, str]]:
     """``(path, reason)`` for every fact of a component slide the source does not back."""
     facts = material if isinstance(material, _Facts) else _facts(material)
-    return [
+    found = [
         (path, reason)
         for pattern, check in COMPONENT_CHECKS.get(slide.get("type"), ())
         for path, value in _at(slide, pattern.split("."))
         if value not in (None, "") and (reason := _fact_fault(check, value, facts))
     ]
+    return found + (_reading_faults(slide, facts) if slide.get("type") == "readout" else [])
 
 
 def _remove(slide: dict, path: tuple) -> None:
@@ -818,12 +943,13 @@ def _remove(slide: dict, path: tuple) -> None:
 
 def back_components(slides: list[dict], material: str) -> tuple[list[dict], dict[int, list[str]]]:
     """The deck with every unbacked DROPPABLE component fact removed (logged), and
-    ``{slide index: problems}`` for slides still carrying an unbacked fact that is not.
+    ``{id(slide): problems}`` (the slides of the returned deck) for slides still carrying an unbacked
+    fact that is not droppable. Keyed by identity: positions change when slides are replaced.
 
     Component slides are checked against ``material``; every other slide is returned as it was."""
     facts = _facts(material)
     out, bad = [], {}
-    for index, slide in enumerate(slides):
+    for slide in slides:
         faults = component_faults(slide, facts) if slide.get("type") in COMPONENT_CHECKS else []
         if not faults:
             out.append(slide)
@@ -833,11 +959,11 @@ def back_components(slides: list[dict], material: str) -> tuple[list[dict], dict
             field = next(x for x in reversed(path) if isinstance(x, str))
             where = ".".join(map(str, path))
             if field in COMPONENT_DROPPABLE:
-                log.warning("%s slide %r: %s dropped, %s", slide["type"], slide.get("headline"), where, reason)
+                log.warning("%s slide %s: %s dropped, %s", slide["type"], _q(slide.get("headline")), where, reason)
                 _remove(fixed, path)
             else:
-                problems.append(f"the {slide['type']} slide {slide.get('headline')!r} ({where}): {reason}")
+                problems.append(f"the {slide['type']} slide {_q(slide.get('headline'))} ({where}): {reason}")
         out.append(fixed)
         if problems:
-            bad[index] = problems
+            bad[id(fixed)] = problems
     return out, bad

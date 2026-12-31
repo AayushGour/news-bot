@@ -10,7 +10,7 @@ from pipeline.component_clean import (
     NUMBER_MAX,
     clean_component,
     loop_slide,
-    plain_bullets,
+    plain_slide,
     repair_step_sequences,
 )
 from pipeline.elements import COMPONENT_LIMITS, cycle_caps
@@ -23,7 +23,7 @@ def _step(no=1, of=3, **extra):
 
 def _readout(**reading):
     return {"type": "readout", "headline": "Score",
-            "reading": {"label": "Accuracy", **reading}, "rows": [{"k": "On", "v": "Test set"}]}
+            "reading": {"label": "Quality", **reading}, "rows": [{"k": "On", "v": "Test set"}]}
 
 
 # ------------------------------------------------------------------ step numbers
@@ -148,7 +148,7 @@ def test_better_is_lower_cased_and_anything_else_is_dropped():
 def test_blank_unit_and_word_are_trimmed_or_dropped_and_tone_is_ignored():
     reading = clean_component("readout", {**_readout(unit=" % ", word="  ", by=" Epoch ", tone="green"),
                                           "tone": "green"})
-    assert reading["reading"] == {"label": "Accuracy", "unit": "%", "by": "Epoch"}
+    assert reading["reading"] == {"label": "Quality", "unit": "%", "by": "Epoch"}
     assert "tone" not in reading
 
 
@@ -242,15 +242,15 @@ def test_cycle_centre_is_capped_and_optional():
 # ------------------------------------------------------------------ the plain fallback
 
 
-def test_plain_bullets_keep_every_fact_of_a_slide_that_could_not_be_drawn():
+def test_a_plain_slide_keeps_every_fact_of_a_slide_that_could_not_be_drawn():
     raw = {"type": "mythbust", "headline": "H", "pairs": [{"myth": "Cats hate water", "fact": "Many swim"}],
            "tone": "red"}
-    assert plain_bullets(raw) == ["Cats hate water - Many swim"]
+    assert plain_slide(raw)["bullets"] == ["Cats hate water - Many swim"]
 
 
-def test_plain_bullets_skip_drawing_instructions_and_nulls():
-    assert plain_bullets({"headline": "H", "step_no": 2, "step_of": 3, "instruction": "Tap", "tip": None,
-                          "path": ["A", "B"], "prev": "x"}) == ["Tap", "A > B"]
+def test_a_plain_slide_skips_drawing_instructions_and_nulls():
+    assert plain_slide({"type": "step", "headline": "H", "step_no": 2, "step_of": 3, "instruction": "Tap",
+                        "tip": None, "path": ["A", "B"], "prev": "x"})["bullets"] == ["Tap", "Path: A > B"]
 
 
 # ------------------------------------------------------------------ step sequences
@@ -288,7 +288,7 @@ def test_a_lone_step_is_no_sequence_and_keeps_its_facts_as_a_point():
     slides = [_step(2, 3, path=["Settings"], cmd="ls") | {"headline": "Only"}]
     out = repair_step_sequences(slides)
     assert out[0]["type"] == "point" and out[0]["headline"] == "Only"
-    assert out[0]["bullets"] == ["Tap the gear.", "Settings", "ls"]
+    assert out[0]["bullets"] == ["Tap the gear.", "Path: Settings", "ls"]
     assert "step_no" not in out[0]
 
 

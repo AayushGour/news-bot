@@ -4,11 +4,15 @@ from __future__ import annotations
 
 import pytest
 
+from pipeline.component_clean import clean_component
 from pipeline.components import measure_direction, score_tone
 
 
 def tone(label, value, unit="%", **extra):
-    return score_tone({"label": label, "value": value, "unit": unit, **extra})
+    """The tone a reading draws with, after compose has cleaned it (that reads the direction)."""
+    raw = {"type": "readout", "headline": "H", "rows": [{"k": "a", "v": "b"}],
+           "reading": {"label": label, "value": value, "unit": unit, **extra}}
+    return score_tone(clean_component("readout", raw)["reading"])
 
 
 @pytest.mark.parametrize("label, want", [
@@ -16,7 +20,7 @@ def tone(label, value, unit="%", **extra):
     ("Character loss", "lower"), ("Error rate", "lower"), ("Latency", "lower"), ("Downtime", "lower"),
     ("Hallucination rate", "lower"), ("CVSS score", "lower"), ("Risk score", "lower"),
     ("Known vulnerabilities", "lower"), ("Cost", "lower"),
-    ("Error detection accuracy", "higher"), ("Loss recovery success", "higher"),
+    ("Error detection accuracy", "higher"), ("Loss recovery success", None),
     ("Accuracy loss", "lower"), ("Vibes", None), ("Score", None), ("", None), (None, None), (5, None),
     ("Terrorism", None),  # whole words only: "error" inside "terror" is nothing
 ])
@@ -35,7 +39,7 @@ def test_a_low_character_loss_is_green_and_a_high_one_red():
 def test_error_rate_and_head_noun_cases():
     assert tone("Error rate", 2) == "good" and tone("Error rate", 60) == "bad"
     assert tone("Error detection accuracy", 95) == "good" and tone("Error detection accuracy", 30) == "bad"
-    assert tone("Loss recovery success", 90) == "good"
+    assert tone("Loss recovery success", 90) == "none"  # not a plain name: neutral, never a guess
 
 
 def test_the_name_overrides_what_the_model_says():

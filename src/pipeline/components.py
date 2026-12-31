@@ -75,43 +75,57 @@ def _number(value: object) -> float | None:
     return number if math.isfinite(number) else None
 
 
-#: Which way is better is a fact about the MEASURE, so its name decides, whole words only:
-#: "a low accuracy is bad, a low character loss is good". Editorial. A name with words from
-#: both sides ("error detection accuracy", "loss recovery success") is read by its head noun,
-#: the LAST word that matches. A name that matches nothing decides nothing.
+#: Which way is better is a fact about the MEASURE, so its name decides: "a low accuracy is bad,
+#: a low character loss is good". Editorial, and deliberately narrow: only a plain name decides
+#: (see ``measure_direction``); anything else is unknown, and a wrong colour is worse than none.
 HIGHER_BETTER = frozenset({
-    "accuracy", "precision", "recall", "success", "uptime", "coverage", "satisfaction",
-    "f1", "pass rate",
+    "accuracy", "precision", "recall", "success", "uptime", "coverage", "satisfaction", "f1", "pass",
 })
 LOWER_BETTER = frozenset({
-    "loss", "error", "errors", "failure", "failures", "latency", "delay", "downtime",
-    "vulnerability", "vulnerabilities", "hallucination", "hallucinations", "cost", "price",
-    "cvss", "severity", "risk",
+    "loss", "error", "errors", "failure", "failures", "latency", "delay", "downtime", "vulnerability",
+    "vulnerabilities", "hallucination", "hallucinations", "cost", "price", "cvss", "severity", "risk",
 })
+#: A trailing word that only says how the measure is expressed.
+_UNIT_WORDS = frozenset({"rate", "score", "level", "percentage", "percent", "ratio"})
+#: Words that turn a measure into another one ("loss of accuracy", "attack success rate",
+#: "error correction"): a name with any of them is not plain.
+_TWISTS = frozenset({
+    "of", "in", "for", "on", "per", "vs", "to", "after", "before", "without", "with", "and", "or",
+    "attack", "attacks", "jailbreak", "exploit", "fraud", "drop", "drops", "reduction", "reduced",
+    "savings", "correction", "recovery", "free", "fixed", "patched", "improvement", "efficiency",
+    "detection",
+})
+#: The only names that hold two measure words: "error detection accuracy" is about accuracy,
+#: "accuracy loss" about loss.
+_COMPOUNDS = frozenset({("error", "detection", "accuracy"), ("accuracy", "loss")})
 _WORDS = re.compile(r"[a-z0-9]+")
 
 
 def measure_direction(label: object) -> str | None:
-    """"higher" or "lower" from a measure's name, or None when its name does not say."""
+    """"higher" or "lower" from a measure's name, or None when it is not a plain one.
+
+    Trailing rate/score/level are dropped; the LAST word must be a known measure and every
+    other word harmless: no second measure word (bar the two compounds above), no preposition
+    and none of ``_TWISTS``. Read the name whole, before any clipping."""
     if not isinstance(label, str):
         return None
     words = _WORDS.findall(label.lower())
-    words += [f"{a} {b}" for a, b in zip(words, words[1:])]  # "pass rate"
-    hits = [(label.lower().find(w.split()[0]), w) for w in words]
-    named = [(at, w) for at, w in hits if w in HIGHER_BETTER or w in LOWER_BETTER]
-    if not named:
+    while words and words[-1] in _UNIT_WORDS:
+        words.pop()
+    if not words or words[-1] not in HIGHER_BETTER | LOWER_BETTER:
         return None
-    # the head noun: the match that ends last in the name ("pass rate" ends after "pass")
-    _, head = max(named, key=lambda hit: (hit[0] + len(hit[1]), len(hit[1])))
-    return BETTER_HIGHER if head in HIGHER_BETTER else BETTER_LOWER
+    others = words[:-1]
+    for compound in _COMPOUNDS:  # the one place two measure words may meet
+        if tuple(words[-len(compound):]) == compound:
+            others = words[:-len(compound)]
+    if any(w in _TWISTS or w in HIGHER_BETTER | LOWER_BETTER for w in others):
+        return None
+    return BETTER_HIGHER if words[-1] in HIGHER_BETTER else BETTER_LOWER
 
 
 def _better(reading: dict) -> str | None:
-    """The direction a number is judged by: the measure's name when it says, else the
-    model's ``better`` (compose keeps that only when the source states it)."""
-    named = measure_direction(reading.get("label"))
-    if named:
-        return named
+    """The direction a number is judged by: the reading's ``better`` (compose sets it from the
+    measure's name, or keeps the model's when the source states it)."""
     better = reading.get("better")
     return better if isinstance(better, str) and better in DIRECTION_TEXT else None
 

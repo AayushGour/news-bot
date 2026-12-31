@@ -26,6 +26,8 @@ MIN_TEXT_CHARS = 40
 #: Each text cut keeps this share of the current length.
 TEXT_KEEP = 0.8
 ELLIPSIS = "…"
+#: Component types that are a procedure: their text is shortened before anything else goes.
+PROCEDURES = ("step", "howto")
 
 
 def _fields(slide: dict) -> list[str]:
@@ -38,6 +40,8 @@ def _floor(slide: dict, field: str) -> int:
     """The fewest items ``field`` may keep: a repeating flow under its own floor is no loop."""
     if slide.get("repeat") and field == "steps":
         return FLOW_REPEAT_LIMITS["steps"].min
+    if slide.get("type") == "howto" and field == "steps":
+        return len(slide[field])  # a procedure never loses a step; its words are cut instead
     return MIN_ITEMS.get((slide.get("type"), field), 1)
 
 
@@ -83,14 +87,17 @@ def _drop_last(slide: dict, field: str) -> dict:
 def trim_slide(slide: dict) -> dict | None:
     """A copy of ``slide`` one step smaller, or None when it is already at the minimum."""
     fields = _fields(slide)
+    component = slide.get("type") in COMPONENT_LIMITS
+    nested = [(n, p) for f in fields if component and f not in _SHAPE_FIELDS and f not in _VERBATIM
+              for n, p in _component_texts(slide.get(f), (f,)) if n > MIN_TEXT_CHARS]
+    if nested and slide["type"] in PROCEDURES:  # words go before any item of a procedure
+        return _cut_at(slide, max(nested)[1])
     for field in fields:
         value = slide.get(field)
         if (isinstance(value, list) and field not in _SHAPE_FIELDS
                 and len(value) > _floor(slide, field)):
             return _drop_last(slide, field)
-    if slide.get("type") in COMPONENT_LIMITS:
-        nested = [(n, p) for f in fields if f not in _SHAPE_FIELDS and f not in _VERBATIM
-                  for n, p in _component_texts(slide.get(f), (f,)) if n > MIN_TEXT_CHARS]
+    if component:
         return _cut_at(slide, max(nested)[1]) if nested else None
     # (length, field, index) of every text that can still lose words; index None = scalar.
     texts = []

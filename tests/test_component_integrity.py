@@ -38,7 +38,7 @@ def _howto(cmd):
 
 
 @pytest.mark.parametrize("cmd", ["pip install ember==2.0", "$ pip install ember==2.0", "`pip install ember==2.0`",
-                                 "pip  install   ember==2.0", "pip install"])
+                                 "pip  install   ember==2.0"])
 def test_a_command_the_source_states_is_backed(cmd):
     assert _paths(_howto(cmd)) == []
 
@@ -74,14 +74,17 @@ def test_an_invented_maximum_is_caught():
 
 
 def test_an_invented_direction_is_caught_and_a_stated_one_is_not():
+    # "Accuracy" names its own direction; a vaguer measure needs the source to say it
     assert _paths(_readout(value=41, better="lower")) == ["reading.better"]
     assert _paths(_readout(value=41, better="higher")) == []
-    assert _paths(_readout(value=41, better="higher"), "Latency was 41 ms.") == ["reading.better"]
+    quality = {"label": "Quality", "value": 41}
+    assert _paths(_readout(**quality, better="higher"), "Quality was 41.") == ["reading.better"]
+    assert _paths(_readout(**quality, better="higher"), "Quality was 41. Higher quality is better.") == []
 
 
 def test_a_score_word_and_the_rater_must_be_in_the_source():
     assert _paths(_readout(value=41, word="Poor", by="Epoch AI")) == []
-    assert _paths(_readout(value=41, word="Excellent", by="Gartner")) == ["reading.word", "reading.by"]
+    assert _paths(_readout(value=41, word="Excellent", by="Gartner")) == ["reading.by", "reading.word"]
 
 
 def _timeline(when, what="It shipped"):
@@ -162,7 +165,7 @@ def test_back_components_removes_droppable_facts_and_logs_the_rest_as_problems()
 def test_back_components_flags_an_unbacked_required_fact_and_keeps_the_slide_to_judge():
     slide = _picks("Alpha", "Beta", "Omega")
     fixed, bad = back_components([slide], SOURCE)
-    assert list(bad) == [0] and "Omega" in bad[0][0] and fixed[0] == slide
+    assert list(bad) == [id(fixed[0])] and "Omega" in bad[id(fixed[0])][0] and fixed[0] == slide
 
 
 def test_a_removed_item_takes_its_emptied_list_with_it():

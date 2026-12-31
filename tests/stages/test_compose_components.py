@@ -24,6 +24,7 @@ from pipeline.stages.compose import (
     list_items,
     normalise_slides,
 )
+from pipeline.component_clean import plain_slide
 from tests.component_decks import max_slide, min_slide
 
 HOOK = {"type": "hook", "headline": "H", "sub": "s"}
@@ -173,19 +174,11 @@ def test_a_component_that_cannot_be_drawn_is_a_plain_point_with_its_facts(raw):
     assert out[0]["type"] == "point" and out[0]["bullets"] and out[0]["headline"] == raw["headline"]
 
 
-def test_a_removed_or_broken_step_leaves_a_consistent_numbered_sequence():
+def test_a_gap_in_a_sequence_is_never_renumbered_away_by_the_cleaning():
     steps = [{"type": "step", "headline": f"S{n}", "step_no": n, "step_of": 5, "instruction": "do it"}
              for n in (1, 2, 4, 5)]
     out = _norm(*steps)
-    assert [(s["step_no"], s["step_of"]) for s in out] == [(1, 4), (2, 4), (3, 4), (4, 4)]
-
-
-def test_a_sequence_is_judged_after_the_deck_is_cut_to_ten_slides():
-    steps = [{"type": "step", "headline": f"S{n}", "step_no": n, "step_of": 8, "instruction": "do it"}
-             for n in range(1, 9)]
-    out = normalise_slides([HOOK, *steps, TAIL])
-    numbers = [(s["step_no"], s["step_of"]) for s in out if s["type"] == "step"]
-    assert numbers == [(n, len(numbers)) for n in range(1, len(numbers) + 1)]
+    assert [(s["step_no"], s["step_of"]) for s in out] == [(1, 5), (2, 5), (4, 5), (5, 5)]
 
 
 # ------------------------------------------------------------------ headline counts
@@ -274,7 +267,7 @@ STEPS = [{"type": "howto", "headline": "Install", "steps": [
 
 async def test_an_invented_command_is_removed_and_the_rest_of_the_slide_ships(fake_llm, settings, caplog):
     caplog.set_level(logging.WARNING)
-    src = "To start, run pip install ember and then check the output."
+    src = "To start, run `pip install ember` and then check the output."
     fake_llm.queue_each([_doc(*STEPS)] * 4)
     fields = await compose(_item(src), fake_llm, settings)
     howto = next(s for s in fields["slides"] if s["type"] == "howto")
@@ -304,13 +297,13 @@ async def test_a_good_component_ships_and_numbers_the_steps(fake_llm, settings):
     assert [(s["step_no"], s["step_of"]) for s in fields["slides"] if s["type"] == "step"] == [(1, 3), (2, 3), (3, 3)]
 
 
-async def test_dropping_an_unbacked_step_renumbers_the_others(fake_llm, settings):
+async def test_dropping_an_unbacked_step_leaves_a_partial_overview_not_a_renumbered_procedure(fake_llm, settings):
     steps = [{"type": "step", "headline": f"Step {n}", "step_no": n, "step_of": 4,
               "instruction": "Wait 99 minutes." if n == 2 else "Do it."} for n in (1, 2, 3, 4)]
     fake_llm.queue_each([_doc(*steps, {"type": "point", "headline": "More", "bullets": ["a"]})] * 5)
     fields = await compose(_item("Do it. Do it. Do it."), fake_llm, settings)
-    got = [(s["step_no"], s["step_of"]) for s in fields["slides"] if s["type"] == "step"]
-    assert got == [(1, 3), (2, 3), (3, 3)]
+    assert "step" not in [s["type"] for s in fields["slides"]]
+    assert any("partial" in s["headline"] for s in fields["slides"])
 
 
 async def test_an_absence_claim_hidden_in_a_nested_field_still_trips_the_integrity_gate(fake_llm, settings):
@@ -380,8 +373,8 @@ SRC = " ".join(f"{2000 + i} event {i}" for i in range(7))
 
 
 def test_a_split_that_does_not_fit_the_deck_is_a_problem_to_rebuild():
-    assert list(C._misfits(_full_deck(TIMELINE)["slides"])) == [8]
-    assert C._misfits(_doc(TIMELINE)["slides"]) == {}  # room to split: no problem
+    assert list(C._no_room(_full_deck(TIMELINE)["slides"])) == [8]
+    assert C._no_room(_doc(TIMELINE)["slides"]) == {}  # room to split: no problem
 
 
 async def test_the_composer_is_asked_once_for_fewer_slides_and_a_shorter_deck_ships(fake_llm, settings):
@@ -406,13 +399,11 @@ async def test_if_it_still_does_not_fit_every_item_goes_on_one_plain_slide(fake_
     assert all(f"event {i}" in " ".join(lists["left"] + lists["right"]) for i in range(7))
 
 
-def test_a_howto_without_room_becomes_an_overview_that_says_so(caplog):
-    caplog.set_level(logging.WARNING)
+def test_a_howto_without_room_becomes_a_plain_slide_with_every_step_and_command():
     steps = [{"do": f"do {i}", "cmd": f"cmd {i}"} for i in range(7)]
-    plain = C._plain_all({"type": "howto", "headline": "Setup", "steps": steps})
-    assert plain["type"] == "point" and plain["headline"].endswith("(overview)")
-    assert "do 6" in " ".join(plain["bullets"]) and "cmd" not in " ".join(plain["bullets"])
-    assert "commands not shown" in caplog.text
+    plain = plain_slide({"type": "howto", "headline": "Setup", "steps": steps})
+    text = " ".join([*plain.get("left", []), *plain.get("right", []), *plain.get("bullets", [])])
+    assert all(f"do {i} (cmd {i})" in text for i in range(7)) and "partial" not in plain["headline"]
 
 
 async def test_a_step_sequence_the_closing_slides_would_cut_is_never_published_truncated(fake_llm, settings):
@@ -425,14 +416,14 @@ async def test_a_step_sequence_the_closing_slides_would_cut_is_never_published_t
     kinds = [s["type"] for s in fields["slides"]]
     assert "step" not in kinds
     overview = next(s for s in fields["slides"] if s["headline"] == "The steps, in short")
-    assert "S8" in " ".join(overview["bullets"])
+    assert "S8" in " ".join([*overview.get("left", []), *overview.get("right", []), *overview.get("bullets", [])])
     assert any("would be cut" in c.user for c in fake_llm.calls)
 
 
 def test_a_readout_with_too_many_rows_is_asked_about_then_capped():
     rows = [{"k": f"k{i}", "v": "v"} for i in range(6)]
     slide = {**min_slide("readout"), "rows": rows}
-    assert list(C._misfits([slide])) == [0]
+    assert list(C._no_room([slide])) == [0]
     out = normalise_slides([HOOK, slide, TAIL])[1]
     assert len(out["rows"]) == 4
 

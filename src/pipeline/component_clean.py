@@ -8,7 +8,7 @@ untrusted, so everything here is table-driven off the one limits table:
   within its cap, numbers as numbers, lists as lists of objects with their required text and a
   count in range; ``None`` when it cannot be a slide of its type.
 * ``loop_slide`` -- 3-8 steps of a loop are a ``cycle``, 9-12 a ``flow`` with ``repeat``.
-* ``plain_bullets`` -- the facts of a slide that could not be repaired, for a plain ``point``.
+* ``plain_slide`` -- a slide that cannot be drawn as its type, as a plain slide with ALL its facts.
 * ``repair_step_sequences`` -- ``step`` slides numbered 1..N of N, in deck order.
 
 Nothing is dropped without a log line. A model-written ``tone`` (or any undeclared key) is
@@ -32,6 +32,7 @@ from .elements import (
     Range,
     cycle_caps,
 )
+from .components import measure_direction
 from .slide_trim import ELLIPSIS
 
 log = logging.getLogger(__name__)
@@ -78,7 +79,9 @@ def _text(raw: Any, cap: int | None, key: str) -> Any:
             log.warning("component %s: %d characters over its %d cap, dropped (never cut)",
                         key, len(text), cap)
             return _MISSING
+        before = text
         text = clip(text, cap)
+        log.info("component %s clipped from %d to %d characters: %r", key, len(before), len(text), before[:80])
     return text
 
 
@@ -166,12 +169,15 @@ def _items(spec: Items, raw: Any, key: str, where: str) -> Any:
 
 
 def _reading_prep(raw: dict) -> dict:
-    """A reading's "41%" is the value 41 with the unit %, unless a unit was given."""
+    """A reading's "41%" is the value 41 with the unit %, unless a unit was given. Which way is
+    better is read from the WHOLE label, before it is clipped, and overrides the model's."""
     reading = raw.get("reading")
     if isinstance(reading, dict):
         sent = reading.get("value")
         if isinstance(sent, str) and sent.strip().endswith("%") and not reading.get("unit"):
-            raw = {**raw, "reading": {**reading, "unit": "%"}}
+            reading = {**reading, "unit": "%"}
+        named = measure_direction(reading.get("label"))
+        raw = {**raw, "reading": {**reading, **({"better": named} if named else {})}}
     return raw
 
 
@@ -301,56 +307,118 @@ def _leaves(value: Any, skip: frozenset) -> list[str]:
 
 
 #: Keys that are drawing instructions, not facts.
-_NOT_FACTS = frozenset({"type", "headline", "step_no", "step_of", "key", "repeat", "tone", "prev", "next"})
+_NOT_FACTS = frozenset({"type", "headline", "step_no", "step_of", "key", "repeat", "tone", "prev", "next", "better"})
+PARTIAL = " (partial)"
+#: A `point` holds this many lines, a `lists` slide this many in all (MAX_BODY_ITEMS: 5 a side).
+POINT_LINES, LISTS_LINES = 4, 10
 
 
-def plain_bullets(raw: dict) -> list[str]:
-    """The facts of a component slide as plain lines, one per list item or text, for a `point`
-    when the slide cannot be drawn as its own type. An item's texts are joined: "name: what"."""
-    bullets = []
+def _reading_line(reading: dict) -> str:
+    """"Accuracy: 41%", with the maximum and the source's own word; never a direction."""
+    def get(key, number=False):
+        got = (_number if number else lambda v: _text(v, None, key))(reading.get(key))
+        return None if got is _MISSING else got
+
+    value, unit, top = get("value", True), get("unit") or "", get("max", True)
+    shown = "" if value is None else f"{value}{unit}" if unit == "%" else f"{value} {unit}".strip()
+    shown += "" if top is None else f" of {top}"
+    shown += f" ({get('word')})" if get("word") else ""
+    return f"{get('label') or ''}: {shown}".strip(": ") if shown else get("label") or ""
+
+
+def _lines(raw: dict) -> list[str]:
+    """The facts of a component slide as plain lines: one per list item or text (an item's texts
+    joined "name - what"), a howto's needs on one line, a reading as "Accuracy: 41%"."""
+    lines: list[str] = []
     for key, value in raw.items():
         if key in _NOT_FACTS:
             continue
-        if key == "path" and isinstance(value, list):  # a trail: Settings > Security
-            bullets.append(" > ".join(_leaves(value, _NOT_FACTS)))
+        if key == "reading" and isinstance(value, dict):
+            lines.append(_reading_line(value))
+        elif key == "path" and isinstance(value, list):  # a trail: Settings > Security
+            lines.append("Path: " + " > ".join(_leaves(value, _NOT_FACTS)))
+        elif key == "rows" and isinstance(value, list):  # a readout's "Tested on: 2,000 items"
+            lines += [f"{k}: {v}" for row in value if isinstance(row, dict)
+                      and (k := _text(row.get("k"), None, "k")) is not _MISSING
+                      and (v := _text(row.get("v"), None, "v")) is not _MISSING]
+        elif key == "note" and isinstance(value, dict):
+            lines += [f"{a}: {b}" for a in [_text(value.get("label"), None, "label")]
+                      for b in [_text(value.get("text"), None, "text")] if _MISSING not in (a, b)]
+        elif key == "needs" and isinstance(value, list):
+            lines.append("Needs: " + ", ".join(_leaves(value, _NOT_FACTS)))
+        elif key == "steps" and raw.get("type") == "howto" and isinstance(value, list):
+            for step in value:
+                parts = [t for k in ("do", "cmd") if isinstance(step, dict)
+                         and (t := _text(step.get(k), None, k)) is not _MISSING]
+                if parts:
+                    lines.append(f"{parts[0]} ({parts[1]})" if len(parts) == 2 else parts[0])
         elif isinstance(value, list):
-            bullets += [" - ".join(parts) for el in value if (parts := _leaves(el, _NOT_FACTS))]
+            lines += [" - ".join(parts) for el in value if (parts := _leaves(el, _NOT_FACTS))]
         else:
-            bullets += _leaves(value, _NOT_FACTS)
-    return bullets
+            lines += _leaves(value, _NOT_FACTS)
+    return [line for line in lines if line]
 
 
-def repair_step_sequences(slides: list[dict]) -> list[dict]:
-    """Number every run of `step` slides 1..N of N, in deck order.
+def plain_slide(raw: dict, partial: bool = False) -> dict | None:
+    """The one way a component becomes an existing plain slide with ALL its facts (no `better`):
+    a `point` for up to 4 lines, a `lists` slide for up to 10, and past that 4 bullets that
+    join the lines (nothing is cut). ``partial`` says the procedure shown is not the whole one.
+    None when there is no headline or no text."""
+    lines, head = _lines(raw), str(raw.get("headline") or "").strip()
+    if not lines or not head:
+        return None
+    if partial:
+        head = clip(head, HEADLINE_MAX - len(PARTIAL)) + PARTIAL
+    if len(lines) <= POINT_LINES:
+        return {"type": "point", "headline": head, "bullets": lines}
+    if len(lines) <= LISTS_LINES:
+        half = -(-len(lines) // 2)
+        return {"type": "lists", "headline": head, "left_title": "First", "right_title": "Then",
+                "left": lines[:half], "right": lines[half:]}
+    per = -(-len(lines) // POINT_LINES)
+    return {"type": "point", "headline": head,
+            "bullets": ["; ".join(lines[i:i + per]) for i in range(0, len(lines), per)]}
 
-    A sequence is the steps sharing one ``step_of``; a second "step 1" starts the next. A sequence that is complete and in order is left alone. One with a gap
-    (a step removed, a slide dropped), a repeat or a wrong total is renumbered (logged); a
-    lone step is no sequence and becomes a plain `point` with its facts. Slides are updated
-    in place so callers keyed on identity keep working."""
-    open_runs: dict[int, list[dict]] = {}
+
+def step_runs(slides: list[dict]) -> list[list[dict]]:
+    """The `step` slides in deck order, as sequences: a second "step 1" starts the next one.
+    The model's own ``step_of`` is not trusted to group them."""
     runs: list[list[dict]] = []
     for slide in slides:
         if slide.get("type") != STEP_TYPE:
             continue
-        run = open_runs.get(slide.get("step_of"))
-        if run is None or (slide.get("step_no") == 1 and any(s.get("step_no") == 1 for s in run)):
-            run = open_runs[slide.get("step_of")] = []
-            runs.append(run)
-        run.append(slide)
-    for run in runs:
-        total = len(run)
-        if [s.get("step_no") for s in run] == list(range(1, total + 1)) and all(
-                s.get("step_of") == total for s in run):
-            continue
-        if total < COMPONENT_LIMITS[STEP_TYPE]["step_of"].min:
-            only = run[0]
-            log.warning("step %r is alone, shown as a point", only.get("headline"))
-            head, bullets = only.get("headline", ""), plain_bullets(only)
-            only.clear()
-            only.update({"type": "point", "headline": head, "bullets": bullets})
-            continue
-        log.info("step sequence of %d renumbered 1..%d", total, total)
-        for n, slide in enumerate(run, start=1):
-            slide["step_no"], slide["step_of"] = n, total
-    return slides
+        if not runs or (slide.get("step_no") == 1 and any(s.get("step_no") == 1 for s in runs[-1])):
+            runs.append([])
+        runs[-1].append(slide)
+    return runs
 
+
+def run_is_complete(run: list[dict]) -> bool:
+    """Steps 1..N in order, each saying "of N": nothing is missing from the procedure."""
+    return [s.get("step_no") for s in run] == list(range(1, len(run) + 1)) and all(
+        s.get("step_of") == len(run) for s in run)
+
+
+def repair_step_sequences(slides: list[dict]) -> list[dict]:
+    """An operator removed or moved a step: number each run 1..N of N, in deck order, and point
+    each step's prev/next at its new neighbours. Compose never calls this (a procedure with a
+    gap goes back to the model); a lone step becomes a plain `point`. Updates in place."""
+    for run in step_runs(slides):
+        if run_is_complete(run):
+            continue
+        if len(run) < COMPONENT_LIMITS[STEP_TYPE]["step_of"].min:
+            log.warning("step %r is alone, shown as a point", run[0].get("headline"))
+            plain = plain_slide(run[0]) or {"type": "point", "headline": run[0].get("headline", ""),
+                                            "bullets": [run[0].get("instruction", "")]}
+            run[0].clear()
+            run[0].update(plain)
+            continue
+        log.info("step sequence of %d renumbered 1..%d", len(run), len(run))
+        for n, slide in enumerate(run, start=1):
+            slide["step_no"], slide["step_of"] = n, len(run)
+            for key, near in (("prev", run[n - 2] if n > 1 else None), ("next", run[n] if n < len(run) else None)):
+                if near is None:
+                    slide.pop(key, None)
+                elif key in slide:
+                    slide[key] = clip(near["headline"], COMPONENT_LIMITS[STEP_TYPE][key + "?"])
+    return slides

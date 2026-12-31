@@ -48,6 +48,7 @@ from ..stages.compose import (
     _previous_slide_json,
     build_caption,
     is_body_cta,
+    item_overflow,
     normalise_slides,
     slide_schema_for,
 )
@@ -282,6 +283,8 @@ def _judge_slide(
     kind = raw.get("type")
     if kind not in allowed:
         return None, [f'"type" must be one of {list(allowed)}, not {kind!r}']
+    if (over := item_overflow(raw)) is not None:  # one slide edited is never split: refuse, don't half keep
+        return None, [f"the {kind} slide {over}: shorten it"]
     slide = _finish(raw, original, kind)
     if slide is None:
         needs = ", ".join(REQUIRED_BODY_FIELDS.get(kind, ()))

@@ -46,7 +46,8 @@ def test_trim_ends_at_the_floor_of_every_list_and_cuts_text(kind):
     last = exhaust(max_slide(kind))[-1]
     for name, spec in COMPONENT_LIMITS[kind].items():
         if isinstance(spec, Items) and not name.endswith("?"):
-            assert len(last[name]) == spec.min
+            # a howto never loses a step: its words are cut instead
+            assert len(last[name]) == (len(max_slide(kind)[name]) if (kind, name) == ("howto", "steps") else spec.min)
     longest = max((len(t) for t in __import__("pipeline.elements", fromlist=["x"]).slide_strings(last)), default=0)
     assert longest <= max(MIN_TEXT_CHARS, 60)  # only a verbatim command (60) may stay longer
 
@@ -82,3 +83,16 @@ def test_a_repeating_flow_is_never_trimmed_below_a_loop():
 def test_a_roadmap_keeps_two_lanes_with_their_keys():
     last = exhaust(max_slide("roadmap"))[-1]
     assert [lane["key"] for lane in last["lanes"]] == ["now", "next"]
+
+
+def test_a_howto_loses_words_before_a_prerequisite_and_never_a_step():
+    howto = {**max_slide("howto"), "steps": [{"do": fill(40, i), "cmd": f"cmd {i}"} for i in range(5)]}
+    first = trim_slide({**howto, "steps": [{"do": "x" * 40 + " " + "y" * 30, "cmd": "c"}] * 5})
+    assert first["needs"] == howto["needs"] and first["steps"][0]["do"].endswith("…")  # words, not a need
+    steps = exhaust(howto)
+    assert all(len(s["steps"]) == 5 for s in steps)
+
+
+def test_a_step_loses_words_not_its_command_and_path():
+    step = max_slide("step")
+    assert trim_slide(step)["instruction"] != step["instruction"] or trim_slide(step)["tip"] != step["tip"]
