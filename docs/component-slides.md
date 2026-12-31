@@ -143,3 +143,14 @@ model adds: one card per item stays the rule.
 renumber the sequences. `slide_trim.trim_slide` drops the last list item to its floor
 (`MIN_ITEMS`, derived from the table), then cuts the longest nested text; a repeating flow keeps
 9 steps; `cmd`, `path` and `key` are never cut.
+
+**Direction of a score (T430).** `components.measure_direction` reads which way is better from the
+measure's NAME (whole words: accuracy, recall, uptime... higher; loss, error, latency, cost, CVSS,
+risk... lower; the last matching word, the head noun, wins). A matching name overrides the model's
+`better`; no match uses `better` only when the source states it, else the reading is neutral.
+
+**No room.** A component list the deck cannot hold (no room to split it, or a readout's rows over 4)
+is a problem for the one rebuild. If it still does not fit it becomes an existing plain slide with
+every item (`point` up to 4, `lists` up to 10), a howto an "(overview)" point without commands, and a
+step sequence the closing slides would cut one "The steps, in short" point. Beyond 10 items, or a
+non-step component pushed out by the closing slides, it is capped or cut and logged.

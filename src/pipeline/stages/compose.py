@@ -1126,8 +1126,12 @@ async def compose(item: Item, llm, settings=None) -> dict:
     # (the brief is what the prompt tells the model to write from).
     material = f"{material_text(item)}\n{item.brief or ''}"
     slides, unbacked = back_components(slides, material)
+    closing_dm = item.source == "dm" and item.intent != "list"
+    no_room = [*_misfits(doc.get("slides") or []).values(),
+               *(f"the {s['type']} slide {s['headline']!r} would be cut: the deck is full, "
+                 "so use fewer slides" for s in _cut_components(slides, closing_dm, source_urls))]
     problems = [*check_deck(slides, deck_notes(item), str(doc.get("caption", ""))),
-                *(p for found in unbacked.values() for p in found)]
+                *(p for found in unbacked.values() for p in found), *no_room]
     if problems:
         log.warning("item %s deck failed integrity: %s", item.id, "; ".join(problems))
         leaked_now = item.intent not in ("list", "video") and internal_mentions(_reader_text(slides, doc))
@@ -1142,8 +1146,9 @@ async def compose(item: Item, llm, settings=None) -> dict:
         doc = await llm.good(
             SYSTEM, "\n\n".join(fixed), **_deck_schemas(), temperature=0.4,
         )
-        slides = normalise_slides(doc.get("slides") or [], images)
+        slides = normalise_slides(_plain_when_unfit(doc.get("slides") or []), images)
         slides, unbacked = back_components(slides, material)
+        slides = _overview_of_cut_steps(slides, closing_dm, source_urls)
         problems = check_deck(slides, deck_notes(item), str(doc.get("caption", "")))
         if unbacked:  # the rewrite still states what no source does: that slide does not ship
             log.warning("item %s: dropped %d component slide(s) the sources do not back: %s",
@@ -1497,6 +1502,7 @@ def _cap_items(kind: str, field: str, raw: list, cap: int, clean) -> list:
     always, by construction — bytes may be dropped, never without a trace
     (coding-standards.md house rule 7).
     """
+    raw = raw if isinstance(raw, list) else []  # a model may send a number or an object here
     kept = [v for v in (clean(item) for item in raw[:cap]) if v is not None]
     received = len(raw)
     dropped = received - len(kept)
@@ -1848,6 +1854,110 @@ def _has_room(slide: dict) -> bool:
         and len(slide.get("bullets") or []) <= PICTURE_MAX_BULLETS)
 
 
+def _split_all(slides: list) -> tuple[list, bool]:
+    """Every slide split to fit its layout, and whether the result still fits a carousel."""
+    split = [part for s in slides for part in (_split_overflow(s) if isinstance(s, dict) else [s])]
+    return split, len(split) <= MAX_SLIDES
+
+
+def _is_component(slide: dict) -> bool:
+    return slide.get("type") in COMPONENT_TYPES or (slide.get("type") == "flow" and _repeats(slide))
+
+
+def _misfits(slides: list) -> dict[int, str]:
+    """``{index: problem}`` for raw component slides that hold more than one slide can and
+    that the deck has no room to split (or, a readout's rows, never can): the composer is asked
+    once for fewer or shorter slides."""
+    _, fits = _split_all(slides)
+    out = {}
+    for index, slide in enumerate(slides):
+        if not isinstance(slide, dict) or not _is_component(slide):
+            continue
+        rows = slide.get("rows")
+        if slide.get("type") == "readout" and isinstance(rows, list) and len(rows) > _cap_for("readout", "rows"):
+            out[index] = (f"slide {index + 1} ({slide.get('headline')!r}) has {len(rows)} rows and a readout "
+                          f"holds {_cap_for('readout', 'rows')}: keep the ones that matter")
+        elif not fits and len(_split_overflow(slide)) > 1:
+            out[index] = (f"slide {index + 1} ({slide.get('headline')!r}) has more items than one slide holds and "
+                          "the deck has no room for a second one: write fewer or shorter slides")
+    return out
+
+
+def _plain_all(slide: dict) -> dict | None:
+    """A component the deck cannot hold, as an existing plain slide that keeps ALL its items,
+    or None when none can (the caller then caps, and logs). A howto's steps become an
+    overview that says so: it must not pass for the whole procedure."""
+    kind = slide.get("type")
+    items = plain_bullets(slide)
+    head = str(slide.get("headline", "")).strip()
+    if kind == "howto":
+        steps = [str(x.get("do", "")).strip() for x in slide.get("steps") or [] if isinstance(x, dict)]
+        steps = [t for t in steps if t]
+        size = -(-len(steps) // _cap_for("point", "bullets")) or 1
+        log.warning("howto %r has %d steps and no room: shown as an overview, commands not shown", head, len(steps))
+        return {"type": "point", "headline": f"{head} (overview)"[:HEADLINE_MAX],
+                "bullets": [_clip("; ".join(steps[i:i + size]), 95) for i in range(0, len(steps), size)]}
+    most = MAX_BODY_ITEMS[(LISTS_TYPE, "left")]
+    if len(items) <= _cap_for("point", "bullets"):
+        return {"type": "point", "headline": head, "bullets": items}
+    if len(items) <= 2 * most:
+        half = -(-len(items) // 2)
+        return {"type": LISTS_TYPE, "headline": head, "left_title": "First", "right_title": "Then",
+                "left": items[:half], "right": items[half:]}
+    return None
+
+
+def _plain_when_unfit(slides: list) -> list:
+    """The composer was asked once; a component the deck still cannot hold becomes a plain slide
+    with every item (``_plain_all``). A readout's extra rows are capped by the cleaning, logged."""
+    out = list(slides)
+    for index in _misfits(slides):
+        if slides[index].get("type") == "readout":
+            continue
+        plain = _plain_all(slides[index])
+        if plain is None:
+            log.warning("slide %r has more items than any plain slide holds: capped", slides[index].get("headline"))
+        else:
+            out[index] = plain
+    return out
+
+
+def _cut_components(slides: list[dict], is_dm: bool, source_urls: list[str]) -> list[dict]:
+    """Component slides the closing slides would push out of the deck (``ensure_closing_slide``
+    trims the body, as it always has): a procedure with its tail cut off is never published."""
+    kept = {id(s) for s in ensure_closing_slide(list(slides), is_dm, source_urls)}
+    return [s for s in slides if id(s) not in kept and _is_component(s)]
+
+
+def _overview_of_cut_steps(slides: list[dict], is_dm: bool, source_urls: list[str]) -> list[dict]:
+    """Each step sequence that would lose a step becomes ONE overview point (what each step says,
+    commands not shown), in the place of its first step."""
+    cut = _cut_components(slides, is_dm, source_urls)
+    for slide in cut:
+        if slide["type"] != "step":  # no plain slide takes the place of a slide with no room: logged
+            log.warning("deck is full: %s slide %r is cut", slide["type"], slide.get("headline"))
+    sizes = {s.get("step_of") for s in cut if s["type"] == "step"}
+    if not sizes:
+        return slides
+    out, done = [], set()
+    for slide in slides:
+        size = slide.get("step_of")
+        if slide.get("type") != "step" or size not in sizes:
+            out.append(slide)
+        elif size not in done:
+            done.add(size)
+            steps = [s for s in slides if s.get("type") == "step" and s.get("step_of") == size]
+            lines = [f"{s['headline']}: {s['instruction']}" for s in steps]
+            per = -(-len(lines) // _cap_for("point", "bullets"))
+            log.warning("a %d-step sequence does not fit the deck: shown as one overview", len(steps))
+            out.append({"type": "point", "headline": "The steps, in short",
+                        "bullets": [_clip("; ".join(lines[i:i + per]), 95) for i in range(0, len(lines), per)]})
+    return out
+
+
+_LIST_FIELDS = ("bullets", "rows", "urls", "steps", "tiles", "series", "links")
+
+
 def _plain_point(slide: dict) -> dict | None:
     """A component that cannot be drawn as its own type, as a `point` that keeps its facts
     (the same fallback as ``_point_if_misfit``); None when it has no text at all."""
@@ -1886,16 +1996,20 @@ def normalise_slides(
     being edited: it is not judged as a whole deck (a step has no sequence of its own).
     """
     cleaned: list[dict] = []
-    split = [part for s in slides for part in (_split_overflow(s) if isinstance(s, dict) else [s])]
+    split, fits = _split_all(slides)
     # Only when the deck still fits the carousel: past MAX_SLIDES the tail of the
     # deck would be cut instead, which loses more than the logged item trim does.
-    slides = split if len(split) <= MAX_SLIDES else slides
+    slides = split if fits else slides
     for slide in slides:
         if not isinstance(slide, dict):
             continue  # item 1113: a model sent a bare sentence as a slide
         kind = slide.get("type")
         if kind not in SLIDE_TYPES or not str(slide.get("headline", "")).strip():
             continue
+        for field in _LIST_FIELDS:  # a number or an object where a list belongs is no list
+            if slide.get(field) is not None and not isinstance(slide[field], list):
+                log.info("%s.%s is not a list: ignored", kind, field)
+                slide = {**slide, field: None}
         bullets = slide.get("bullets")
         if kind == "point" and bullets and all(isinstance(b, dict) and b.get("label") for b in bullets):
             # Steps sent as a point's bullets (item 809: a timeline) are a flow.
@@ -2058,6 +2172,9 @@ def normalise_slides(
             if rank[mode] <= rank[picked["usable"]]:
                 entry["image"] = picked["path"]
                 entry["image_mode"] = mode
+        if required_any and not any(entry.get(f) not in (None, "", [], {}) for f in required_any):
+            log.info("%s slide %r kept nothing usable: dropped", kind, entry["headline"])
+            continue  # its body was all junk: not a heading on an empty page
         entry = _point_if_misfit(entry)
         if entry is not None:
             if (entry.get("image_mode") in ("hero", "inset") and not picked.get("operator")

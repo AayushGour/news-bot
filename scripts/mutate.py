@@ -936,6 +936,50 @@ MUTATIONS: list[Mutation] = [
         "tests/revision/test_text_edit_components.py",
         "T430: removing or moving a step renumbers its sequence",
     ),
+    Mutation(
+        "t430-direction-by-name", "src/pipeline/components.py",
+        "    named = measure_direction(reading.get(\"label\"))\n    if named:\n        return named",
+        "    named = None\n    if named:\n        return named",
+        "tests/test_score_direction.py",
+        "T430: a low accuracy is red and a low character loss is green, by the measure's name",
+    ),
+    Mutation(
+        "t430-direction-head-noun", "src/pipeline/components.py",
+        "key=lambda hit: (hit[0] + len(hit[1]), len(hit[1]))", "key=lambda hit: (-hit[0], len(hit[1]))",
+        "tests/test_score_direction.py",
+        "T430: 'error detection accuracy' is read by its head noun, accuracy",
+    ),
+    Mutation(
+        "t430-no-room-is-a-problem", "src/pipeline/stages/compose.py",
+        "*(p for found in unbacked.values() for p in found), *no_room]", "*(p for found in unbacked.values() for p in found)]",
+        "tests/stages/test_compose_components.py",
+        "T430: items with no room send the deck back to the composer once",
+    ),
+    Mutation(
+        "t430-plain-slide-keeps-all-items", "src/pipeline/stages/compose.py",
+        "slides = normalise_slides(_plain_when_unfit(doc.get(\"slides\") or []), images)",
+        "slides = normalise_slides(doc.get(\"slides\") or [], images)",
+        "tests/stages/test_compose_components.py",
+        "T430: a list that still does not fit goes on one plain slide with every item",
+    ),
+    Mutation(
+        "t430-cut-steps-overview", "src/pipeline/stages/compose.py",
+        "slides = _overview_of_cut_steps(slides, closing_dm, source_urls)", "pass",
+        "tests/stages/test_compose_components.py",
+        "T430: a step sequence the deck would cut is never published truncated",
+    ),
+    Mutation(
+        "t430-howto-overview-says-so", "src/pipeline/stages/compose.py",
+        'f"{head} (overview)"[:HEADLINE_MAX]', "head[:HEADLINE_MAX]",
+        "tests/stages/test_compose_components.py",
+        "T430: a summary of a procedure does not pass for the whole procedure",
+    ),
+    Mutation(
+        "t430-non-list-ignored", "src/pipeline/stages/compose.py",
+        "if slide.get(field) is not None and not isinstance(slide[field], list):", "if False:",
+        "tests/stages/test_compose_components.py",
+        "T430: a number where a list belongs does not crash the composer",
+    ),
 ]
 
 

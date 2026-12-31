@@ -16,6 +16,7 @@ Model output is untrusted: every optional field here may be null, the wrong type
 from __future__ import annotations
 
 import math
+import re
 
 from .elements import CYCLE_BOXES_MAX, CYCLE_POLYGON_MAX, STEP_OF_MAX, STEP_OF_MIN
 
@@ -74,7 +75,43 @@ def _number(value: object) -> float | None:
     return number if math.isfinite(number) else None
 
 
+#: Which way is better is a fact about the MEASURE, so its name decides, whole words only:
+#: "a low accuracy is bad, a low character loss is good". Editorial. A name with words from
+#: both sides ("error detection accuracy", "loss recovery success") is read by its head noun,
+#: the LAST word that matches. A name that matches nothing decides nothing.
+HIGHER_BETTER = frozenset({
+    "accuracy", "precision", "recall", "success", "uptime", "coverage", "satisfaction",
+    "f1", "pass rate",
+})
+LOWER_BETTER = frozenset({
+    "loss", "error", "errors", "failure", "failures", "latency", "delay", "downtime",
+    "vulnerability", "vulnerabilities", "hallucination", "hallucinations", "cost", "price",
+    "cvss", "severity", "risk",
+})
+_WORDS = re.compile(r"[a-z0-9]+")
+
+
+def measure_direction(label: object) -> str | None:
+    """"higher" or "lower" from a measure's name, or None when its name does not say."""
+    if not isinstance(label, str):
+        return None
+    words = _WORDS.findall(label.lower())
+    words += [f"{a} {b}" for a, b in zip(words, words[1:])]  # "pass rate"
+    hits = [(label.lower().find(w.split()[0]), w) for w in words]
+    named = [(at, w) for at, w in hits if w in HIGHER_BETTER or w in LOWER_BETTER]
+    if not named:
+        return None
+    # the head noun: the match that ends last in the name ("pass rate" ends after "pass")
+    _, head = max(named, key=lambda hit: (hit[0] + len(hit[1]), len(hit[1])))
+    return BETTER_HIGHER if head in HIGHER_BETTER else BETTER_LOWER
+
+
 def _better(reading: dict) -> str | None:
+    """The direction a number is judged by: the measure's name when it says, else the
+    model's ``better`` (compose keeps that only when the source states it)."""
+    named = measure_direction(reading.get("label"))
+    if named:
+        return named
     better = reading.get("better")
     return better if isinstance(better, str) and better in DIRECTION_TEXT else None
 

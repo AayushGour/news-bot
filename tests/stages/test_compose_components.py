@@ -257,8 +257,8 @@ def test_step_numbers_are_not_claims():
 # ------------------------------------------------------------------ the sources back what a slide says
 
 
-def _item(research_text: str, **kw) -> Item:
-    return Item(id=1, source="channel", status=Status.SYNTHESIZED, raw_text=research_text,
+def _item(research_text: str, source: str = "channel", **kw) -> Item:
+    return Item(id=1, source=source, status=Status.SYNTHESIZED, raw_text=research_text,
                 brief="THE BRIEF", research=[{"claim": research_text, "sources": ["https://a.example/1"]}], **kw)
 
 
@@ -341,8 +341,6 @@ def _hostile(draw):
     fields = [*SLIDE_TYPE_FIELDS[kind], "tone", "repeat", "headline"]
     slide = {"type": kind, **{f: draw(_JSON) for f in draw(st.lists(st.sampled_from(fields), max_size=7))}}
     slide.setdefault("headline", "H")
-    if kind == "flow":  # a plain flow's junk is the old code's business; a loop is this one's
-        slide["repeat"] = True
     return slide
 
 
@@ -365,3 +363,80 @@ def test_no_junk_a_model_sends_crashes_the_cleaning_and_what_ships_is_stable(sli
             for name, spec in COMPONENT_LIMITS[slide["type"]].items():
                 assert name.endswith("?") or name == "headline" or name in slide
             assert len(slide["headline"]) <= 45
+
+
+# ------------------------------------------------------------------ nothing is lost for lack of room
+
+
+def _full_deck(timeline):
+    """hook + 7 plain slides + a timeline + follow = 10: a split has no room."""
+    filler = [{"type": "point", "headline": f"P{i}", "bullets": ["a"]} for i in range(7)]
+    return {"slides": [HOOK, *filler, timeline, TAIL], "caption": "A caption.", "hashtags": ["a"]}
+
+
+EVENTS = [{"when": str(2000 + i), "what": f"event {i}"} for i in range(7)]
+TIMELINE = {"type": "timeline", "headline": "History", "events": EVENTS}
+SRC = " ".join(f"{2000 + i} event {i}" for i in range(7))
+
+
+def test_a_split_that_does_not_fit_the_deck_is_a_problem_to_rebuild():
+    assert list(C._misfits(_full_deck(TIMELINE)["slides"])) == [8]
+    assert C._misfits(_doc(TIMELINE)["slides"]) == {}  # room to split: no problem
+
+
+async def test_the_composer_is_asked_once_for_fewer_slides_and_a_shorter_deck_ships(fake_llm, settings):
+    short = {"slides": [HOOK, {"type": "point", "headline": "P", "bullets": ["a"]},
+                        {**TIMELINE, "events": EVENTS[:5]}, TAIL], "caption": "c", "hashtags": ["a"]}
+    fake_llm.queue(_full_deck(TIMELINE))
+    fake_llm.queue_each([short] * 6)
+    fields = await compose(_item(SRC, "dm"), fake_llm, settings)
+    asked = [c for c in fake_llm.calls if "no room for a second one" in c.user]
+    assert len(asked) == 1
+    assert [e["what"] for s in fields["slides"] if s["type"] == "timeline" for e in s["events"]] == [
+        e["what"] for e in EVENTS[:5]]
+
+
+async def test_if_it_still_does_not_fit_every_item_goes_on_one_plain_slide(fake_llm, settings):
+    fake_llm.queue_each([_full_deck(TIMELINE)] * 6)
+    fields = await compose(_item(SRC, "dm"), fake_llm, settings)
+    kinds = [s["type"] for s in fields["slides"]]
+    assert "timeline" not in kinds and "lists" in kinds, kinds
+    lists = next(s for s in fields["slides"] if s["type"] == "lists")
+    assert len(lists["left"]) + len(lists["right"]) == 7
+    assert all(f"event {i}" in " ".join(lists["left"] + lists["right"]) for i in range(7))
+
+
+def test_a_howto_without_room_becomes_an_overview_that_says_so(caplog):
+    caplog.set_level(logging.WARNING)
+    steps = [{"do": f"do {i}", "cmd": f"cmd {i}"} for i in range(7)]
+    plain = C._plain_all({"type": "howto", "headline": "Setup", "steps": steps})
+    assert plain["type"] == "point" and plain["headline"].endswith("(overview)")
+    assert "do 6" in " ".join(plain["bullets"]) and "cmd" not in " ".join(plain["bullets"])
+    assert "commands not shown" in caplog.text
+
+
+async def test_a_step_sequence_the_closing_slides_would_cut_is_never_published_truncated(fake_llm, settings):
+    steps = [{"type": "step", "headline": f"S{n}", "step_no": n, "step_of": 8, "instruction": "do it"}
+             for n in range(1, 9)]
+    deck = {"slides": [HOOK, *steps, {"type": "takeaway", "headline": "T", "sub": "s"}],
+            "caption": "c", "hashtags": ["a"]}
+    fake_llm.queue_each([deck] * 6)
+    fields = await compose(_item("do it"), fake_llm, settings)
+    kinds = [s["type"] for s in fields["slides"]]
+    assert "step" not in kinds
+    overview = next(s for s in fields["slides"] if s["headline"] == "The steps, in short")
+    assert "S8" in " ".join(overview["bullets"])
+    assert any("would be cut" in c.user for c in fake_llm.calls)
+
+
+def test_a_readout_with_too_many_rows_is_asked_about_then_capped():
+    rows = [{"k": f"k{i}", "v": "v"} for i in range(6)]
+    slide = {**min_slide("readout"), "rows": rows}
+    assert list(C._misfits([slide])) == [0]
+    out = normalise_slides([HOOK, slide, TAIL])[1]
+    assert len(out["rows"]) == 4
+
+
+def test_a_flow_whose_steps_are_not_a_list_does_not_crash():
+    for junk in (1.0, {"": None}, "text", True):
+        normalise_slides([HOOK, {"type": "flow", "headline": "F", "steps": junk}, TAIL])
