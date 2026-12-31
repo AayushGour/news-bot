@@ -1382,6 +1382,8 @@ def _cap_items(kind: str, field: str, raw: list, cap: int, clean) -> list:
     if dropped:
         log.info("trim %s.%s: kept %d dropped %d received %d",
                   kind, field, len(kept), dropped, received)
+        if not kept:  # a whole list lost is a format we do not read: show it
+            log.warning("%s.%s: nothing usable in %.200r", kind, field, raw[0])
     return kept
 
 
@@ -1439,6 +1441,15 @@ def _distinct(raw: list) -> list:
 
 
 def _clean_row(row) -> list | None:
+    """A two-cell row, also when the model wrote it as an object or as "label: value".
+
+    Whole tables were lost to those: 18 in six days."""
+    while isinstance(row, (list, tuple)) and len(row) == 1:
+        row = row[0]
+    if isinstance(row, dict):
+        row = list(row.values())
+    elif isinstance(row, str):
+        row = re.split(r"\s*\|\s*|:\s+|\s+[\u2013\u2014-]\s+", row.strip(" |"), maxsplit=1)
     if not isinstance(row, (list, tuple)) or len(row) < 2:
         return None
     return [_clean_cell(row[0]), _clean_cell(row[1])]
@@ -1486,8 +1497,9 @@ def _matrix_bullet(columns: list, row: list) -> str:
 
 
 def _clean_step(step) -> dict | None:
-    if not isinstance(step, dict):
-        return None
+    if not isinstance(step, dict):  # the same slips as a table row's
+        row = _clean_row(step)
+        step = {"label": row[0], "detail": row[1]} if row else {}
     label = str(step.get("label", "")).strip()
     if not label:
         return None
