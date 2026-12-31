@@ -1531,6 +1531,8 @@ def _cap_items(kind: str, field: str, raw: list, cap: int, clean) -> list:
     if dropped:
         log.info("trim %s.%s: kept %d dropped %d received %d",
                   kind, field, len(kept), dropped, received)
+        if not kept:  # a whole list lost is a format we do not read: show it
+            log.warning("%s.%s: nothing usable in %.200r", kind, field, raw[0])
     return kept
 
 
@@ -1590,10 +1592,43 @@ def _distinct(raw: list) -> list:
     return [value for key, value in seen.items() if key]
 
 
-def _clean_row(row) -> list | None:
+#: What parts "label: value" when the model writes a row or a step as text.
+_PAIR_SEP = re.compile(r" ?\| ?|: | [\u2013\u2014-] ")
+
+
+def _text_pair(text: str) -> list[str]:
+    """A row or step written as text: its label and the rest ("" when nothing parts them)."""
+    parts = _PAIR_SEP.split(" ".join(text.split()).strip(" |"), maxsplit=1)
+    return [parts[0], parts[1] if len(parts) > 1 else ""]
+
+
+def _clean_compare_row(row) -> list | None:
+    """The two sides of a comparison: a pair, or an object that names them. Nothing else is
+    read: a guess could put one side's price under the other."""
+    while isinstance(row, (list, tuple)) and len(row) == 1:
+        row = row[0]
+    if isinstance(row, dict):
+        sides = [_clean_cell(row.get(side)) for side in ("left", "right")]
+        label = _clean_cell(row.get("label"))
+        row = [f"{label}: {side}" if label else side for side in sides] if all(sides) else None
     if not isinstance(row, (list, tuple)) or len(row) < 2:
         return None
     return [_clean_cell(row[0]), _clean_cell(row[1])]
+
+
+def _clean_row(row) -> list | None:
+    """A facts row, also as {"label", "value"} or "label: value": whole tables were lost to
+    those, 18 in six days."""
+    while isinstance(row, (list, tuple)) and len(row) == 1:
+        row = row[0]
+    if isinstance(row, dict) and "label" in row:
+        row = [row["label"], row.get("value", row.get("detail"))]
+    elif isinstance(row, str):
+        row = _text_pair(row)
+    else:
+        return _clean_compare_row(row)
+    row = [_clean_cell(cell) for cell in row]
+    return row if all(row) else None
 
 
 def _clean_cell(value) -> str:
@@ -1634,12 +1669,16 @@ def _matrix_bullet(columns: list, row: list) -> str:
 
 
 def _clean_step(step) -> dict | None:
+    if isinstance(step, str):
+        step = dict(zip(("label", "detail"), _text_pair(step)))
+    elif isinstance(step, (list, tuple)):
+        step = dict(zip(("label", "detail"), map(_clean_cell, step)))
     if not isinstance(step, dict):
         return None
     label = str(step.get("label", "")).strip()
     if not label:
         return None
-    return {"label": label, "detail": str(step.get("detail", "")).strip()}
+    return {"label": label, "detail": str(step.get("detail", step.get("value", ""))).strip()}
 
 
 def _clean_tile(tile) -> dict | None:
@@ -2088,7 +2127,7 @@ def normalise_slides(
                 "value": str(slide["stat"].get("value", "")),
                 "label": str(slide["stat"].get("label", "")),
             }
-        clean_row = _clean_row
+        clean_row = _clean_compare_row if kind == "compare" else _clean_row
         width = 0  # a matrix's usable header fixes its row width; 0 = no usable header
         if kind == MATRIX_TYPE:
             # Rows are cleaned loosely and judged against the header afterwards, so a
