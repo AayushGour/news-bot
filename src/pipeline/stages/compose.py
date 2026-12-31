@@ -543,6 +543,7 @@ going over means text gets cut:
               cover: a stake (number, reversal, impact), not a topic label.
 - "point":    headline <= 45, up to <<POINT_BULLETS>> "bullets" each <= 95.
               Optional "stat": {value <= 12, label <= 45}.
+              Never for clicks or commands to follow: that is "howto".
 - "facts":    headline <= 45, "left_title"/"right_title" <= 20 name the
               label column and the value column ("Package", "Fixed in"),
               never two subjects. Describe ONE thing with up to <<FACTS_ROWS>>
@@ -623,9 +624,20 @@ Reach for the richer types whenever they explain better than prose does:
   list. NEVER paste the JSON/YAML/code itself, even when the brief contains a
   fenced block: turn its structure into that table or list. If the brief has
   nothing concrete to tabulate, do NOT invent details; use "point".
-- Describing how something works step by step, or a dated timeline of three
-  or more events? Use "flow".
-- Two options, two eras, two companies, before and after? Use "compare".
+- Something the reader can do? "howto" when 3-5 short actions fit one slide,
+  a run of "step" slides when each action needs explaining. Like this:
+  {"type": "howto", "headline": "Free up phone storage", "steps":
+  [{"do": "Open Settings, then Storage"}, {"do": "Tap the largest app"},
+  {"do": "Choose Clear cache"}]}
+- Three or more dated events? Use "timeline". An attack or a problem that
+  gets worse stage by stage? "stairs". Something that repeats? "cycle". Any
+  other sequence, like how a thing works? "flow".
+- Who is affected, or what to do in which case? Use "ifthen".
+- One test result, score or severity that matters? Use "readout".
+- The same things with an old and a new value? Use "changes". Two options or
+  two companies? "compare".
+- What is out now and what comes later? Use "roadmap". Options to choose
+  from? "picks". A belief the source corrects? "mythbust".
 - Picking a table, by the shape of the material:
   "facts" gives several label -> value details about ONE thing (specs,
   versions); not two subjects.
@@ -787,7 +799,9 @@ def _component_prompt() -> str:
     sizes = ", ".join(f"up to {most} nodes {name}/{detail}" for most, name, detail in CYCLE_NODE_CAPS)
     return (
         f"\nComponent slides (headline <= {HEADLINE_MAX}; ? = optional; numbers are character caps). "
-        "Use one only when the source has that shape; a plain slide is right otherwise. Never "
+        "When the source has one of these shapes, use that type instead of point, notes, flow or "
+        "compare; never force one. Keep the source's own words in them: text the source does not "
+        "support is removed, so never pad with an obvious step or a guessed old value. Never "
         f"invent a step, number, command, date or name. Cycle name/detail caps: {sizes}.\n"
         + "\n".join(lines) + "\n"
     )
