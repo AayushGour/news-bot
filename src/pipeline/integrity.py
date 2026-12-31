@@ -880,10 +880,10 @@ def _date_fault(text: str, facts: _Facts) -> str | None:
 
 
 def _command_fault(text: str, facts: _Facts) -> str | None:
-    """A command must EQUAL a code span, a fenced line or a whole line of the source (and never end
-    in a backslash): no prose matching, since a cut command is dangerous."""
+    """A command must EQUAL a code span, a fenced line or a whole line of the source (``_command_forms``
+    never offers one that ends in a backslash): no prose matching, since a cut command is dangerous."""
     command = re.sub(r"^[$>#]\s+", "", " ".join(text.strip().strip("`").split()))
-    if command and command in facts.commands and not command.endswith("\\"):
+    if command and command in facts.commands:
         return None
     return f"command {quoted(text)} is not in the source as a whole code span or line"
 

@@ -1024,14 +1024,14 @@ MUTATIONS: list[Mutation] = [
 
     Mutation(
         "t430-command-equality", "src/pipeline/integrity.py",
-        'command in facts.commands and not command.endswith("\\\\")', 'any(command in c for c in facts.commands)',
+        'if command and command in facts.commands:', 'if command and any(command in c for c in facts.commands):',
         "tests/test_t430_review2.py",
         'T430 R5: a command is backed only when it EQUALS a code span or line (no prefix, no part)',
     ),
 
     Mutation(
         "t430-command-no-trailing-backslash", "src/pipeline/integrity.py",
-        ' and not command.endswith("\\\\")', '',
+        'return frozenset(f for f in forms if f and not f.endswith("\\\\"))', 'return frozenset(f for f in forms if f)',
         "tests/test_t430_review2.py",
         'T430 R5: a command that ends in a backslash continues on another line',
     ),
