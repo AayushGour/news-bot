@@ -1157,7 +1157,7 @@ MUTATIONS: list[Mutation] = [
 
     Mutation(
         "t430-support-needs-source-words", "src/pipeline/integrity.py",
-        'if _overlap(text, facts.words) < SUPPORT_OVERLAP:', 'if False:',
+        'if not _supported(text, facts.words) or first in facts.denied:', 'if first in facts.denied:',
         "tests/test_t430_review3.py tests/test_t430_review4.py",
         'T430 L1/L4: an action or claim the source never mentions is unsupported',
     ),
@@ -1209,6 +1209,209 @@ MUTATIONS: list[Mutation] = [
         'if isinstance(raw, dict) and len(raw) == 1 and not set(raw)', 'if False and isinstance(raw, dict) and len(raw) == 1 and not set(raw)',
         "tests/test_t430_review3.py",
         'T430 L3: a single-key wrapper is unwrapped',
+    ),
+
+    Mutation(
+        "t430-lost-command-is-lost", "src/pipeline/integrity.py",
+        'and len(cut) >= 2:', 'and len(cut) == 2:',
+        "tests/test_t430_review5.py",
+        'T430 r3: a howto that lost only a command is still partial',
+    ),
+
+    Mutation(
+        "t430-lost-step-counts-invented", "src/pipeline/integrity.py",
+        'if cut[:1] == ("steps",) and slide["type"] == "howto" and len(cut) >= 2:', 'if False:',
+        "tests/test_t430_review5.py",
+        'T430 r3: any removed step says so',
+    ),
+
+    Mutation(
+        "t430-backed-command-backs-the-step", "src/pipeline/integrity.py",
+        'return check == "support" and bool((parent or {}).get("cmd"))', 'return False and bool((parent or {}).get("cmd"))',
+        "tests/test_t430_review5.py",
+        'T430 r3: a step whose command is backed is supported',
+    ),
+
+    Mutation(
+        "t430-synonym-two-factor", "src/pipeline/integrity.py",
+        '_ONE_THING = re.compile(r"\\b(?:(?:two|2|multi) (?:factor|step)|mfa)\\b")', '_ONE_THING = re.compile(r"\\bzzzz\\b")',
+        "tests/test_t430_review5.py",
+        'T430 r3: two-factor and 2FA are one thing',
+    ),
+
+    Mutation(
+        "t430-change-is-no-level", "src/pipeline/integrity.py",
+        'level = bool(before) and before[-1] in _LEVEL_BEFORE', 'level = False',
+        "tests/test_t430_review5.py",
+        "T430 r3: 'fell TO 4%' is a level",
+    ),
+
+    Mutation(
+        "t430-change-word-before", "src/pipeline/integrity.py",
+        'any(w in _CHANGE_BEFORE for w in before)', 'False',
+        "tests/test_t430_review5.py",
+        "T430 r3: 'fell 80%' is a change",
+    ),
+
+    Mutation(
+        "t430-change-word-after", "src/pipeline/integrity.py",
+        'if not (after and after[0] in _CHANGE_AFTER) and', 'if True and',
+        "tests/test_t430_review5.py",
+        "T430 r3: '80% faster' is a change",
+    ),
+
+    Mutation(
+        "t430-prose-command-tools", "src/pipeline/integrity.py",
+        'if bare in _TOOLS and (i == 0 or', 'if False and (i == 0 or',
+        "tests/test_t430_review5.py",
+        'T430 r3: a tool word starts a command in prose',
+    ),
+
+    Mutation(
+        "t430-prose-command-backtick", "src/pipeline/integrity.py",
+        'if "`" in tok:', 'if False:',
+        "tests/test_t430_review5.py",
+        'T430 r3: a backtick starts a command in prose',
+    ),
+
+    Mutation(
+        "t430-prose-command-not-a-prefix", "src/pipeline/integrity.py",
+        'and not any(c.startswith(f"{norm} ") for c in facts.commands)', '',
+        "tests/test_t430_review5.py",
+        'T430 r3: a command is not the front of a longer one',
+    ),
+
+    Mutation(
+        "t430-prose-command-boundary", "src/pipeline/integrity.py",
+        'if (not before or not re.match(r"[\\w/\\\\.~$@-]", before)) and (', 'if (True) and (',
+        "tests/test_t430_review5.py",
+        'T430 r3: a run inside a longer path is no run',
+    ),
+
+    Mutation(
+        "t430-prose-command-flags", "src/pipeline/integrity.py",
+        'and not re.match(r"(?:--?\\w|[|&;<>/])", rest):', 'and True:',
+        "tests/test_t430_review5.py",
+        'T430 r3: a run followed by a flag or pipe is the front of a longer command',
+    ),
+
+    Mutation(
+        "t430-paired-item-words-do-not-count", "src/pipeline/integrity.py",
+        'rest = " ".join(w for w in _norm_text(text).split() if w[:STEM] not in own)', 'rest = _norm_text(text)',
+        "tests/test_t430_review5.py",
+        "T430 r3: the item's own words are no support",
+    ),
+
+    Mutation(
+        "t430-paired-next-sentence", "src/pipeline/integrity.py",
+        'if after and _PRONOUN_START.match(after[0].text):', 'if False:',
+        "tests/test_t430_review5.py",
+        'T430 r3: the sentence after that starts It/This/They counts',
+    ),
+
+    Mutation(
+        "t430-paired-names-the-item", "src/pipeline/integrity.py",
+        'if _overlap(item, sentence.words) < MYTH_OVERLAP:\n            continue', 'if False:\n            continue',
+        "tests/test_t430_review5.py",
+        'T430 r3: support must come from a sentence about the item',
+    ),
+
+    Mutation(
+        "t430-label-falls-back", "src/pipeline/integrity.py",
+        'lane["label"] = lane["key"].capitalize()', 'lane["label"] = "?"',
+        "tests/test_t430_review5.py",
+        'T430 r3: a lane label the source lacks becomes its key',
+    ),
+
+    Mutation(
+        "t430-label-date-check", "src/pipeline/integrity.py",
+        '"roadmap": (("lanes.*.label", "date"), ', '"roadmap": (',
+        "tests/test_t430_review5.py",
+        'T430 r3: lane labels are checked for dates',
+    ),
+
+    Mutation(
+        "t430-support-row-mythbust-fact", "src/pipeline/integrity.py",
+        '("pairs.*.fact", "support")', '("pairs.*.fact", "figures")',
+        "tests/test_t430_review5.py",
+        "T430 r3: a myth's fact needs the source's words",
+    ),
+
+    Mutation(
+        "t430-support-row-ifthen-if", "src/pipeline/integrity.py",
+        '("rules.*.if", "support"), ', '',
+        "tests/test_t430_review5.py",
+        "T430 r3: an ifthen condition needs the source's words",
+    ),
+
+    Mutation(
+        "t430-support-row-cycle-name", "src/pipeline/integrity.py",
+        '("nodes.*.name", "support"), ', '',
+        "tests/test_t430_review5.py",
+        "T430 r3: a cycle node name needs the source's words",
+    ),
+
+    Mutation(
+        "t430-support-row-timeline-what", "src/pipeline/integrity.py",
+        '("events.*.what", "support")', '("events.*.what", "figures")',
+        "tests/test_t430_review5.py",
+        "T430 r3: a timeline event needs the source's words",
+    ),
+
+    Mutation(
+        "t430-short-line-is-a-fact", "src/pipeline/integrity.py",
+        'heading = line  # a short line is a heading AND a fact ("Accuracy: 41%")\n', 'heading = line\n            continue\n',
+        "tests/test_t430_review5.py",
+        "T430 r3: 'Accuracy: 41%' is a fact",
+    ),
+
+    Mutation(
+        "t430-readout-says-nothing", "src/pipeline/stages/compose.py",
+        '(not draws(slide) or _says_nothing(slide))', '(not draws(slide))',
+        "tests/test_t430_review5.py",
+        'T430 r3: a readout with no value and no word is plain',
+    ),
+
+    Mutation(
+        "t430-denied-verb", "src/pipeline/integrity.py",
+        'or first in facts.denied:', 'or False:',
+        "tests/test_t430_review5.py",
+        "T430 r3: 'do not restart' does not back 'Restart'",
+    ),
+
+    Mutation(
+        "t430-label-only-bullet", "src/pipeline/component_clean.py",
+        '_HEADS = frozenset({"label", "item", "k", "q"})', '_HEADS = frozenset()',
+        "tests/test_t430_review5.py",
+        'T430 r3: a row that kept only its heading says nothing',
+    ),
+
+    Mutation(
+        "t430-backticks-bounded", "src/pipeline/integrity.py",
+        're.findall(r"`{1,3}([^`\\n]{1,300})`{1,3}", material or "")', 're.findall(r"`+([^`\\n]+?)`+", material or "")',
+        "tests/test_t430_review5.py",
+        'T430 r3: 10,000 backticks are cheap',
+    ),
+
+    Mutation(
+        "t430-short-claim-needs-all", "src/pipeline/integrity.py",
+        'total // 2 if total >= SUPPORT_LONG else total // SUPPORT_MISSING', 'total // 2',
+        "tests/test_t430_samples.py",
+        'T430 r3: a short claim needs all its words',
+    ),
+
+    Mutation(
+        "t430-long-claim-may-lack-half", "src/pipeline/integrity.py",
+        'total // 2 if total >= SUPPORT_LONG else total // SUPPORT_MISSING', 'total // SUPPORT_MISSING',
+        "tests/test_t430_samples.py",
+        'T430 r3: paraphrase gets room from four words on',
+    ),
+
+    Mutation(
+        "t430-word-endings", "src/pipeline/integrity.py",
+        'return a[:STEM] == b[:STEM] or (min(len(a), len(b)) >= 4', 'return a == b or (min(len(a), len(b)) >= 99',
+        "tests/test_t430_review5.py tests/test_t430_review3.py",
+        'T430 r3: ending-varied words are one word',
     ),
 ]
 
