@@ -327,3 +327,22 @@ def test_an_invented_absence_is_a_claim_too(answer, kept):
     source = "No one outside the company sees the files. Ember runs on your laptop."
     qa = {"type": "qa", "headline": "H", "pairs": [{"q": "Who?", "a": answer}, {"q": "Where?", "a": "On your laptop"}]}
     assert (paths(qa, source) == []) is kept
+
+
+@pytest.mark.parametrize("text, source, kept", [
+    ("No card is needed", "No card is needed.", True),
+    ("It does not store your code", "It does not store your code.", True),
+    ("Do not restart the server", "Do not restart the server.", True),
+    ("No downtime", "Migrate without any downtime.", True),
+    ("No card is needed", "Cards are needed.", False),
+    ("No downtime", "Servers stay up.", False),
+    ("Restart the server", "Do not restart the server.", False),
+    ("Do not restart the server", "Restart the server.", False),
+])
+def test_a_denial_needs_the_source_to_deny_the_same_thing(text, source, kept):
+    howto = {"type": "howto", "headline": "H", "steps": [{"do": text}]}
+    assert (paths(howto, source) == []) is kept
+
+
+def test_down_from_a_month_is_still_a_change():
+    assert tone("Errors: 80% down from May.", "Errors", 80) == "none"

@@ -860,6 +860,7 @@ class _Facts(NamedTuple):
     quarters: frozenset
     flat: str  # the source on one line, without backticks
     denied: frozenset  # words the source only ever denies ("do not RESTART")
+    denials: frozenset  # words it denies somewhere, up to three after the "no" ("without any DOWNTIME")
 
 
 def _command_forms(material: str) -> frozenset:
@@ -884,6 +885,10 @@ def _live_words(norm: str) -> frozenset:
     return frozenset(w for i, w in enumerate(tokens) if i == 0 or tokens[i - 1] not in _DENIERS)
 
 
+def _denials(words: list[str]) -> frozenset:
+    return frozenset(w for i, t in enumerate(words) if t in _DENIERS for w in words[i + 1: i + 4])
+
+
 def _facts(material: str) -> _Facts:
     sentences, heading = [], ""
     for line in (re.sub(r"\s+", " ", raw).strip() for raw in (material or "").splitlines()):
@@ -897,7 +902,8 @@ def _facts(material: str) -> _Facts:
     norm = _norm_text(material)
     return _Facts(typed_numbers_in(material), _command_forms(material), sentences, f" {norm} ",
                   _live_words(norm), _scan_dates(material or "")[0], _quarters(norm),
-                  " ".join((material or "").replace("`", "").split()), frozenset(norm.split()) - _live_words(norm))
+                  " ".join((material or "").replace("`", "").split()), frozenset(norm.split()) - _live_words(norm),
+                  _denials(norm.split()))
 
 
 def _unbacked(text: str, numbers) -> list[str]:
@@ -942,14 +948,20 @@ def _same_word(a: str, b: str) -> bool:
         min(len(a), len(b)) >= 4 and abs(len(a) - len(b)) <= 3 and (a.startswith(b) or b.startswith(a)))
 
 
-def _covered(text: str, source_words) -> tuple[int, int]:
+def _covered(text: str, source_words, denials=None) -> tuple[int, int]:
     """(content words of ``text`` the source has, content words of ``text``): stopwords out, a word
     and its ending-varied form the same."""
     tokens = _norm_text(text).split()
-    words = [w for i, w in enumerate(tokens)  # "no one" names nobody; "no downtime" is a claim
-             if not (w == "one" and i and tokens[i - 1] in _DENIERS) and w not in _STOPWORDS and len(w) > 2]
-    stems = {w[:STEM] for w in source_words}
-    return sum(w[:STEM] in stems or any(_same_word(w, s) for s in source_words) for w in words), len(words)
+    have = total = 0
+    for i, w in enumerate(tokens):
+        denied = i > 0 and tokens[i - 1] in _DENIERS
+        if w in _STOPWORDS or len(w) <= 2 or (denied and w == "one"):  # "no one" names nobody
+            continue
+        # "No downtime" is a claim: the source must deny the same word.
+        known = denials if denied and denials is not None else source_words
+        total += 1
+        have += any(w[:STEM] == k[:STEM] or _same_word(w, k) for k in known)
+    return have, total
 
 
 def _overlap(text: str, source_words) -> float:
@@ -958,10 +970,10 @@ def _overlap(text: str, source_words) -> float:
     return have / total if total else 1.0
 
 
-def _supported(text: str, source_words) -> bool:
+def _supported(text: str, source_words, denials=None) -> bool:
     """A short claim (up to 2 content words) needs them all ("Summon the reviewer" is not "reviewers
     praised"), a longer one may lack a third of them, from four words on half."""
-    have, total = _covered(text, source_words)
+    have, total = _covered(text, source_words, denials)
     return total - have <= (total // 2 if total >= SUPPORT_LONG else total // SUPPORT_MISSING)
 
 
@@ -971,7 +983,7 @@ def _support_fault(text: str, facts: _Facts) -> str | None:
     tokens = _norm_text(text).split()  # the verb: its first content word, unless the text denies it itself
     first = next((w for i, w in enumerate(tokens)
                   if (i == 0 or tokens[i - 1] not in _DENIERS) and w not in _STOPWORDS and len(w) > 2), "")
-    if not _supported(text, facts.words) or first in facts.denied:
+    if not _supported(text, facts.words, facts.denials) or first in facts.denied:
         return f"{INVENTED}{quoted(text)} is not supported by the source"
     return None
 
@@ -1131,7 +1143,7 @@ _CHANGE_VERBS = frozenset("fell dropped rose fall drop rise climbed jumped decli
                           "improved".split())
 #: A sentence that speaks of a change ("Errors: 80% drop", "the gain was 12%"), or a signed figure.
 _CHANGE_NOUN = re.compile(r"\b(?:drop|reduction|increase|decrease|saving|gain|cut|decline|growth|improvement|hike|jump"
-                          r"|discount)s?\b|\b(?:off|up|down)\b(?! from)", re.I)
+                          r"|discount)s?\b|\b(?:off|up|down)\b(?! from \d)", re.I)
 _SIGNS = "+-\u2212\u2013"
 
 
