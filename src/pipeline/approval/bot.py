@@ -18,6 +18,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from ..db import Database
+from ..deck_shape import MAX_ALBUM
 from ..errors import Retryable
 from ..limits import TELEGRAM_CALLBACK_DATA_LIMIT, TELEGRAM_TEXT_LIMIT
 from ..models import TERMINAL, Item, Status
@@ -225,6 +226,14 @@ def to_album(paths: list[str]) -> list[Any]:
     return [InputMediaPhoto(media=FSInputFile(str(path))) for path in paths]
 
 
+def album_parts(paths: list[str]) -> list[list[str]]:
+    """The slides in albums of near-equal size: an album holds 2 to ``MAX_ALBUM`` pictures, so
+    11 slides are 6 and 5, never 10 and 1."""
+    albums = -(-len(paths) // MAX_ALBUM)
+    size = -(-len(paths) // albums)
+    return [paths[i:i + size] for i in range(0, len(paths), size)]
+
+
 async def _unpublished_before(db: Any, item: Item) -> str:
     """A line naming earlier parts of the series that could still be published, or "".
     Approving publishes at once, so a part approved early lands out of order."""
@@ -258,14 +267,11 @@ async def send_preview(bot: Any, item: Item, settings: Any, db: Any = None) -> d
         raise Retryable(
             f"item {item.id} has {len(paths)} slide; a Telegram album needs at least 2"
         )
-    if len(paths) > 10:
-        raise Retryable(
-            f"item {item.id} has {len(paths)} slides; a Telegram album allows at most 10"
-        )
 
-    album = await bot.send_media_group(
-        chat_id=settings.operator_user_id, media=to_album(paths)
-    )
+    album = None
+    for part in album_parts(paths):
+        sent = await bot.send_media_group(chat_id=settings.operator_user_id, media=to_album(part))
+        album = album or sent
     album_id = getattr(album[0], "message_id", None) if isinstance(album, list) else None
 
     preview = build_preview(item)

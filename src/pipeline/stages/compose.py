@@ -39,7 +39,7 @@ from ..elements import (
     slide_strings,
 )
 from ..deck_shape import (  # noqa: F401  (re-exported)
-    CLOSING_TYPES, MAX_LIST_ITEMS, MAX_SLIDES, MIN_LIST_ITEMS, MIN_SLIDES, SLIDE_TYPES,
+    CLOSING_TYPES, LINKS_PER_SLIDE, MAX_LIST_ITEMS, MAX_SLIDES, MIN_LIST_ITEMS, MIN_SLIDES, SLIDE_TYPES,
     is_overflow_note,
 )
 from ..rich_text import (
@@ -54,7 +54,7 @@ from ..rich_text import (
 )
 from ..coverage import OFF_STORY_KEY, missing_topics, post_text, story_of, unaddressed
 from ..integrity import (
-    HEADLINE_COUNT_RE, back_components, check_deck, headline_counts, internal_mentions,
+    HEADLINE_COUNT_RE, _norm_text, back_components, check_deck, headline_counts, internal_mentions,
     material_text, quoted, source_mentions,
 )
 from ..errors import Retryable, Retryforever
@@ -331,7 +331,7 @@ MAX_BODY_ITEMS: dict[tuple[str, str], int] = {
     ("flow", "steps"): 4,
     ("kpi", "tiles"): 4,
     ("chart", "series"): 5,
-    ("links", "links"): 7,
+    ("links", "links"): LINKS_PER_SLIDE,
 }
 
 #: Editorial floors under MAX_BODY_ITEMS' measured ceilings — not layout
@@ -533,7 +533,7 @@ SLIDES_SCHEMA_FLAT = {
 
 _SYSTEM_TEMPLATE = """You write Instagram carousel slides for a tech and AI news account.
 
-Turn the brief into slides. Choose how many (3-10) based on how much the
+Turn the brief into slides. Choose how many (3-20) based on how much the
 research actually supports. Do not pad to reach a number.
 
 Slide types and their character limits. These are what the template can fit;
@@ -660,7 +660,8 @@ A deck of nothing but headline-and-bullets is the failure mode, and so is a
 forced template. Aim for at least one non-bullet slide where the material has
 that shape.
 
-Length: most decks are 7-9 slides (closers included). Do not pad to a count or
+Length: most decks are 7-9 slides (closers included). Go longer only when facts the
+reader needs would otherwise be left out. Do not pad to a count or
 split one idea across two thin slides.
 
 EVERY SLIDE MUST HAVE BODY CONTENT. A headline on its own renders as a heading
@@ -1017,7 +1018,7 @@ async def compose(item: Item, llm, settings=None) -> dict:
             + (f"\n- This is {part}. Say \"{part}\" in the hook slide's \"sub\", not in its "
                "headline. Cover only what this part's brief covers." if part else "")
             + "\n- Every one of these points must be on a slide. There is room for "
-              f"{MAX_SLIDES - 3} slides between the hook and the takeaway: use them, and put "
+              f"{MAX_SLIDES - 3} slides between the hook and the takeaway: use as many as the points need, and put "
               "neighbouring points together when there are more points than slides.\n"
             + "\n".join(f"{n}. {t['claim']}" for n, t in enumerate(topics, start=1))
         )
@@ -1124,8 +1125,9 @@ async def compose(item: Item, llm, settings=None) -> dict:
     if item.intent in ("video", "list"):
         def faults(slides: list[dict], doc: dict) -> list[str]:
             if item.intent == "list":
-                return _cover_count_faults(slides, _source_total(item), len(deck_notes(item)))
-            # A regenerated deck may lack a topic because the operator asked for that.
+                missing = [] if item.slides else _missing_items(slides, deck_notes(item), _source_total(item))
+                return missing or _cover_count_faults(slides, _source_total(item), len(deck_notes(item)))
+            # A regenerated deck may lack a topic or an item because the operator asked for that.
             lost = [] if item.slides else missing_topics(topics, _all_text(slides, {}))
             return [
                 *(f"  - talks about the source; state the fact itself or drop the line: {t}"
@@ -1214,7 +1216,7 @@ async def compose(item: Item, llm, settings=None) -> dict:
         # The index is built from the notes, never the model's: its links can be invented
         # and its title can state a count. A sources slide beside it would cost an item.
         slides = [s for s in slides if s.get("type") not in ("links", "sources")]
-        slides = ensure_links_slide(slides, deck_notes(item))
+        slides = ensure_links_slide(_make_room(slides, deck_notes(item)), deck_notes(item))
         for slide in slides:
             if slide.get("type") == "hook" and slide.get("sub"):
                 slide["sub"] = _without_link_promise(slide["sub"])
@@ -2652,15 +2654,7 @@ def ensure_links_slide(slides: list[dict], notes: list[dict]) -> list[dict]:
     The urls come from the notes rather than the slides, so what is listed is
     what was researched.
 
-    B4: this is the pipeline's OWN trim, generated after normalise_slides has
-    already run — a model-written links slide's urls get capped by
-    _cap_items (traced, logged) inside normalise_slides, but this one used to
-    slice with a bare ``urls[:MAX_LINKS]`` that traced nothing. A list can
-    carry up to MAX_ITEMS (D53) researched notes, so once that exceeds
-    MAX_LINKS this WAS a silent drop through the pipeline's own index — the
-    identical defect this task exists to close, reachable through the one
-    code path D34/D5 had not yet covered. Routed through _cap_items so the
-    two paths are traced the same way.
+    Every link is listed, ``MAX_LINKS`` to a slide: a longer list gets a second and third slide.
     """
     types = [slide.get("type") for slide in slides]
     if "links" in types:
@@ -2671,19 +2665,18 @@ def ensure_links_slide(slides: list[dict], notes: list[dict]) -> list[dict]:
         # One link is a sentence, not an index.
         return slides
 
-    index = {
+    parts = [urls[i:i + MAX_LINKS] for i in range(0, len(urls), MAX_LINKS)]
+    index = [{
         "type": "links",
-        "headline": "All the links",
+        "headline": "All the links" + (f" ({n} of {len(parts)})" if len(parts) > 1 else ""),
         "sub": "Screenshot this slide.",
-        "links": _cap_items("links", "links", urls, MAX_LINKS, _clean_text_item),
-    }
+        "links": _cap_items("links", "links", part, MAX_LINKS, _clean_text_item),
+    } for n, part in enumerate(parts, start=1)]
     # The index belongs with the closing slides, and those are ordered
     # links -> sources -> follow, so it goes before whatever tail exists.
     body = [s for s in slides if s.get("type") not in CLOSING_TYPES]
     tail = [s for s in slides if s.get("type") in CLOSING_TYPES]
-    if len(body) + len(tail) >= MAX_SLIDES:
-        body = body[: MAX_SLIDES - len(tail) - 1]
-    return body + [index] + tail
+    return body[: MAX_SLIDES - len(tail) - len(index)] + index + tail
 
 
 def _without_link_promise(sub: str) -> str:
@@ -2719,6 +2712,37 @@ def _cover_count_faults(slides: list[dict], total: int, found: int) -> list[str]
         return []  # too few items is refused later, whatever the cover says
     return [f"  - the cover states a number of items that is not the {shown} the deck holds; "
             f"say {shown}{f' of the {total}' if total > shown else ''} in the hook and the caption"]
+
+
+def _card_note(slide: dict, notes: list[dict]) -> dict | None:
+    """The list item a slide shows: ``_note_for``, else the one its name or headline names."""
+    if (note := _note_for(slide, notes)) is not None:
+        return note
+    title = f" {_norm_text(str(slide.get('name') or ''))} {_norm_text(str(slide.get('headline') or ''))} "
+    named = [n for n in notes if (name := _norm_text(str(n.get("name") or ""))) and f" {name} " in title]
+    return max(named, key=lambda n: len(n["name"]), default=None)
+
+
+def _missing_items(slides: list[dict], notes: list[dict], total: int = 0) -> list[str]:
+    """List items the composer left out, and the count once they are in: a list shows them all."""
+    cards = [(s, _card_note(s, notes)) for s in list_items(slides)]
+    missing = [n for n in notes if n.get("name") and not any(n is shown for _, shown in cards)]
+    if len(missing) <= sum(shown is None and s.get("type") == "repo" for s, shown in cards):
+        return []  # as many cards under a name we do not know: renamed, not left out
+    return [*(f"  - this item has no slide; add one \"repo\" slide for it: {quoted(n['name'])}" for n in missing),
+            f"  - with them the deck holds {len(notes)} items: say {len(notes)}"
+            f"{f' of the {total}' if total > len(notes) else ''} in the hook and the caption"]
+
+
+def _make_room(slides: list[dict], notes: list[dict]) -> list[dict]:
+    """A list deck too long for its links and follow slides loses an intro or a takeaway, not an item."""
+    links = len(_distinct([str(n.get("url") or "").strip() for n in notes]))
+    over = len([s for s in slides if s.get("type") not in CLOSING_TYPES]) - (
+        MAX_SLIDES - 1 - max(1, -(-links // MAX_LINKS)))
+    extras = [s for s in slides if s.get("type") not in ("hook", *CLOSING_TYPES) and _card_note(s, notes) is None]
+    extras.sort(key=lambda s: s.get("type") == "repo")  # a card with a changed name goes last
+    drop = extras[:max(0, over)]
+    return [s for s in slides if not any(s is d for d in drop)]
 
 
 def _credit_unseen_page(item: Item, slides: list[dict], credit: str) -> str:

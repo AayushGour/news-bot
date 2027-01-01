@@ -4,6 +4,7 @@ import pytest
 
 from pipeline.approval.auth import operator_only
 from pipeline.approval.bot import (
+    album_parts,
     APPROVE,
     CAPTION,
     MOVED,
@@ -294,6 +295,21 @@ def test_to_album_builds_input_media_photos():
     album = to_album(["/tmp/a.png", "/tmp/b.png"])
     assert len(album) == 2
     assert all(isinstance(entry, InputMediaPhoto) for entry in album)
+
+
+@pytest.mark.parametrize("n,sizes", [(2, [2]), (10, [10]), (11, [6, 5]), (19, [10, 9]), (20, [10, 10])])
+def test_a_long_deck_is_previewed_in_albums_telegram_accepts(n, sizes):
+    paths = [f"/tmp/{i}.png" for i in range(n)]
+    parts = album_parts(paths)
+    assert [len(p) for p in parts] == sizes and [x for p in parts for x in p] == paths
+
+
+async def test_a_twenty_slide_preview_sends_every_slide_once(db, settings):
+    bot = FakeBot()
+    item = await db.get_item(await _seed_awaiting(db))
+    item.rendered_paths = [f"/tmp/{i}.png" for i in range(20)]
+    await send_preview(bot, item, settings)
+    assert [len(media) for _, media in bot.albums] == [10, 10] and len(bot.messages) == 1
 
 
 def test_to_markup_builds_an_inline_keyboard():

@@ -79,7 +79,7 @@ HEADLINE_QUOTE_MAX = 24  # a headline in a slide label
 ASK_QUOTE_MAX = 60  # an unsatisfied ask in the check line
 MAX_NOT_DONE_LINES = 6  # not-done / unverified lines shown, then "+N more not done"
 MAX_QUOTED_ASKS = 3  # asks named in the check line, then "+N more"
-SLIDE_LIST_MAX_LINES = 10  # the slide list in the ask message (= MAX_SLIDES)
+SLIDE_LIST_MAX_LINES = MAX_SLIDES  # the slide list in the ask message
 THEMES_CLAUSE_MAX = 100  # the available-themes list in a line
 MAX_ALSO_DOING = 3  # held-plan neighbours named in a confirm prompt, then "+N more"
 MAX_CONFIRM_SLIDE_LIST = 3  # above this the confirm says "N slides" (the list stays)

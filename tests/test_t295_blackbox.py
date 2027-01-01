@@ -410,6 +410,7 @@ def test_ac6_constants_unchanged():
     # T430: the twelve component types follow the old ones, in the limits table's order.
     from pipeline.elements import COMPONENT_TYPES
     types.extend(COMPONENT_TYPES)
+    head["MAX_SLIDES"] = 20  # T433: Instagram takes 20 through its API
     for k, v in head.items():
         assert getattr(compose, k) == v, k
     head = _head_consts("src/pipeline/intake/bot_intake.py",

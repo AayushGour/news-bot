@@ -32,6 +32,7 @@ from ..config import (
     IG_RATE_LIMIT_BACKOFF_S,
 )
 from ..db import Database, now_iso
+from ..deck_shape import MAX_SLIDES
 from ..errors import PlatformThrottled, Retryable, Retryforever, Terminal
 from ..faults import ig_alerts
 from ..models import Item
@@ -115,8 +116,8 @@ async def publish_carousel(
     urls = item.media_urls or []
     if not urls:
         raise Retryable("no media URLs to publish")
-    if len(urls) > 10:
-        raise Terminal(f"carousel has {len(urls)} slides; Instagram allows 10")
+    if len(urls) > MAX_SLIDES:
+        raise Terminal(f"carousel has {len(urls)} slides; Instagram allows {MAX_SLIDES}")
 
     if await db.published_since(24) >= DAILY_POST_LIMIT:
         raise Terminal(

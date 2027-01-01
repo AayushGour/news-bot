@@ -47,7 +47,7 @@ async def test_a_news_claim_is_not_treated_as_a_list(fake_llm):
 
 
 async def test_requested_count_is_capped_at_the_carousel_limit(fake_llm):
-    """Instagram allows 10 slides; a hook and a follow slide take two."""
+    """Instagram allows 20 slides; the hook, up to three link slides and the follow take five."""
     fake_llm.queue({"intent": "list", "count": 50, "subject": "s",
                     "queries": ["q"], "why": "w", "catalogue": "repos"})
     assert (await classify(_item(), fake_llm))["count"] == MAX_ITEMS
@@ -169,7 +169,7 @@ async def test_a_full_set_proceeds_without_asking(fake_llm, fake_http, settings)
     out = await enumerate_items(_item(), fake_llm, fake_http, settings)
 
     assert out["intent"] == "list"
-    assert len(out["research"]) == MAX_ITEMS
+    assert len(out["research"]) == 8
     assert out["confidence"] >= 45
     assert all(n["sources"] for n in out["research"]), "every item cites its repo"
 

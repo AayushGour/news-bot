@@ -354,7 +354,7 @@ def test_a_problem_message_bounds_and_quotes_the_text_it_repeats():
 
 async def test_a_loop_of_thirteen_with_no_room_is_never_silently_twelve(fake_llm, settings):
     from pipeline.models import Item, Status
-    filler = [{"type": "point", "headline": f"P{i}", "bullets": ["a"]} for i in range(7)]
+    filler = [{"type": "point", "headline": f"P{i}", "bullets": ["a"]} for i in range(17)]
     loop = {"type": "cycle", "headline": "Loop", "nodes": [{"name": f"N{i}"} for i in range(13)]}
     deck = {"slides": [HOOK, *filler, loop, TAIL], "caption": "c", "hashtags": ["a"]}
     fake_llm.queue_each([deck] * 6)

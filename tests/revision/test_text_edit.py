@@ -353,8 +353,8 @@ async def test_rewrite_caption_empty_and_retryforever(fake_llm):
 
 # --- compose must be untouched by the alias (first-compose prompt byte-identical) ---
 # Re-pinned deliberately in T408 (matrix + lists prompt and schema arms), T427 (contradiction wording)
-# and T430 (the twelve component slide types in the prompt and both schemas).
-FIRST_COMPOSE_FINGERPRINT = "6613d79e557249ca2a9ced6115a2682a4ea9bae74e52501d12d644464383240c"
+# and T430 (the twelve component slide types in the prompt and both schemas), T433 (up to 20 slides).
+FIRST_COMPOSE_FINGERPRINT = "0792c028bbe6e576255ec895ba7242a8f8cb688e1d5e21469a47ad0f374a9b48"
 
 
 async def test_first_compose_prompt_fingerprint_unchanged(fake_llm):

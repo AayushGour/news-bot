@@ -12,7 +12,7 @@ import time
 import pytest
 
 from pipeline.conversation import NeedsInput
-from pipeline.deck_shape import MAX_LIST_ITEMS, MAX_SLIDES, MIN_LIST_ITEMS
+from pipeline.deck_shape import LINKS_PER_SLIDE, MAX_LIST_ITEMS, MAX_SLIDES, MIN_LIST_ITEMS
 from pipeline.errors import Retryable
 from pipeline.models import Item, Status
 from pipeline.stages.compose import _without_link_promise, compose, normalise_slides
@@ -170,15 +170,16 @@ async def test_a_blocked_host_is_not_used_as_an_items_link(fake_llm, fake_http, 
 
 
 async def test_more_items_than_fit_keeps_the_first_that_fit(fake_llm, fake_http, settings):
-    names = [f"tool{i}" for i in range(12)]
-    fake_llm.queue(_plan(count=12))
+    names = [f"tool{i}" for i in range(18)]
+    fake_llm.queue(_plan(count=18))
     fake_llm.queue(_things(*[(n, _gh(n)) for n in names]))
 
     out = await enumerate_items(_item(_post(names), pages=_pages(names)),
                                 fake_llm, fake_http, settings)
 
     assert [n["name"] for n in out["research"]] == names[:MAX_LIST_ITEMS]
-    assert MAX_ITEMS == MAX_LIST_ITEMS == MAX_SLIDES - 3
+    links = -(-MAX_LIST_ITEMS // LINKS_PER_SLIDE)
+    assert MAX_ITEMS == MAX_LIST_ITEMS == MAX_SLIDES - 2 - links  # the hook, the links, the follow
 
 
 async def test_a_named_item_with_no_link_is_kept_without_a_url(fake_llm, fake_http, settings):
@@ -285,14 +286,14 @@ def _list_item(n, **kw):
 
 async def test_a_list_deck_with_too_few_items_is_refused(fake_llm, settings):
     """Item 1822 shipped as hook + links + follow: the generated links slide hid it."""
-    fake_llm.queue(_deck(MIN_LIST_ITEMS - 1))
+    fake_llm.queue_each([_deck(MIN_LIST_ITEMS - 1)] * 2)
     with pytest.raises(Retryable):
         await compose(_list_item(5), fake_llm, settings)
 
 
 async def test_a_deck_with_no_items_is_refused_even_though_links_would_be_added(
         fake_llm, settings):
-    fake_llm.queue(_deck(0))
+    fake_llm.queue_each([_deck(0)] * 2)
     with pytest.raises(Retryable):
         await compose(_list_item(5), fake_llm, settings)
 
@@ -306,14 +307,15 @@ async def test_the_smallest_list_deck_is_accepted(fake_llm, settings):
 async def test_a_full_list_loses_no_item_and_the_cover_matches(fake_llm, settings):
     """Eight of eight lists lost an item to the closing slides. The model also
     writes its own sources slide here, as the channel prompt asked it to."""
-    fake_llm.queue(_deck(MAX_LIST_ITEMS, extra=[
+    fake_llm.queue(_deck(MAX_LIST_ITEMS, hook=f"{MAX_LIST_ITEMS} tools worth trying", extra=[
         {"type": "sources", "headline": "Sources", "urls": [_gh("tool0")]}]))
     out = await compose(_list_item(MAX_LIST_ITEMS), fake_llm, settings)
 
     types = [s["type"] for s in out["slides"]]
     assert types.count("repo") == MAX_LIST_ITEMS
-    assert len(types) <= MAX_SLIDES
-    assert types[-2:] == ["links", "follow"] and "sources" not in types
+    assert len(types) == MAX_SLIDES
+    assert types[-4:] == ["links"] * 3 + ["follow"] and "sources" not in types
+    assert sum(len(s["links"]) for s in out["slides"] if s["type"] == "links") == MAX_LIST_ITEMS
     assert out["slides"][0]["headline"] == f"{MAX_LIST_ITEMS} tools worth trying"
 
 
@@ -326,6 +328,82 @@ async def test_a_cover_count_the_deck_cannot_meet_is_rewritten_once(fake_llm, se
     assert out["caption"].startswith("6 tools")
     assert len(fake_llm.calls) == 2
     assert "6" in fake_llm.calls[1].user.split("REVISION REQUESTED")[-1]
+
+
+async def test_ten_of_ten_listed_things_all_get_a_slide_and_a_link(fake_llm, settings):
+    """Item 2052 shipped "7 of the 10 free AI YouTube channels"."""
+    fake_llm.queue(_deck(10, hook="10 tools worth trying", caption="10 tools."))
+    out = await compose(_list_item(10), fake_llm, settings)
+    assert [s["name"] for s in out["slides"] if s["type"] == "repo"] == [f"tool{i}" for i in range(10)]
+    assert [u for s in out["slides"] if s["type"] == "links" for u in s["links"]] == [_gh(f"tool{i}") for i in range(10)]
+    assert len(fake_llm.calls) == 1
+
+
+async def test_an_item_the_composer_left_out_is_asked_for_by_name(fake_llm, settings):
+    fake_llm.queue(_deck(8, hook="8 tools", caption="8 tools."))
+    fake_llm.queue(_deck(10, hook="10 tools", caption="10 tools."))
+    out = await compose(_list_item(10), fake_llm, settings)
+    asked = fake_llm.calls[1].user.split("REVISION REQUESTED")[-1]
+    assert "tool8" in asked and "tool9" in asked and "tool7" not in asked
+    assert "say 8" not in asked and "say 10" in asked  # one instruction, not two opposite ones
+    assert sum(s["type"] == "repo" for s in out["slides"]) == 10
+
+
+INTRO = {"type": "point", "headline": "Why these", "bullets": ["a", "b"]}
+TAKEAWAY = {"type": "takeaway", "headline": "Start here", "sub": "s"}
+
+
+async def test_an_intro_slide_does_not_hide_a_missing_item(fake_llm, settings):
+    fake_llm.queue(_deck(9, hook="10 tools", caption="10 tools.", extra=[INTRO]))
+    fake_llm.queue(_deck(10, hook="10 tools", caption="10 tools."))
+    out = await compose(_list_item(10), fake_llm, settings)
+    assert "tool9" in fake_llm.calls[1].user.split("REVISION REQUESTED")[-1]
+    assert sum(s["type"] == "repo" for s in out["slides"]) == 10
+
+
+async def test_a_full_list_loses_its_intro_not_its_last_item(fake_llm, settings):
+    deck = _deck(MAX_LIST_ITEMS, hook="15 tools", caption="15 tools.", extra=[TAKEAWAY])
+    deck["slides"].insert(1, INTRO)
+    fake_llm.queue(deck)
+    out = await compose(_list_item(MAX_LIST_ITEMS), fake_llm, settings)
+    assert [s["name"] for s in out["slides"] if s["type"] == "repo"] == [f"tool{i}" for i in range(MAX_LIST_ITEMS)]
+    assert len(out["slides"]) == MAX_SLIDES and len(fake_llm.calls) == 1
+
+
+async def test_a_full_list_keeps_a_card_whose_name_the_model_changed(fake_llm, settings):
+    deck = _deck(MAX_LIST_ITEMS, hook="15 tools", caption="15 tools.", extra=[TAKEAWAY])
+    deck["slides"].insert(1, INTRO)
+    for i in (7, MAX_LIST_ITEMS + 1):  # one in the middle, and the last
+        deck["slides"][i] = {**deck["slides"][i], "headline": f"Renamed {i}", "name": f"Renamed {i}", "url": ""}
+    fake_llm.queue(deck)
+    out = await compose(_list_item(MAX_LIST_ITEMS), fake_llm, settings)
+    assert sum(s["type"] == "repo" for s in out["slides"]) == MAX_LIST_ITEMS
+
+
+async def test_a_short_list_keeps_its_intro_and_takeaway(fake_llm, settings):
+    deck = _deck(10, hook="10 tools", caption="10 tools.", extra=[INTRO, TAKEAWAY])
+    fake_llm.queue(deck)
+    out = await compose(_list_item(10), fake_llm, settings)
+    assert {"Why these", "Start here"} <= {s["headline"] for s in out["slides"]}
+
+
+@pytest.mark.parametrize("n", [9, 10])
+async def test_renamed_cards_are_not_asked_for_again(fake_llm, settings, n):
+    deck = _deck(n, hook=f"{n} tools", caption=f"{n} tools.")
+    for s in deck["slides"]:
+        if s["type"] == "repo":
+            s["headline"] = s["name"] = s["name"].upper() + " AI"
+            s.pop("url", None)
+    fake_llm.queue_each([deck] * 2)
+    await compose(_list_item(10), fake_llm, settings)
+    asked = "".join(c.user.split("REVISION REQUESTED")[-1] for c in fake_llm.calls[1:])
+    assert "tool0" not in asked and ("tool9" in asked) == (n == 9)
+
+
+async def test_an_item_the_operator_removed_is_not_asked_for_again(fake_llm, settings):
+    fake_llm.queue(_deck(5, hook="5 tools", caption="5 tools."))
+    await compose(_list_item(6, slides=_deck(6)["slides"], regen_note="drop tool5"), fake_llm, settings)
+    assert not any("has no slide" in c.user for c in fake_llm.calls)
 
 
 async def test_a_correct_cover_costs_no_rewrite(fake_llm, settings):
@@ -345,12 +423,12 @@ async def test_numbers_in_the_post_and_the_caption_are_never_rewritten(fake_llm,
 
 
 async def test_a_model_that_overfills_the_deck_is_asked_again_after_the_cut(fake_llm, settings):
-    fake_llm.queue(_deck(9, hook="9 tools worth trying", caption="9 tools."))
-    fake_llm.queue(_deck(9, hook="7 tools worth trying", caption="7 tools."))
-    out = await compose(_list_item(9), fake_llm, settings)
+    fake_llm.queue(_deck(17, hook="17 tools worth trying", caption="17 tools."))
+    fake_llm.queue(_deck(17, hook="15 tools worth trying", caption="15 tools."))
+    out = await compose(_list_item(17), fake_llm, settings)
 
     assert sum(s["type"] == "repo" for s in out["slides"]) == MAX_LIST_ITEMS
-    assert out["slides"][0]["headline"] == "7 tools worth trying"
+    assert out["slides"][0]["headline"] == "15 tools worth trying"
     assert len(out["slides"]) <= MAX_SLIDES
 
 
@@ -515,12 +593,12 @@ async def test_a_post_that_only_links_a_page_is_not_searched_for_similar(
 
 async def test_a_source_with_more_items_than_fit_records_its_total(
         fake_llm, fake_http, settings):
-    names = [f"tool{i}" for i in range(12)]
-    fake_llm.queue(_plan(count=12))
+    names = [f"tool{i}" for i in range(18)]
+    fake_llm.queue(_plan(count=18))
     fake_llm.queue(_things(*[(n, _gh(n)) for n in names]))
     post = "Tools worth trying:\n" + "\n".join(f"- {n} does one job: {_gh(n)}" for n in names)
     out = await enumerate_items(_item(post, pages=_pages(names)), fake_llm, fake_http, settings)
-    assert {n["total"] for n in out["research"]} == {12}
+    assert {n["total"] for n in out["research"]} == {18}
     assert len(out["research"]) == MAX_LIST_ITEMS
 
 
@@ -612,7 +690,7 @@ async def test_a_takeaway_and_a_photo_are_not_items(fake_llm, settings):
     deck = _deck(2, extra=[
         {"type": "takeaway", "headline": "Why", "sub": "x"},
         {"type": "photo", "headline": "Pic", "sub": "y"}])
-    fake_llm.queue(deck)
+    fake_llm.queue_each([deck] * 2)
     with pytest.raises(Retryable):
         await compose(_list_item(3), fake_llm, settings)
 
@@ -646,7 +724,7 @@ async def test_an_item_dropped_as_a_call_to_action_still_counts_against_the_floo
         fake_llm, settings):
     deck = _deck(3, hook="3 tools")
     deck["slides"][1]["sub"] = "Subscribe to feeds in the terminal"
-    fake_llm.queue(deck)
+    fake_llm.queue_each([deck] * 2)
     with pytest.raises(Retryable):
         await compose(_list_item(3), fake_llm, settings)
 
@@ -723,7 +801,7 @@ async def test_items_counted_in_an_article_are_no_total_but_more_is_known(
         llm = FakeLLM()
         llm.queue(_plan(count=8, catalogue="web"))
         llm.queue({"things": [{"name": f"S{i}", "detail": "d", "source": "2", "url": ""}
-                              for i in range(12)]})
+                              for i in range(18)]})
         return await enumerate_items(_item(f"Best startups of the year, a long read that is worth your time {page}",
                                            pages=[(page, text)]),
                                      llm, fake_http, settings)
