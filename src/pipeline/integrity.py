@@ -789,7 +789,7 @@ _DAY = r"(\d{1,2})(?:st|nd|rd|th)?"
 _ISO_DATE = re.compile(r"\b(\d{4})-(\d{1,2})-(\d{1,2})\b")
 _SLASH_DATE = re.compile(r"\b(\d{1,2})[/.](\d{1,2})[/.](\d{4})\b")
 _NAMED_DATE = re.compile(
-    rf"(?:\b{_DAY}(?: of)?\s+)?\b{_MONTH}\b\.?(?:\s+{_DAY}\b)?(?:,?\s+['’]?(\d{{4}}|\d\d)\b)?", re.I)
+    rf"(?:\b{_DAY}(?: of)?\s+)?\b{_MONTH}\b\.?(?:\s+{_DAY}\b)?(?:,?\s+['’]?(\d{{4}}|\d\d)\b(?!:\d))?", re.I)
 _QUARTER = re.compile(r"\bq([1-4])\b")
 _NAMED_QUARTER = re.compile(r"\b(first|1st|second|2nd|third|3rd|fourth|4th) quarter\b")
 _QUARTER_NO = {"first": 1, "1st": 1, "second": 2, "2nd": 2, "third": 3, "3rd": 3, "fourth": 4, "4th": 4}
@@ -977,13 +977,29 @@ def _supported(text: str, source_words, denials=None) -> bool:
     return total - have <= (total // 2 if total >= SUPPORT_LONG else total // SUPPORT_MISSING)
 
 
+#: "You run X" asks who a rule is for: the claim is X.
+_WHO = re.compile(r"^(?:if )?you(?:'re| are)? (?:run|running|use|using|have) (?=\S)")
+_UPDATE_VERBS = frozenset({"update", "upgrade", "patch"})
+_UPDATE_TO = re.compile(r"(?:update|upgrade|patch) to (?:version )?v?(\d+(?:\.\d+)+)(?: or (?:later|newer|above|higher))?\.?", re.I)
+
+
+def _updates_to_fix(text: str, facts: _Facts) -> bool:
+    """"Update to 2.14.15 or later" says what "fixed in version 2.14.15" says, unless the source
+    also tells readers not to update."""
+    if not (m := _UPDATE_TO.fullmatch(text.strip())) or _UPDATE_VERBS & facts.denials:
+        return False
+    fix = re.compile(rf"(?<!not )(?:fixed|patched|resolved|addressed) (?:in|by|with) (?:version )?v?{re.escape(m[1])}(?!\.?\d)", re.I)
+    return bool(fix.search(facts.flat))
+
+
 def _support_fault(text: str, facts: _Facts) -> str | None:
     """An action the source never mentions ("Restart the device if required") is invented, and so
     is one whose verb the source only denies ("do not restart")."""
     tokens = _norm_text(text).split()  # the verb: its first content word, unless the text denies it itself
     first = next((w for i, w in enumerate(tokens)
                   if (i == 0 or tokens[i - 1] not in _DENIERS) and w not in _STOPWORDS and len(w) > 2), "")
-    if not _supported(text, facts.words, facts.denials) or first in facts.denied:
+    claim = _WHO.sub("", _norm_text(text))
+    if (not _supported(claim, facts.words, facts.denials) or first in facts.denied) and not _updates_to_fix(text, facts):
         return f"{INVENTED}{quoted(text)} is not supported by the source"
     return None
 

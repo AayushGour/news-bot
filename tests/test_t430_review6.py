@@ -8,7 +8,7 @@ import pytest
 
 from pipeline.component_clean import clean_component
 from pipeline.components import score_tone
-from pipeline.integrity import _facts, _overlap, back_components, component_faults
+from pipeline.integrity import _date_fault, _facts, _overlap, _support_fault, back_components, component_faults
 from pipeline.models import Item, Status
 from pipeline.stages.compose import compose, settle_components
 
@@ -346,3 +346,32 @@ def test_a_denial_needs_the_source_to_deny_the_same_thing(text, source, kept):
 
 def test_down_from_a_month_is_still_a_change():
     assert tone("Errors: 80% down from May.", "Errors", 80) == "none"
+
+
+GLPI = ("CVE-2026-52728 is an SQL injection in the genericobject plugin of pluginsGLPI. Versions up to "
+        "2.14.14 are affected. The flaw was fixed in version 2.14.15. It is not fixed in version 2.13.9.")
+
+
+@pytest.mark.parametrize("text", ["You run pluginsGLPI", "If you're using pluginsGLPI", "You have the genericobject plugin",
+                                  "Update to 2.14.15 or later", "Upgrade to version 2.14.15", "Patch to v2.14.15 or newer"])
+def test_a_who_it_applies_to_or_an_update_to_the_fixed_version_is_supported(text):
+    assert _support_fault(text, _facts(GLPI)) is None
+
+
+@pytest.mark.parametrize("text", ["You run Windows", "You run", "Update to 2.14.14 or later", "Update to 2.13.9",
+                                  "Update to 2.14.1", "Update to 2.14.15 and reboot", "Downgrade to 2.14.15",
+                                  "You should restart pluginsGLPI"])
+def test_an_unsaid_condition_or_version_is_still_invented(text):
+    assert _support_fault(text, _facts(GLPI))
+
+
+def test_an_update_the_source_warns_against_is_not_backed_by_its_fix():
+    assert _support_fault("Update to 2.14.15", _facts(GLPI + " Do not update yet."))
+
+
+def test_a_clock_time_after_a_date_is_not_its_year():
+    facts = _facts("Operators halted the chain at 06:22 UTC on December 30 and resumed at 17:32 UTC.")
+    assert _date_fault("Dec 30, 06:22 UTC", facts) is None
+    assert _date_fault("Dec 31, 06:22 UTC", facts)
+    assert _date_fault("Dec 30, 07:22 UTC", facts)
+    assert _date_fault("Dec 30, 06", facts)  # still a year

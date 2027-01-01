@@ -72,19 +72,19 @@ def _step(**kw):
 
 
 def test_text_a_little_over_its_cap_is_not_cut():
-    out = clean_component("step", _step(instruction=" ".join(["abcd"] * 20)))
-    assert out["instruction"] == " ".join(["abcd"] * 20)  # 99 characters: over the cap of 80, under 1.3 x 80
+    out = clean_component("step", _step(instruction=" ".join(["abcd"] * 17)))
+    assert out["instruction"] == " ".join(["abcd"] * 17)  # 84 characters: over the cap of 80, under 1.1 x 80
     tl = {"type": "timeline", "headline": "T", "events": [
-        {"when": "2026", "what": "w" * 84}, {"when": "2027", "what": "x"}, {"when": "2028", "what": "y"}]}
-    assert len(clean_component("timeline", tl)["events"][0]["what"]) == 84  # cap 70, a timeline takes 1.2 x
+        {"when": "2026", "what": "w" * 77}, {"when": "2027", "what": "x"}, {"when": "2028", "what": "y"}]}
+    assert len(clean_component("timeline", tl)["events"][0]["what"]) == 77  # cap 70, a timeline takes 1.1 x
 
 
 def test_text_far_over_is_a_problem_to_shorten_and_only_then_clipped():
     tl = {"type": "timeline", "headline": "T", "events": [
         {"when": "2026", "what": "w " * 60}, {"when": "2027", "what": "x"}, {"when": "2028", "what": "y"}]}
     assert overlong("timeline", tl) == ["events.0.what"]
-    assert len(clean_component("timeline", tl)["events"][0]["what"]) <= 84  # the last resort
-    assert overlong("timeline", {**tl, "events": [{"when": "2026", "what": "w" * 84}] * 3}) == []
+    assert len(clean_component("timeline", tl)["events"][0]["what"]) <= 77  # the last resort
+    assert overlong("timeline", {**tl, "events": [{"when": "2026", "what": "w" * 77}] * 3}) == []
 
 
 def test_a_cycle_keeps_its_exact_caps():
