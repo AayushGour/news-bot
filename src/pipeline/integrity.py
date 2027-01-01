@@ -979,17 +979,6 @@ def _supported(text: str, source_words, denials=None) -> bool:
 
 #: "You run X" asks who a rule is for: the claim is X.
 _WHO = re.compile(r"^(?:if )?you(?:'re| are)? (?:run|running|use|using|have) (?=\S)")
-_UPDATE_VERBS = frozenset({"update", "upgrade", "patch"})
-_UPDATE_TO = re.compile(r"(?:update|upgrade|patch) to (?:version )?v?(\d+(?:\.\d+)+)(?: or (?:later|newer|above|higher))?\.?", re.I)
-
-
-def _updates_to_fix(text: str, facts: _Facts) -> bool:
-    """"Update to 2.14.15 or later" says what "fixed in version 2.14.15" says, unless the source
-    also tells readers not to update."""
-    if not (m := _UPDATE_TO.fullmatch(text.strip())) or _UPDATE_VERBS & facts.denials:
-        return False
-    fix = re.compile(rf"(?<!not )(?:fixed|patched|resolved|addressed) (?:in|by|with) (?:version )?v?{re.escape(m[1])}(?!\.?\d)", re.I)
-    return bool(fix.search(facts.flat))
 
 
 def _support_fault(text: str, facts: _Facts) -> str | None:
@@ -999,7 +988,7 @@ def _support_fault(text: str, facts: _Facts) -> str | None:
     first = next((w for i, w in enumerate(tokens)
                   if (i == 0 or tokens[i - 1] not in _DENIERS) and w not in _STOPWORDS and len(w) > 2), "")
     claim = _WHO.sub("", _norm_text(text))
-    if (not _supported(claim, facts.words, facts.denials) or first in facts.denied) and not _updates_to_fix(text, facts):
+    if not _supported(claim, facts.words, facts.denials) or first in facts.denied:
         return f"{INVENTED}{quoted(text)} is not supported by the source"
     return None
 

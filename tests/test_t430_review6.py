@@ -352,9 +352,8 @@ GLPI = ("CVE-2026-52728 is an SQL injection in the genericobject plugin of plugi
         "2.14.14 are affected. The flaw was fixed in version 2.14.15. It is not fixed in version 2.13.9.")
 
 
-@pytest.mark.parametrize("text", ["You run pluginsGLPI", "If you're using pluginsGLPI", "You have the genericobject plugin",
-                                  "Update to 2.14.15 or later", "Upgrade to version 2.14.15", "Patch to v2.14.15 or newer"])
-def test_a_who_it_applies_to_or_an_update_to_the_fixed_version_is_supported(text):
+@pytest.mark.parametrize("text", ["You run pluginsGLPI", "If you're using pluginsGLPI", "You have the genericobject plugin"])
+def test_a_who_it_applies_to_is_supported(text):
     assert _support_fault(text, _facts(GLPI)) is None
 
 
@@ -365,8 +364,12 @@ def test_an_unsaid_condition_or_version_is_still_invented(text):
     assert _support_fault(text, _facts(GLPI))
 
 
-def test_an_update_the_source_warns_against_is_not_backed_by_its_fix():
-    assert _support_fault("Update to 2.14.15", _facts(GLPI + " Do not update yet."))
+@pytest.mark.parametrize("source", [
+    "Forms is fixed in 2.14.15. Gallery is fixed in 3.1.0.", "The flaw was not fully fixed in version 2.14.15.",
+    "It was fixed in version 2.14.15, which was later pulled."])
+def test_fixed_in_a_version_does_not_by_itself_back_an_update_to_it(source):
+    """It may be another product's fix, a partial one or a withdrawn one: the row is dropped."""
+    assert _support_fault("Update to 2.14.15", _facts(source))
 
 
 def test_a_clock_time_after_a_date_is_not_its_year():
