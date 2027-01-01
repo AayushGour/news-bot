@@ -159,10 +159,20 @@ plain slide. A procedure that lost a step is "(partial)".
   (`_prose_command_fault`); a step whose own `cmd` is backed is supported.
 - `changes`: the item's own words do not count; the rest must be said in a sentence naming the item
   (or the next one starting It/This/They) (`_paired_fault`).
-- a percentage that follows a change word ("fell 80%", "12% faster") is shown as "% change" and is
-  never coloured; "fell TO 4%" stays a level. Lane labels are date-checked and fall back to
-  Now/Next/Later. A readout left with no value and no word is plain; a row that kept only its heading
-  is not shown.
+- a percentage is coloured only when its source sentence states a LEVEL ("is/was/at/reached/scored/
+  hit/has 41%", "fell TO 4%", "Accuracy: 41%"); "an 80% drop", "saves 60%", "12% faster" carry no
+  verdict (`better` is dropped). Lane labels are date-checked and fall back to Now/Next/Later. A
+  readout left with no value and no word is plain; a row that kept only its heading is not shown.
+- a command in an action (`do`, `instruction`, `then`, `tip`, `done`, note text): a backtick, flag,
+  pipe, path, or a known tool name with an argument after it (ordinary words like "make" only at the
+  start or after run/type/enter) makes the text a command, and everything from there must be in the
+  source as a whole code span or a run that ends where its command ends (not followed by another
+  argument).
+- `changes`/faults are decided once per item (all its unbacked facts together); a loop or procedure
+  (`howto`, `cycle`, `stairs`, a drawn `flow` loop) that loses a part is "(partial)" plain text, never
+  a shorter whole, and a stripped list re-counts its headline ("4 tools" over 3).
+- a claim that turns a source sentence round ("not affected" for "affected") is unbacked
+  (`ifthen.then`, `qa.a`).
 - a howto that lost ANY step or command (also an unbacked `cmd`) is "(partial)".
 - droppable (removed, logged): `cmd path needs max unit better word by`. Any other unbacked fact goes
   back to the model once and is then removed a whole list item at a time (for `changes`, when that
