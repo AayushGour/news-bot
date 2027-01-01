@@ -287,6 +287,7 @@ def test_a_change_stated_like_a_level_has_no_colour(source, label, value):
 
 def test_a_change_down_to_a_level_is_still_a_level():
     assert tone("The error rate fell to 4%.", "Error rate", 4) == "good"
+    assert tone("Accuracy is 78%, up from 64%.", "Accuracy", 78) == "good"
 
 
 @pytest.mark.parametrize("word", ["Or", "Alternatively,"])
@@ -319,3 +320,10 @@ def test_an_option_loses_a_tag_the_source_does_not_give_and_keeps_the_rest():
         {"name": "Kernel build", "what": "A new kernel build", "tag": "free"}]}
     slides, problems = settle(picks, source, strip_all=False)
     assert not problems and [x.get("tag") for x in slides[0]["picks"]] == [None, None, "free"]
+
+
+@pytest.mark.parametrize("answer, kept", [("No card is needed", False), ("No one outside sees the files", True)])
+def test_an_invented_absence_is_a_claim_too(answer, kept):
+    source = "No one outside the company sees the files. Ember runs on your laptop."
+    qa = {"type": "qa", "headline": "H", "pairs": [{"q": "Who?", "a": answer}, {"q": "Where?", "a": "On your laptop"}]}
+    assert (paths(qa, source) == []) is kept

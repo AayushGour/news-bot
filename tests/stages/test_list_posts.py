@@ -15,7 +15,7 @@ from pipeline.conversation import NeedsInput
 from pipeline.deck_shape import MAX_LIST_ITEMS, MAX_SLIDES, MIN_LIST_ITEMS
 from pipeline.errors import Retryable
 from pipeline.models import Item, Status
-from pipeline.stages.compose import compose, normalise_slides
+from pipeline.stages.compose import _without_link_promise, compose, normalise_slides
 from pipeline.stages.enumerate_items import MAX_ITEMS, _holds_its_own_list, enumerate_items
 
 # ---------------------------------------------------------------- enumerate
@@ -930,6 +930,8 @@ async def test_a_card_whose_name_is_off_keeps_a_link_from_the_list_only(fake_llm
     ("Seven tools for writers, no links needed. Free!", "Seven tools for writers, no links needed. Free!"),
     ("A tool that links each slide to its source", "A tool that links each slide to its source"),
     ("Links on the last slide.", "Links on the last slide."),       # never an empty cover
+    ("Tools for Node.js devs, links on the last slide.", "Tools for Node.js devs, links on the last slide."),
+    ("Tested on GPT-5.2 and ranked. Links on last slide. Free.", "Tested on GPT-5.2 and ranked. Free."),
 ])
 async def test_a_cover_does_not_promise_which_slide_holds_the_links(fake_llm, settings, sub, want):
     deck = _deck(5, hook="5 tools")
@@ -937,3 +939,10 @@ async def test_a_cover_does_not_promise_which_slide_holds_the_links(fake_llm, se
     fake_llm.queue(deck)
     out = await compose(_list_item(5), fake_llm, settings)
     assert out["slides"][0]["sub"] == want
+
+
+def test_a_hostile_cover_line_cannot_stall_the_link_check():
+    start = time.perf_counter()
+    for text in ("link " * 20_000, "slide link. " * 10_000, "." * 100_000, " " * 100_000):
+        _without_link_promise(text)
+    assert time.perf_counter() - start < 2

@@ -946,8 +946,8 @@ def _covered(text: str, source_words) -> tuple[int, int]:
     """(content words of ``text`` the source has, content words of ``text``): stopwords out, a word
     and its ending-varied form the same."""
     tokens = _norm_text(text).split()
-    words = [w for i, w in enumerate(tokens)  # a word the text itself denies ("no one") is not a claim
-             if (i == 0 or tokens[i - 1] not in _DENIERS) and w not in _STOPWORDS and len(w) > 2]
+    words = [w for i, w in enumerate(tokens)  # "no one" names nobody; "no downtime" is a claim
+             if not (w == "one" and i and tokens[i - 1] in _DENIERS) and w not in _STOPWORDS and len(w) > 2]
     stems = {w[:STEM] for w in source_words}
     return sum(w[:STEM] in stems or any(_same_word(w, s) for s in source_words) for w in words), len(words)
 
@@ -1131,7 +1131,7 @@ _CHANGE_VERBS = frozenset("fell dropped rose fall drop rise climbed jumped decli
                           "improved".split())
 #: A sentence that speaks of a change ("Errors: 80% drop", "the gain was 12%"), or a signed figure.
 _CHANGE_NOUN = re.compile(r"\b(?:drop|reduction|increase|decrease|saving|gain|cut|decline|growth|improvement|hike|jump"
-                          r"|discount)s?\b|\b(?:off|up|down)\b", re.I)
+                          r"|discount)s?\b|\b(?:off|up|down)\b(?! from)", re.I)
 _SIGNS = "+-\u2212\u2013"
 
 
@@ -1141,6 +1141,7 @@ def _is_level(reading: dict, facts: _Facts) -> bool:
         return True
     shown, seen = number_text(reading["value"]), False
     for sentence in facts.sentences:
+        change = _CHANGE_NOUN.search(sentence.text)
         for m in re.finditer(rf"(?<![\d.]){re.escape(shown)}\s*%", sentence.text):
             before = re.findall(r"[\w']+|:", sentence.text[:m.start()].lower())
             while before and before[-1] in _FILLERS:
@@ -1149,7 +1150,7 @@ def _is_level(reading: dict, facts: _Facts) -> bool:
             last = before[-1] if before else ""
             level = last in _LEVEL_BEFORE or last == ":" or (last == "to" and before[-2:-1] and before[-2] in _CHANGE_VERBS)
             if not level or (after and after[0] in _CHANGE_AFTER) or sentence.text[:m.start()][-1:] in tuple(_SIGNS) \
-                    or (last != "to" and _CHANGE_NOUN.search(sentence.text)):
+                    or (last != "to" and change):
                 return False
             seen = True
     return seen

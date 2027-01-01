@@ -2686,14 +2686,12 @@ def ensure_links_slide(slides: list[dict], notes: list[dict]) -> list[dict]:
     return body + [index] + tail
 
 
-#: A sentence that says which slide holds the links.
-_LINK_PROMISE = re.compile(r"[^.!?]*\blinks?\b[^.!?]*\bslide\b[^.!?]*(?:[.!?]+|$)", re.I)
-
-
 def _without_link_promise(sub: str) -> str:
     """The cover line without "Links on the last slide.": that slide is never the last, and a
     list read from one article has none (items 1987, 2040)."""
-    return " ".join(_LINK_PROMISE.sub(" ", sub).split()) or sub
+    kept = [s for s in re.split(r"(?<=[.!?])\s+|\n+", sub.strip())
+            if not (re.search(r"\blinks?\b", s, re.I) and re.search(r"\bslide\b", s, re.I))]
+    return " ".join(" ".join(kept).split()) or sub
 
 
 def list_items(slides: list[dict]) -> list[dict]:
