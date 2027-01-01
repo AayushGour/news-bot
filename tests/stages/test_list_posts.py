@@ -345,7 +345,7 @@ async def test_an_item_the_composer_left_out_is_asked_for_by_name(fake_llm, sett
     out = await compose(_list_item(10), fake_llm, settings)
     asked = fake_llm.calls[1].user.split("REVISION REQUESTED")[-1]
     assert "tool8" in asked and "tool9" in asked and "tool7" not in asked
-    assert "say 8" not in asked and "count 10" in asked  # one instruction, not two opposite ones
+    assert "say 8" not in asked and "say 10" in asked  # one instruction, not two opposite ones
     assert sum(s["type"] == "repo" for s in out["slides"]) == 10
 
 
@@ -368,6 +368,16 @@ async def test_a_full_list_loses_its_intro_not_its_last_item(fake_llm, settings)
     out = await compose(_list_item(MAX_LIST_ITEMS), fake_llm, settings)
     assert [s["name"] for s in out["slides"] if s["type"] == "repo"] == [f"tool{i}" for i in range(MAX_LIST_ITEMS)]
     assert len(out["slides"]) == MAX_SLIDES and len(fake_llm.calls) == 1
+
+
+async def test_a_full_list_keeps_a_card_whose_name_the_model_changed(fake_llm, settings):
+    deck = _deck(MAX_LIST_ITEMS, hook="15 tools", caption="15 tools.", extra=[TAKEAWAY])
+    deck["slides"].insert(1, INTRO)
+    for i in (7, MAX_LIST_ITEMS + 1):  # one in the middle, and the last
+        deck["slides"][i] = {**deck["slides"][i], "headline": f"Renamed {i}", "name": f"Renamed {i}", "url": ""}
+    fake_llm.queue(deck)
+    out = await compose(_list_item(MAX_LIST_ITEMS), fake_llm, settings)
+    assert sum(s["type"] == "repo" for s in out["slides"]) == MAX_LIST_ITEMS
 
 
 async def test_a_short_list_keeps_its_intro_and_takeaway(fake_llm, settings):

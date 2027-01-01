@@ -1125,7 +1125,7 @@ async def compose(item: Item, llm, settings=None) -> dict:
     if item.intent in ("video", "list"):
         def faults(slides: list[dict], doc: dict) -> list[str]:
             if item.intent == "list":
-                missing = [] if item.slides else _missing_items(slides, deck_notes(item))
+                missing = [] if item.slides else _missing_items(slides, deck_notes(item), _source_total(item))
                 return missing or _cover_count_faults(slides, _source_total(item), len(deck_notes(item)))
             # A regenerated deck may lack a topic or an item because the operator asked for that.
             lost = [] if item.slides else missing_topics(topics, _all_text(slides, {}))
@@ -2723,14 +2723,15 @@ def _card_note(slide: dict, notes: list[dict]) -> dict | None:
     return max(named, key=lambda n: len(n["name"]), default=None)
 
 
-def _missing_items(slides: list[dict], notes: list[dict]) -> list[str]:
+def _missing_items(slides: list[dict], notes: list[dict], total: int = 0) -> list[str]:
     """List items the composer left out, and the count once they are in: a list shows them all."""
     cards = [(s, _card_note(s, notes)) for s in list_items(slides)]
     missing = [n for n in notes if n.get("name") and not any(n is shown for _, shown in cards)]
     if len(missing) <= sum(shown is None and s.get("type") == "repo" for s, shown in cards):
         return []  # as many cards under a name we do not know: renamed, not left out
     return [*(f"  - this item has no slide; add one \"repo\" slide for it: {quoted(n['name'])}" for n in missing),
-            f"  - with them the deck holds {len(notes)} items: the hook and the caption count {len(notes)}"]
+            f"  - with them the deck holds {len(notes)} items: say {len(notes)}"
+            f"{f' of the {total}' if total > len(notes) else ''} in the hook and the caption"]
 
 
 def _make_room(slides: list[dict], notes: list[dict]) -> list[dict]:
@@ -2739,7 +2740,8 @@ def _make_room(slides: list[dict], notes: list[dict]) -> list[dict]:
     over = len([s for s in slides if s.get("type") not in CLOSING_TYPES]) - (
         MAX_SLIDES - 1 - max(1, -(-links // MAX_LINKS)))
     extras = [s for s in slides if s.get("type") not in ("hook", *CLOSING_TYPES) and _card_note(s, notes) is None]
-    drop = extras[-over:] if over > 0 else []
+    extras.sort(key=lambda s: s.get("type") == "repo")  # a card with a changed name goes last
+    drop = extras[:max(0, over)]
     return [s for s in slides if not any(s is d for d in drop)]
 
 
