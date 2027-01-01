@@ -629,10 +629,13 @@ Reach for the richer types whenever they explain better than prose does:
   {"type": "howto", "headline": "Free up phone storage", "steps":
   [{"do": "Open Settings, then Storage"}, {"do": "Tap the largest app"},
   {"do": "Choose Clear cache"}]}
+  Only ONE procedure, every step done, in order. Options to pick from (do A
+  or B or C) are never numbered steps: use "ifthen", "picks" or "point".
 - Three or more dated events? Use "timeline". An attack or a problem that
   gets worse stage by stage? "stairs". Something that repeats? "cycle". Any
   other sequence, like how a thing works? "flow".
-- Who is affected, or what to do in which case? Use "ifthen".
+- Who is affected, or what to do in which case? Use "ifthen". Advice from one
+  company to its own customers names that company in the headline.
 - One test result, score or severity that matters? Use "readout".
 - The same things with an old and a new value? Use "changes". Two options or
   two companies? "compare".
