@@ -258,7 +258,7 @@ def test_a_long_claim_may_lack_half_its_words_and_a_three_word_one_only_a_third(
 
 
 def test_an_ordinary_word_is_a_tool_only_at_the_start():
-    src = "Open the kill switch menu. Then sign in."
+    src = "Open the menu. Use the kill switch. Then sign in."  # "kill switch menu" is not a run of it
     slide = howto_do("Open the kill switch menu")
     assert "steps.0.do" not in paths(slide, src)
 

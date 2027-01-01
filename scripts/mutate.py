@@ -1298,7 +1298,7 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "t430-long-claim-may-lack-half", "src/pipeline/integrity.py",
         'total // 2 if total >= SUPPORT_LONG else total // SUPPORT_MISSING', 'total // SUPPORT_MISSING',
-        "tests/test_t430_samples.py",
+        "tests/test_t430_samples.py tests/test_t430_review6.py",
         'T430 r3: paraphrase gets room from four words on',
     ),
 
@@ -1424,7 +1424,7 @@ MUTATIONS: list[Mutation] = [
 
     Mutation(
         "t430-word-endings", "src/pipeline/integrity.py",
-        'return a[:STEM] == b[:STEM] or a + "s" == b', 'return a == b or a + "s" == b',
+        'return sum(w[:STEM] in stems or any(', 'return sum(any(',
         "tests/test_t430_review5.py tests/test_t430_review3.py",
         'T430 r3: ending-varied words are one word',
     ),

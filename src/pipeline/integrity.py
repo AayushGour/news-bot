@@ -935,8 +935,9 @@ def _name_fault(text: str, facts: _Facts) -> str | None:
 
 
 def _same_word(a: str, b: str) -> bool:
-    """One word in two endings: "disable"/"disabled", "click"/"clicking", "edit"/"edits"."""
-    return a[:STEM] == b[:STEM] or a + "s" == b or b + "s" == a or (
+    """One word in two endings ("edit"/"edits", "disable"/"disabled"); a shared 5-letter start is
+    checked by ``_covered``."""
+    return a + "s" == b or b + "s" == a or (
         min(len(a), len(b)) >= 4 and abs(len(a) - len(b)) <= 3 and (a.startswith(b) or b.startswith(a)))
 
 
