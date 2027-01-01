@@ -366,8 +366,8 @@ def test_no_junk_a_model_sends_crashes_the_cleaning_and_what_ships_is_stable(sli
 
 
 def _full_deck(timeline):
-    """hook + 7 plain slides + a timeline + follow = 10: a split has no room."""
-    filler = [{"type": "point", "headline": f"P{i}", "bullets": ["a"]} for i in range(7)]
+    """A full deck with one timeline: a split has no room."""
+    filler = [{"type": "point", "headline": f"P{i}", "bullets": ["a"]} for i in range(C.MAX_SLIDES - 3)]
     return {"slides": [HOOK, *filler, timeline, TAIL], "caption": "A caption.", "hashtags": ["a"]}
 
 
@@ -377,7 +377,7 @@ SRC = " ".join(f"{2000 + i} event {i}" for i in range(7))
 
 
 def test_a_split_that_does_not_fit_the_deck_is_a_problem_to_rebuild():
-    assert list(C._no_room(_full_deck(TIMELINE)["slides"])) == [8]
+    assert list(C._no_room(_full_deck(TIMELINE)["slides"])) == [C.MAX_SLIDES - 2]
     assert C._no_room(_doc(TIMELINE)["slides"]) == {}  # room to split: no problem
 
 
@@ -413,7 +413,8 @@ def test_a_howto_without_room_becomes_a_plain_slide_with_every_step_and_command(
 async def test_a_step_sequence_the_closing_slides_would_cut_is_never_published_truncated(fake_llm, settings):
     steps = [{"type": "step", "headline": f"S{n}", "step_no": n, "step_of": 8, "instruction": "do it"}
              for n in range(1, 9)]
-    deck = {"slides": [HOOK, *steps, {"type": "takeaway", "headline": "T", "sub": "s"}],
+    filler = [{"type": "point", "headline": f"P{i}", "bullets": ["a"]} for i in range(10)]
+    deck = {"slides": [HOOK, *filler, *steps, {"type": "takeaway", "headline": "T", "sub": "s"}],
             "caption": "c", "hashtags": ["a"]}
     fake_llm.queue_each([deck] * 6)
     fields = await compose(_item("do it"), fake_llm, settings)

@@ -120,7 +120,7 @@ def test_planner_prompt_and_schema_unchanged():
     assert hashlib.sha256(system_prompt("n" * 16).encode()).hexdigest() == (
         "71b0357afe7c13fddee9376d55586ebb9b53be5f212e04c57ecb171887b8e21f")
     assert hashlib.sha256(json.dumps(PLAN_SCHEMA, sort_keys=True).encode()).hexdigest() == (
-        "70f1d6032cd92421b13863625e25c220349fbbf7588563bf23b141451801d9d9")
+        "fb139cfc9f63abfd779b226f0db9df012bd0bf6f6d84352880e99a050e63a545")
     assert Arg.BG.value not in PLAN_SCHEMA["properties"]["actions"]["items"]["properties"]
 
 

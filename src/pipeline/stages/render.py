@@ -31,7 +31,7 @@ from .. import theme_store
 
 log = logging.getLogger(__name__)
 
-RENDER_TIMEOUT_S = 180
+RENDER_TIMEOUT_S = 180  # for up to 10 slides; a longer deck gets its share more
 
 THEMES_DIR = theme_store.BUILTIN_DIR
 # Webfonts bundled for themes that need them (doodle). Served over file:// so a
@@ -390,14 +390,13 @@ async def _run_worker(html_path: Path, out_dir: Path, count: int, prefix: str) -
         stderr=asyncio.subprocess.PIPE,
         env=env,
     )
+    timeout = RENDER_TIMEOUT_S * max(1, count / 10)
     try:
-        stdout, stderr = await asyncio.wait_for(
-            process.communicate(), timeout=RENDER_TIMEOUT_S
-        )
+        stdout, stderr = await asyncio.wait_for(process.communicate(), timeout=timeout)
     except asyncio.TimeoutError:
         process.kill()
         await process.wait()
-        raise Retryable(f"renderer timed out after {RENDER_TIMEOUT_S}s")
+        raise Retryable(f"renderer timed out after {timeout:.0f}s")
 
     if process.returncode != 0:
         # The worker reports structured failures on stdout; stderr alone is

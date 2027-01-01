@@ -11,14 +11,17 @@ from __future__ import annotations
 import re
 
 MIN_SLIDES = 3
-MAX_SLIDES = 10  # Instagram carousel hard maximum, and Telegram album maximum.
+MAX_SLIDES = 20  # Instagram's carousel maximum, through its API too.
+#: Telegram's album maximum: a longer deck is previewed as several albums.
+MAX_ALBUM = 10
 
 #: A list deck needs this many item slides to be worth posting.
 MIN_LIST_ITEMS = 3
-#: What a list deck holds: the hook and the two closing slides (links or sources,
-#: then follow) leave room for this many items. Counting any more than this on the
+#: What a list deck holds: the hook, the links (LINKS_PER_SLIDE a slide, so three slides) and the
+#: follow slide leave room for this many items. Counting any more than this on the
 #: cover means an item is cut after the count was promised.
-MAX_LIST_ITEMS = MAX_SLIDES - 3
+LINKS_PER_SLIDE = 7
+MAX_LIST_ITEMS = 15
 
 SLIDE_TYPES = [
     "hook", "point", "facts", "kpi", "chart", "notes", "flow", "compare",

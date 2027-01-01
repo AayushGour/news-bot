@@ -136,14 +136,14 @@ def test_removal_never_deletes_another_slide_through_the_cta_pass():
 
 
 def test_legacy_deck_without_follow_is_never_silently_trimmed_on_insert():
-    d = deck_of("hook", *["point"] * 8)  # 9 slides, no closing slide
+    d = deck_of("hook", *["point"] * (MAX_SLIDES - 2))  # one short of full, no closing slide
     r = insert_slide(d, A("add_slide", 2), mk("point", 99))
     assert (r.outcome.code, r.outcome.reason) == (OutcomeCode.REFUSED_INVARIANT, s.REASON_CLOSING_CLAMP)
     assert r.deck is d and "H8" in heads(r.deck)
 
 
-def test_legacy_ten_slide_reorder_is_never_silently_trimmed():
-    d = deck_of("hook", *["point"] * 9)
+def test_legacy_full_deck_reorder_is_never_silently_trimmed():
+    d = deck_of("hook", *["point"] * (MAX_SLIDES - 1))
     r = reorder(d, A("reorder", order=(1, 3, 2)))
     assert (r.outcome.code, r.outcome.reason) == (OutcomeCode.REFUSED_INVARIANT, s.REASON_CLOSING_CLAMP)
     assert r.deck is d

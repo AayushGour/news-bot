@@ -125,7 +125,7 @@ def test_facts_and_compare_are_distinct_types():
 def test_schema_clamps_slide_count_to_instagram_maximum():
     slides = SLIDES_SCHEMA["properties"]["slides"]
     assert slides["minItems"] == 3
-    assert slides["maxItems"] == MAX_SLIDES == 10
+    assert slides["maxItems"] == MAX_SLIDES == 20
 
 
 #: Sample value for each body field, used only to prove *presence* satisfies
@@ -594,7 +594,7 @@ def test_an_unexpected_type_carrying_a_capped_field_does_not_crash():
 
 def test_normalise_enforces_the_carousel_maximum():
     many = [{"type": "hook", "headline": "H", "sub": "s"}] + [
-        {"type": "point", "headline": f"P{i}", "bullets": ["b"]} for i in range(15)
+        {"type": "point", "headline": f"P{i}", "bullets": ["b"]} for i in range(MAX_SLIDES + 5)
     ]
     assert len(normalise_slides(many)) == MAX_SLIDES
 
@@ -1963,7 +1963,7 @@ def test_the_index_sits_before_the_closing_slides():
 
 def test_a_full_deck_makes_room_for_the_index():
     slides = ([{"type": "hook", "headline": "h", "sub": "s"}]
-              + [{"type": "repo", "headline": f"r{i}"} for i in range(8)]
+              + [{"type": "repo", "headline": f"r{i}"} for i in range(MAX_SLIDES - 2)]
               + [{"type": "follow", "headline": "Follow for more", "sub": "s"}])
     out = ensure_links_slide(slides, _repo_notes())
     assert len(out) == MAX_SLIDES
@@ -1978,31 +1978,12 @@ def test_duplicate_urls_appear_once():
     assert len(out[-1]["links"]) == 2
 
 
-def test_b4_ensure_links_slides_own_trim_is_traced(caplog):
-    """B4: ensure_links_slide built its OWN links slide from
-    ``urls[:MAX_LINKS]`` — a bare slice, generated AFTER normalise_slides has
-    already run, so it never passed through _cap_items and traced nothing. A
-    model-written links slide's own overflow is logged; the pipeline's own
-    generated index was silently asymmetric. A list can carry up to
-    MAX_ITEMS (D53, currently 15) researched notes, well past MAX_LINKS (7),
-    so this is reachable at today's defaults, not a hypothetical."""
-    import logging as _logging
-
+def test_an_index_longer_than_one_slide_gets_another_and_loses_no_link():
     notes = _repo_notes(MAX_LINKS + 3)
-    slides = [{"type": "hook", "headline": "h", "sub": "s"},
-              {"type": "repo", "headline": "r"}]
-
-    with caplog.at_level(_logging.INFO, logger="pipeline.stages.compose"):
-        out = ensure_links_slide(slides, notes)
-
-    links_slide = next(s for s in out if s["type"] == "links")
-    assert len(links_slide["links"]) == MAX_LINKS
-
-    trims = [r.message for r in caplog.records if "trim links.links" in r.message]
-    assert len(trims) == 1
-    assert f"kept {MAX_LINKS}" in trims[0]
-    assert "dropped 3" in trims[0]
-    assert f"received {MAX_LINKS + 3}" in trims[0]
+    slides = [{"type": "hook", "headline": "h", "sub": "s"}, {"type": "repo", "headline": "r"}]
+    out = [s for s in ensure_links_slide(slides, notes) if s["type"] == "links"]
+    assert [s["headline"] for s in out] == ["All the links (1 of 2)", "All the links (2 of 2)"]
+    assert [u for s in out for u in s["links"]] == [n["url"] for n in notes]
 
 
 def test_b4_ensure_links_slide_is_silent_when_nothing_is_dropped(caplog):
@@ -2030,8 +2011,8 @@ def test_b4_ensure_links_slide_is_silent_when_nothing_is_dropped(caplog):
 def test_the_links_index_survives_the_closing_slide():
     deck = ([{"type": "hook", "headline": "h", "sub": "s"}]
             + [{"type": "repo", "headline": f"r{i}", "name": f"r{i}"}
-               for i in range(9)])
-    notes = [{"url": f"https://github.com/o{i}/r{i}"} for i in range(9)]
+               for i in range(MAX_SLIDES - 1)])
+    notes = [{"url": f"https://github.com/o{i}/r{i}"} for i in range(5)]
 
     out = ensure_closing_slide(
         ensure_links_slide(deck, notes), is_dm=True, source_urls=[])
@@ -2044,7 +2025,7 @@ def test_the_links_index_survives_the_closing_slide():
 
 def test_trimming_comes_out_of_the_body_not_the_tail():
     deck = ([{"type": "hook", "headline": "h", "sub": "s"}]
-            + [{"type": "point", "headline": f"p{i}", "sub": "s"} for i in range(8)]
+            + [{"type": "point", "headline": f"p{i}", "sub": "s"} for i in range(MAX_SLIDES - 2)]
             + [{"type": "links", "headline": "All the links", "links": ["u", "v"]}])
 
     out = ensure_closing_slide(deck, is_dm=False, source_urls=["https://a.example"])
@@ -2053,7 +2034,7 @@ def test_trimming_comes_out_of_the_body_not_the_tail():
     assert len(out) == MAX_SLIDES
     # A links index already attributes the deck, so no sources slide is added.
     assert types[-2:] == ["links", "follow"]
-    assert types.count("point") == 7, "body slides give up the room"
+    assert types.count("point") == MAX_SLIDES - 3, "body slides give up the room"
 
 
 def test_closing_slides_end_up_in_order_however_they_arrived():
@@ -2293,7 +2274,7 @@ async def test_compose_prompt_for_a_list_carries_every_notes_name_and_url(
     """AC1: a composed prompt for a 12-note list contains all 12 names and
     all 12 URLs."""
     notes = _list_notes(12)
-    fake_llm.queue(_list_doc())
+    fake_llm.queue(_list_doc(12))
     await compose(_item(intent="list", research=notes, clauses=[]),
                   fake_llm, settings)
 
@@ -2337,7 +2318,7 @@ async def test_notes_block_adds_zero_model_calls(fake_llm, settings):
     test_an_item_with_no_clauses_skips_the_critique proves this invariant
     for the general case; this proves the notes block did not add a second
     one for the path it actually touches."""
-    fake_llm.queue(_list_doc())
+    fake_llm.queue(_list_doc(12))
     await compose(_item(intent="list", research=_list_notes(12), clauses=[]),
                   fake_llm, settings)
     assert len(fake_llm.calls) == 1
@@ -2449,7 +2430,7 @@ async def test_compose_budgets_the_notes_block_against_the_good_role_not_cheap(
         "fixture must actually straddle the two budgets"
     )
 
-    fake_llm.queue(_list_doc())
+    fake_llm.queue(_list_doc(15))
     await compose(_item(intent="list", research=notes, clauses=[]),
                   fake_llm, settings)
 

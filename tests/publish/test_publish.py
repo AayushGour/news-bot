@@ -221,10 +221,10 @@ async def test_instagram_5xx_is_retryable(db, settings, fake_http):
         await publish_carousel(await db.get_item(i), fake_http, db, live(settings))
 
 
-async def test_more_than_ten_slides_is_terminal(db, settings, fake_http):
+async def test_more_than_twenty_slides_is_terminal(db, settings, fake_http):
     i = await _seed_approved(db, media_urls=[f"https://cdn.example/{n}.png"
-                                             for n in range(11)])
-    with pytest.raises(Terminal, match="Instagram allows 10"):
+                                             for n in range(21)])
+    with pytest.raises(Terminal, match="Instagram allows 20"):
         await publish_carousel(await db.get_item(i), fake_http, db, live(settings))
 
 

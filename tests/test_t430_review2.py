@@ -59,7 +59,7 @@ def test_every_fallback_is_built_from_what_the_source_backs(slide, bad):
 
 async def test_the_no_room_plain_slide_is_checked_too(fake_llm, settings):
     events = [{"when": str(2000 + i), "what": f"event {i}" + (" at 4500 sites" if i == 3 else "")} for i in range(7)]
-    filler = [{"type": "point", "headline": f"P{i}", "bullets": ["a"]} for i in range(7)]
+    filler = [{"type": "point", "headline": f"P{i}", "bullets": ["a"]} for i in range(17)]
     deck = {"slides": [HOOK, *filler, {"type": "timeline", "headline": "History", "events": events}, TAIL],
             "caption": "c", "hashtags": ["a"]}
     from pipeline.models import Item, Status
@@ -254,9 +254,9 @@ def test_trimming_a_line_off_a_procedure_overview_says_partial():
 def test_a_split_is_planned_with_the_closing_slides_in_mind():
     from pipeline.stages.compose import normalise_slides
     events = [{"when": str(2000 + i), "what": "x"} for i in range(7)]
-    deck = [HOOK, *({"type": "point", "headline": f"P{i}", "bullets": ["a"]} for i in range(6)),
+    deck = [HOOK, *({"type": "point", "headline": f"P{i}", "bullets": ["a"]} for i in range(16)),
             {"type": "timeline", "headline": "T", "events": events}]
-    # 8 + 2 parts = 10 slides: it fits only if no closing slide is still to come
+    # 18 + 2 parts = 20 slides: it fits only if no closing slide is still to come
     assert sum(s["type"] == "timeline" for s in normalise_slides(deck, reserve=0)) == 2
     assert sum(s["type"] == "timeline" for s in normalise_slides(deck, reserve=2)) == 1
 
