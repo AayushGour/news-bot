@@ -271,3 +271,41 @@ def test_a_run_followed_by_another_argument_in_plain_prose_is_the_front_of_a_lon
 
 def test_two_endings_of_one_stem_are_one_word():
     assert _overlap("Clicking buttons", _facts("It clicked buttons.").words) == 1.0
+
+
+# ------------------------------------------------------------------ fifth review: small follow-ups
+
+
+@pytest.mark.parametrize("source, label, value", [
+    ("Errors: -80%.", "Errors", 80), ("Errors: 80% drop.", "Errors", 80),
+    ("The gain in accuracy was 12%.", "Accuracy", 12), ("Price: 20% off.", "Price", 20),
+    ("The price increase was 15%.", "Price", 15), ("Latency is down 40%.", "Latency", 40),
+])
+def test_a_change_stated_like_a_level_has_no_colour(source, label, value):
+    assert tone(source, label, value) == "none"
+
+
+def test_a_change_down_to_a_level_is_still_a_level():
+    assert tone("The error rate fell to 4%.", "Error rate", 4) == "good"
+
+
+@pytest.mark.parametrize("word", ["Or", "Alternatively,"])
+def test_an_alternative_is_not_a_step(word):
+    source = f"Power cycle the server. {word} migrate the server. Disable the feature. Check the logs."
+    howto = {"type": "howto", "headline": "Fix it", "steps": [
+        {"do": "Power cycle the server"}, {"do": f"{word} migrate the server"}, {"do": "Disable the feature"}]}
+    assert paths(howto, source) == ["steps.1.do"]
+
+
+def test_an_ollama_command_is_checked():
+    howto = {"type": "howto", "headline": "Run it", "steps": [{"do": "Open the terminal"},
+             {"do": "Run ollama run llama-evil"}, {"do": "Ask a question"}]}
+    assert "steps.1.do" in paths(howto, "Open the terminal. Run ollama run llama. Ask a question.")
+
+
+def test_a_partial_title_keeps_the_number_of_the_whole():
+    source = "Lock the door. Close the window. Test the alarm."
+    howto = {"type": "howto", "headline": "4 steps to safety", "steps": [
+        {"do": "Lock the door"}, {"do": "Close the window"}, {"do": "Test the alarm"}, {"do": "Summon the galaxy guard"}]}
+    slides, _ = settle(howto, source)
+    assert slides[0]["headline"] == "4 steps to safety (partial)"

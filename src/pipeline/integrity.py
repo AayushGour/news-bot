@@ -716,7 +716,7 @@ COMPONENT_CHECKS: dict[str, tuple[tuple[str, str], ...]] = {
     "step": (("instruction", "figures"), ("instruction", "support"), ("instruction", "prose_command"),
              ("tip", "figures"), ("tip", "prose_command"), ("cmd", "command"), ("path.*", "name")),
     "howto": (("needs.*", "name"), ("steps.*.do", "figures"), ("steps.*.do", "support"),
-              ("steps.*.do", "prose_command"), ("steps.*.cmd", "command"), ("done", "figures"),
+              ("steps.*.do", "prose_command"), ("steps.*.do", "option"), ("steps.*.cmd", "command"), ("done", "figures"),
               ("done", "support"), ("done", "prose_command")),
     "timeline": (("events.*.when", "date"), ("events.*.what", "figures"), ("events.*.what", "support")),
     "readout": (("reading.by", "name"), ("rows.*.v", "figures"), ("rows.*.v", "support"),
@@ -1012,7 +1012,7 @@ def _before_fault(text: str, facts: _Facts, item: str) -> str | None:
 
 #: Tools nobody mistakes for a word: with an argument after them anywhere in an action, it is a command.
 _TOOLS = frozenset("npm npx pip pip3 uv brew apt apt-get curl wget sudo docker git kubectl rm chmod chown "
-                   "powershell yarn pnpm cargo".split())
+                   "powershell yarn pnpm cargo ollama winget".split())
 #: Words that are also ordinary English ("make a list"): a command only at the start or after run/type/enter.
 _ORDINARY = frozenset("make kill go cut mv cp cat sh bash python python3 node".split())
 _RUN_VERBS = frozenset("run use type enter execute call launch".split())
@@ -1089,6 +1089,12 @@ def _negation_fault(text: str, facts: _Facts) -> str | None:
     return None
 
 
+def _option_fault(text: str, facts: _Facts) -> str | None:
+    """"Or migrate the server" is another way, not the next step of this one."""
+    return f"{quoted(text)} is an alternative, not a step: one procedure only" if re.match(
+        r"(?:or|alternatively|otherwise)\b", text.strip(), re.I) else None
+
+
 def _myth_fault(text: str, facts: _Facts) -> str | None:
     """The source must say the myth (most of its words in ONE sentence) and call it a myth: a cue
     word in that sentence, in the heading above it, or in a next sentence starting That/This/It."""
@@ -1122,6 +1128,10 @@ _CHANGE_AFTER = frozenset("more less faster slower higher lower better worse few
 _FILLERS = frozenset("now just only about around roughly still currently already also".split())
 _CHANGE_VERBS = frozenset("fell dropped rose fall drop rise climbed jumped declined grew increased decreased "
                           "improved".split())
+#: A sentence that speaks of a change ("Errors: 80% drop", "the gain was 12%"), or a signed figure.
+_CHANGE_NOUN = re.compile(r"\b(?:drop|reduction|increase|decrease|saving|gain|cut|decline|growth|improvement|hike|jump"
+                          r"|discount)s?\b|\b(?:off|up|down)\b", re.I)
+_SIGNS = "+-\u2212\u2013"
 
 
 def _is_level(reading: dict, facts: _Facts) -> bool:
@@ -1137,7 +1147,8 @@ def _is_level(reading: dict, facts: _Facts) -> bool:
             after = re.findall(r"[\w']+", sentence.text[m.end():].lower())[:1]
             last = before[-1] if before else ""
             level = last in _LEVEL_BEFORE or last == ":" or (last == "to" and before[-2:-1] and before[-2] in _CHANGE_VERBS)
-            if not level or (after and after[0] in _CHANGE_AFTER):
+            if not level or (after and after[0] in _CHANGE_AFTER) or sentence.text[:m.start()][-1:] in tuple(_SIGNS) \
+                    or (last != "to" and _CHANGE_NOUN.search(sentence.text)):
                 return False
             seen = True
     return seen
@@ -1184,7 +1195,8 @@ def _reading_faults(slide: dict, facts: _Facts) -> list[tuple[tuple, str]]:
 
 
 _FAULT = {"date": _date_fault, "command": _command_fault, "name": _name_fault, "myth": _myth_fault,
-          "support": _support_fault, "prose_command": _prose_command_fault, "negation": _negation_fault}
+          "support": _support_fault, "prose_command": _prose_command_fault, "negation": _negation_fault,
+          "option": _option_fault}
 
 
 def _fact_fault(check: str, value, facts: _Facts, parent: dict | None = None) -> str | None:
@@ -1326,7 +1338,7 @@ def back_components(slides: list[dict], material: str, strip_all: bool = False) 
         if part:  # a procedure or loop that lost a step, a command or a node says so
             fixed["_lost"] = fixed.get("_lost", 0) + sum(p[0] == part for p in (*items, *fields))
         field = _COUNTED.get(slide["type"])
-        if field and field in slide and field in fixed:
+        if field and field in slide and field in fixed and not fixed.get("_lost"):  # "4 steps (partial)" stays 4
             fixed["headline"] = recount_headline(fixed.get("headline", ""), len(slide[field]), len(fixed[field]))
         out.append(fixed)
         if problems:
