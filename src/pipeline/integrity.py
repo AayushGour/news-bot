@@ -728,7 +728,8 @@ COMPONENT_CHECKS: dict[str, tuple[tuple[str, str], ...]] = {
                ("rules.*.then", "support"), ("rules.*.then", "prose_command"), ("rules.*.then", "negation")),
     "stairs": (("stages.*.detail", "figures"), ("stages.*.detail", "support")),
     "cycle": (("nodes.*.name", "support"), ("nodes.*.detail", "figures"), ("nodes.*.detail", "support")),
-    "picks": (("picks.*.name", "name"), ("picks.*.what", "figures"), ("picks.*.what", "support")),
+    "picks": (("picks.*.name", "name"), ("picks.*.what", "figures"), ("picks.*.what", "support"),
+              ("picks.*.tag", "support")),
     "qa": (("pairs.*.a", "figures"), ("pairs.*.a", "support"), ("pairs.*.a", "negation")),
     "flow": (("steps.*.label", "support"),),  # only a loop (`repeat`): see component_faults
     "roadmap": (("lanes.*.label", "date"), ("lanes.*.items.*", "figures"), ("lanes.*.items.*", "support")),
@@ -736,7 +737,7 @@ COMPONENT_CHECKS: dict[str, tuple[tuple[str, str], ...]] = {
 #: A fact the slide can lose and still be true and drawable (a command, a unit, a maximum, a
 #: direction, a score word, who rated it, a chip): removed and logged. Any other unbacked fact
 #: sends the slide back to the model once; after that it is removed too (``strip_all``).
-COMPONENT_DROPPABLE = frozenset({"cmd", "path", "needs", "max", "unit", "better", "word", "by"})
+COMPONENT_DROPPABLE = frozenset({"cmd", "path", "needs", "max", "unit", "better", "word", "by", "tag"})
 #: A claim of a pair that can be unbacked while its partner is true: when cutting the whole item
 #: would leave the list under its minimum, only this field goes and the rest is shown as text.
 COMPONENT_PAIRED = frozenset({"before", "after"})

@@ -309,3 +309,13 @@ def test_a_partial_title_keeps_the_number_of_the_whole():
         {"do": "Lock the door"}, {"do": "Close the window"}, {"do": "Test the alarm"}, {"do": "Summon the galaxy guard"}]}
     slides, _ = settle(howto, source)
     assert slides[0]["headline"] == "4 steps to safety (partial)"
+
+
+def test_an_option_loses_a_tag_the_source_does_not_give_and_keeps_the_rest():
+    source = "Options: a full power cycle, which is free, or a live migration to a fixed host, or a new kernel build."
+    picks = {"type": "picks", "headline": "Options", "picks": [
+        {"name": "Power cycle", "what": "A full power cycle", "tag": "safest"},
+        {"name": "Live migration", "what": "Live migration to a fixed host", "tag": "no downtime"},
+        {"name": "Kernel build", "what": "A new kernel build", "tag": "free"}]}
+    slides, problems = settle(picks, source, strip_all=False)
+    assert not problems and [x.get("tag") for x in slides[0]["picks"]] == [None, None, "free"]
