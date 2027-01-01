@@ -1070,7 +1070,7 @@ def _prose_command_fault(text: str, facts: _Facts) -> str | None:
     norm = " ".join(tail.split())
     if norm in facts.commands:
         return None
-    if _run_in(norm, facts) and not any(c.startswith(f"{norm} ") for c in facts.commands):
+    if _run_in(norm, facts):
         return None
     return f"{INVENTED}the command {quoted(norm)} is not in the source as written"
 

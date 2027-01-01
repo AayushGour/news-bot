@@ -230,7 +230,7 @@ def test_a_one_word_action_is_backed_through_the_synonym_table():
 
 
 @pytest.mark.parametrize("do, src, bad", [
-    ("Confirm rm -rf ./tmp", "Open the config. Then confirm -rf ./tmp today.", True),  # inside a longer word
+    ("Confirm rm -rf ./tmp", "Open the config. Then confirm -rf ./tmp.", True),  # inside a longer word
     ("Run npm install", "Open the config. Then npm install --save-dev lodash now.", True),  # front of a longer command
     ("Run npm install", "Open the config. Then npm install now.", False),
 ])

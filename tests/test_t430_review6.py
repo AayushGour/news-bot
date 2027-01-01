@@ -244,3 +244,30 @@ def test_a_negation_that_the_source_does_not_make_is_unbacked_and_so_is_the_reve
     qa = lambda a: {"type": "qa", "headline": "H", "pairs": [{"q": "Q", "a": a}, {"q": "Q", "a": "Users on version 2 are affected"}]}  # noqa: E731
     assert "pairs.0.a" in paths(qa("Users on version 2 are not affected"), src)
     assert "pairs.0.a" not in paths(qa("Ember is not safe to run offline"), src)
+
+
+# ------------------------------------------------------------------ pins found by the mutation sweep
+
+def test_a_long_claim_may_lack_half_its_words_and_a_three_word_one_only_a_third():
+    from pipeline.integrity import _supported
+    words = _facts("Atlas runs in the terminal.").words
+    assert _supported("Atlas launches with terminal support", words)  # 4 content words, 2 missing
+    assert _supported("Atlas launches terminal", words)  # 3 content words may lack one...
+    assert not _supported("Atlas launches support", words)  # ...not two
+    assert not _supported("Atlas launches", words)  # a two-word claim needs both
+
+
+def test_an_ordinary_word_is_a_tool_only_at_the_start():
+    src = "Open the kill switch menu. Then sign in."
+    slide = howto_do("Open the kill switch menu")
+    assert "steps.0.do" not in paths(slide, src)
+
+
+def test_a_run_followed_by_another_argument_in_plain_prose_is_the_front_of_a_longer_command():
+    src = "Open the config. Then npm install lodash now."
+    assert "steps.0.do" in paths(howto_do("Run npm install"), src)
+    assert "steps.0.do" not in paths(howto_do("Run npm install lodash"), src)
+
+
+def test_two_endings_of_one_stem_are_one_word():
+    assert _overlap("Clicking buttons", _facts("It clicked buttons.").words) == 1.0

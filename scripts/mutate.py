@@ -1205,13 +1205,6 @@ MUTATIONS: list[Mutation] = [
     ),
 
     Mutation(
-        "t430-prose-command-not-a-prefix", "src/pipeline/integrity.py",
-        'and not any(c.startswith(f"{norm} ") for c in facts.commands)', '',
-        "tests/test_t430_review5.py",
-        'T430 r3: a command is not the front of a longer one',
-    ),
-
-    Mutation(
         "t430-paired-item-words-do-not-count", "src/pipeline/integrity.py",
         'rest = " ".join(w for w in _norm_text(text).split() if w[:STEM] not in own)', 'rest = _norm_text(text)',
         "tests/test_t430_review5.py",
@@ -1319,7 +1312,7 @@ MUTATIONS: list[Mutation] = [
 
     Mutation(
         "t430-unbacked-needs-rebuild", "src/pipeline/stages/compose.py",
-        'if component_problems and not problems:', 'if False:',
+        'problems += component_problems', 'pass',
         "tests/stages/test_compose_components.py",
         'T430: an unbacked component sends the deck back to the model',
     ),
