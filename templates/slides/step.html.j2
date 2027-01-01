@@ -1,0 +1,36 @@
+{#- One layout for every step slide, so a sequence of them reads as one screen that
+    advances. Four fixed slots, always in this order and always the same size and place:
+    progress (a straight line of circles) / done row / NOW card / next row. An absent
+    optional part leaves its slot empty; nothing above or below it moves.
+    `s.step_size` is the card's text size, set once for the whole sequence from its fullest
+    step (components.assign_step_sizes), which also clamps step_no/step_of; the text sits in
+    the middle of the card and the tip at its foot. Optional fields that are null or not
+    text count as absent. -#}
+{% import 'icons.html.j2' as ic %}
+{% set tip = s.tip if s.tip is string else '' %}
+{% set cmd = s.cmd if s.cmd is string else '' %}
+{% set prev = s.prev if s.prev is string else '' %}
+{% set next = s.next if s.next is string else '' %}
+{% set path = (s.path if s.path is sequence and s.path is not string else [])|select('string')|list %}
+<div class="cx stp">
+  <div class="stp-prog">
+    <div class="pg" role="img" aria-label="Step {{ s.step_no }} of {{ s.step_of }}">
+      {%- for i in range(1, s.step_of + 1) -%}
+        <span class="pg-d {{ 'done' if i < s.step_no else ('now' if i == s.step_no else 'next') }}">{% if i < s.step_no %}{{ ic.icon('check') }}{% else %}{{ i }}{% endif %}</span>
+        {%- if not loop.last %}<span class="pg-l{{ ' done' if i < s.step_no }}"></span>{% endif -%}
+      {%- endfor -%}
+    </div>
+  </div>
+  <div class="stp-prev">{% if prev %}<span class="stp-ck">{{ ic.icon('check') }}</span><span>{{ prev }}</span>{% endif %}</div>
+  <div class="stp-card {{ s.step_size }}">
+    <div class="stp-main">
+      <div class="stp-tag">Now &middot; step {{ s.step_no }} of {{ s.step_of }}</div>
+      <h2>{{ s.headline }}</h2>
+      <div class="stp-do">{{ s.instruction }}</div>
+      {% if path %}<div class="stp-path">{% for p in path %}<span class="stp-grp">{% if not loop.first %}<span class="stp-sep">{{ ic.icon('chevron') }}</span>{% endif %}<span class="stp-chip">{{ p }}</span></span>{% endfor %}</div>{% endif %}
+      {% if cmd %}<div class="stp-cmd">{{ cmd }}</div>{% endif %}
+    </div>
+    {% if tip %}<div class="stp-tip"><span class="stp-tipi">!</span><span>{{ tip }}</span></div>{% endif %}
+  </div>
+  <div class="stp-next">{% if next %}<span class="stp-ck nx">{{ ic.icon('arrow') }}</span><span><em>Next</em> {{ next }}</span>{% endif %}</div>
+</div>

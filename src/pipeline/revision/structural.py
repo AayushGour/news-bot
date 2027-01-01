@@ -26,6 +26,7 @@ from ..deck_shape import CLOSING_TYPES, MAX_SLIDES, MIN_SLIDES
 from ..elements import BG_IMAGE_KEY, BG_KEY, BG_TONE_KEY, BG_TONES, IMAGE_MODE_BACKDROP
 from ..models import Item
 from ..retention import contained
+from ..component_clean import repair_step_sequences
 from ..stages.compose import REQUIRED_BODY_FIELDS, drop_duplicate_ctas, ensure_closing_slide
 from ..stages.render import available_themes
 from .fetch import DEFAULT_IMAGE_MODE, HOOK_IMAGE_MODE
@@ -122,7 +123,7 @@ def _finalize(
     by_obj = {id(s): sid for sid, s in pairs}
     kept = drop_duplicate_ctas([s for _, s in pairs])
     cta_dropped = {sid for sid, s in pairs if not any(s is k for k in kept)}
-    slides = ensure_closing_slide(kept, is_dm, list(source_urls))
+    slides = repair_step_sequences(ensure_closing_slide(kept, is_dm, list(source_urls)))
     ids: list[int] = []
     for s in slides:
         sid = by_obj.get(id(s))

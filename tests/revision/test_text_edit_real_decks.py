@@ -20,7 +20,7 @@ from pipeline.models import Item, Status
 from pipeline.revision import text_edit as te
 from pipeline.revision.model import Action, OutcomeCode
 from pipeline.deck_shape import LEGACY_SLIDE_TYPES
-from pipeline.elements import MIN_ITEMS
+from pipeline.elements import COMPONENT_TYPES, MIN_ITEMS
 from pipeline.rich_text import migrate_slide
 from pipeline.stages.compose import REQUIRED_BODY_FIELDS
 
@@ -28,7 +28,8 @@ FIXTURE = Path(__file__).resolve().parents[1] / "fixtures" / "t298_real_decks.js
 DECKS = json.loads(FIXTURE.read_text())
 
 
-TYPES = sorted(set(REQUIRED_BODY_FIELDS) - set(LEGACY_SLIDE_TYPES))
+# Stored decks predate the component types; those are covered by tests/revision/test_text_edit_components.py.
+TYPES = sorted(set(REQUIRED_BODY_FIELDS) - set(LEGACY_SLIDE_TYPES) - set(COMPONENT_TYPES))
 
 
 def _cases(kind):

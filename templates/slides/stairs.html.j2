@@ -1,0 +1,7 @@
+{#- Each stage steps in from the left by an equal share of `run`, so the last one sits the
+    same distance in whatever the count. The last stage is filled: where it ends up. -#}
+{% set run = 240 %}
+<div class="cx">
+  <h2>{{ s.headline }}</h2>
+  <div class="st n{{ s.stages|length }}">{% for g in s.stages %}<div class="st-step{{ ' last' if loop.last }}" style="margin-left:{{ loop.index0 * (run // (s.stages|length)) }}px"><span class="no">Stage {{ loop.index }}</span><b>{{ g.name }}</b>{% if g.detail %}<i>{{ g.detail }}</i>{% endif %}</div>{% endfor %}</div>
+</div>

@@ -29,7 +29,15 @@ from ..budget import (
     pack,
 )
 from ..conversation import NeedsInput
-from ..elements import BG_KEY, ELEMENTS, IMAGE_MODES, MIN_ITEMS, PRESETS
+from ..component_clean import (
+    clean_component, clip, draws, loop_nodes, loop_slide, overlong, plain_slide, run_is_complete,
+    step_runs,
+)
+from ..elements import (
+    BG_KEY, COMPONENT_BODY, COMPONENT_COUNT_FIELD, COMPONENT_LIMITS, COMPONENT_TYPES, ELEMENTS,
+    CYCLE_NODE_CAPS, FLOW_REPEAT_LIMITS, HEADLINE_MAX, IMAGE_MODES, MIN_ITEMS, PRESETS, Items, Range, component_fields,
+    slide_strings,
+)
 from ..deck_shape import (  # noqa: F401  (re-exported)
     CLOSING_TYPES, MAX_LIST_ITEMS, MAX_SLIDES, MIN_LIST_ITEMS, MIN_SLIDES, SLIDE_TYPES,
     is_overflow_note,
@@ -46,12 +54,12 @@ from ..rich_text import (
 )
 from ..coverage import OFF_STORY_KEY, missing_topics, post_text, story_of, unaddressed
 from ..integrity import (
-    HEADLINE_COUNT_RE, check_deck, headline_counts, internal_mentions, source_mentions,
+    HEADLINE_COUNT_RE, back_components, check_deck, headline_counts, internal_mentions,
+    material_text, quoted, source_mentions,
 )
 from ..errors import Retryable, Retryforever
 from ..models import Item, Status
 from .. import series
-from ..slide_trim import ELLIPSIS
 from ..verify import run_advisory
 
 log = logging.getLogger(__name__)
@@ -176,7 +184,38 @@ _FIELD_SCHEMAS: dict[str, dict] = {
     "language": {"type": "string"},
     "links": {"type": "array", "items": {"type": "string"}},
     "logo": {"type": "string"},
+    "repeat": {"type": "boolean"},
 }
+
+
+def _spec_schema(spec, deep: bool = True) -> dict:
+    """JSON Schema for one ``elements.COMPONENT_LIMITS`` entry (counts, required keys, enums).
+    ``deep=False`` stops at the field's own type and count: the flat schema is embedded in the
+    prompt of a model with little room, and SYSTEM already describes every shape."""
+    if isinstance(spec, Range):
+        return {"type": "integer", "minimum": spec.min, "maximum": spec.max}
+    if isinstance(spec, Items):
+        schema = {"type": "array", "minItems": spec.min, "maxItems": spec.max}
+        return {**schema, "items": _spec_schema(spec.item)} if deep else schema
+    if isinstance(spec, tuple):
+        return {"type": "string", "enum": list(spec)}
+    if isinstance(spec, dict):
+        if not deep:
+            return {"type": "object"}
+        return {"type": "object",
+                "properties": {n.rstrip("?"): _spec_schema(v) for n, v in spec.items()},
+                "required": [n for n in spec if not n.endswith("?")]}
+    return {"type": "number" if spec is float else "string"}
+
+
+def _component_schema(kind: str, field: str, deep: bool = True) -> dict:
+    """A component's field: its limits, except a loop, which the model may write up to the
+    longest repeating flow (9-12 steps are converted to one in code)."""
+    spec = COMPONENT_LIMITS[kind].get(field) or COMPONENT_LIMITS[kind][f"{field}?"]
+    schema = _spec_schema(spec, deep)
+    if kind == "cycle" and field == "nodes":
+        schema["maxItems"] = FLOW_REPEAT_LIMITS["steps"].max
+    return schema
 
 #: Fields legal on every slide type, beyond "type" and "headline". Image
 #: placement is cross-cutting per the prompt — "hero"/"inset" may support the
@@ -217,6 +256,7 @@ REQUIRED_BODY_FIELDS: dict[str, tuple[str, ...]] = {
     "takeaway": ("sub",),
     "sources": ("urls",),
     "follow": ("sub",),
+    **{kind: (field,) for kind, field in COMPONENT_BODY.items()},
 }
 
 #: A table's column headings: required, so no table renders with blank heads.
@@ -235,6 +275,9 @@ SLIDE_TYPE_FIELDS: dict[str, tuple[str, ...]] = {
     kind: tuple(field for element in names for field in ELEMENTS[element])
     for kind, names in PRESETS.items()
 }
+# Component types read their fields off the one limits table; a `flow` may also repeat.
+SLIDE_TYPE_FIELDS.update({kind: component_fields(kind) for kind in COMPONENT_LIMITS})
+SLIDE_TYPE_FIELDS["flow"] += ("repeat",)
 
 for _kind, _body in REQUIRED_BODY_FIELDS.items():
     # An explicit raise, not `assert` — this guards a real invariant the
@@ -327,6 +370,8 @@ def _field_schema(kind: str, field: str) -> dict:
     A shallow copy: never mutates the shared ``_FIELD_SCHEMAS`` entry the
     next arm reads too.
     """
+    if kind in COMPONENT_LIMITS and field != "repeat":
+        return _component_schema(kind, field)
     schema = _FIELD_SCHEMAS[field]
     if (kind, field) == (MATRIX_TYPE, "rows"):
         schema = _rows_schema(MATRIX_MIN_COLS, MATRIX_MAX_COLS)
@@ -346,7 +391,17 @@ def _flat_field_schema(field: str) -> dict:
     schema is a request, not a guarantee), so the flat schema only needs to
     be tighter than "unbounded", not exact.
     """
-    schema = _FIELD_SCHEMAS[field]
+    schema = _FIELD_SCHEMAS.get(field)
+    users = [k for k in COMPONENT_LIMITS if field in component_fields(k)]
+    if users:
+        shapes = {json.dumps(_component_schema(k, field, False), sort_keys=True) for k in users}
+        if len(shapes) == 1 and schema is None:
+            return _component_schema(users[0], field, False)
+        # One name, several shapes ("steps" of a flow and of a howto): any list, never wrong.
+        widest = [_component_schema(k, field, False)["maxItems"] for k in users]
+        schema = {"type": "array"}
+        caps = [cap for (_, f), cap in MAX_BODY_ITEMS.items() if f == field] + widest
+        return {**schema, "maxItems": max(caps)}
     if field == "rows":  # the widest row any type sends (a matrix's)
         schema = _rows_schema(2, MATRIX_MAX_COLS)
     caps = [cap for (_, f), cap in MAX_BODY_ITEMS.items() if f == field]
@@ -397,13 +452,16 @@ def _slide_variant(kind: str) -> dict:
         "required": ["type", "headline"],
         "additionalProperties": False,
     }
+    if kind in COMPONENT_LIMITS:  # every field the limits table does not mark optional
+        variant["required"] += [n for n in COMPONENT_LIMITS[kind] if not n.endswith("?") and n != "headline"]
     if kind in TABLE_TYPES:
         variant["required"] += TABLE_HEADERS
     if kind == MATRIX_TYPE:
         variant["required"] += ["columns"]
     body = REQUIRED_BODY_FIELDS[kind]
     if len(body) == 1:
-        variant["required"] = variant["required"] + [body[0]]
+        if body[0] not in variant["required"]:
+            variant["required"] = variant["required"] + [body[0]]
     elif body:
         # "at least one of" — a genuine OR, not expressible via "required".
         variant["anyOf"] = [{"required": [field]} for field in body]
@@ -485,6 +543,7 @@ going over means text gets cut:
               cover: a stake (number, reversal, impact), not a topic label.
 - "point":    headline <= 45, up to <<POINT_BULLETS>> "bullets" each <= 95.
               Optional "stat": {value <= 12, label <= 45}.
+              Never for clicks or commands to follow: that is "howto".
 - "facts":    headline <= 45, "left_title"/"right_title" <= 20 name the
               label column and the value column ("Package", "Fixed in"),
               never two subjects. Describe ONE thing with up to <<FACTS_ROWS>>
@@ -538,6 +597,7 @@ going over means text gets cut:
               builds this automatically for a list deck's index — write one
               yourself only if you need it elsewhere, and keep it under the
               cap above.
+<<COMPONENT_TYPES>>
 
 If the item came with images, an AVAILABLE IMAGES list appears below, each with
 an index and a rating. Use them — a real photograph or screenshot beats another
@@ -564,9 +624,23 @@ Reach for the richer types whenever they explain better than prose does:
   list. NEVER paste the JSON/YAML/code itself, even when the brief contains a
   fenced block: turn its structure into that table or list. If the brief has
   nothing concrete to tabulate, do NOT invent details; use "point".
-- Describing how something works step by step, or a dated timeline of three
-  or more events? Use "flow".
-- Two options, two eras, two companies, before and after? Use "compare".
+- Something the reader can do? "howto" when 3-5 short actions fit one slide,
+  a run of "step" slides when each action needs explaining. Like this:
+  {"type": "howto", "headline": "Free up phone storage", "steps":
+  [{"do": "Open Settings, then Storage"}, {"do": "Tap the largest app"},
+  {"do": "Choose Clear cache"}]}
+  Only ONE procedure, every step done, in order. Options to pick from (do A
+  or B or C) are never numbered steps: use "ifthen", "picks" or "point".
+- Three or more dated events? Use "timeline". An attack or a problem that
+  gets worse stage by stage? "stairs". Something that repeats? "cycle". Any
+  other sequence, like how a thing works? "flow".
+- Who is affected, or what to do in which case? Use "ifthen". Advice from one
+  company to its own customers names that company in the headline.
+- One test result, score or severity that matters? Use "readout".
+- The same things with an old and a new value? Use "changes". Two options or
+  two companies? "compare".
+- What is out now and what comes later? Use "roadmap". Options to choose
+  from? "picks". A belief the source corrects? "mythbust".
 - Picking a table, by the shape of the material:
   "facts" gives several label -> value details about ONE thing (specs,
   versions); not two subjects.
@@ -681,9 +755,63 @@ _SYSTEM_TOKENS = {
     "<<NOTES_COLS>>": TABLE_MAX_COLS,
 }
 
+#: When a component slide is the right one: the source itself has that shape. One short line
+#: each, because free models with little output room write these. Editorial.
+COMPONENT_WHEN = {
+    "step": "the source gives real instructions: one slide per step, same step_of on all, step_no 1.. in order, at most two of path/cmd/tip",
+    "timeline": "dated events in order",
+    "readout": "the source rates something or gives one measured value; better only if the source says which way",
+    "mythbust": "the source itself corrects a belief; never invent the myth",
+    "changes": "the source gives before and after values",
+    "howto": "3-5 actions or commands on one slide",
+    "ifthen": "who is affected: a condition and what to do",
+    "stairs": "levels that escalate",
+    "cycle": "the source describes something that repeats; 9-12 nodes show names only",
+    "picks": "3-5 recommended options, not an item-per-card list post",
+    "qa": "the source answers questions",
+    "roadmap": "plans for now, next and later",
+}
+
+
+def _limits_text(spec) -> str:
+    """One COMPONENT_LIMITS entry as a few words: ``when 30, what 70``; ``?`` marks optional."""
+    if isinstance(spec, Range):
+        return f"{spec.min}-{spec.max}"
+    if isinstance(spec, Items):
+        item = _limits_text(spec.item)
+        return f"{spec.min}-{spec.max} x {item if isinstance(spec.item, int) else '{' + item + '}'}"
+    if isinstance(spec, tuple):
+        return "|".join(spec)
+    if isinstance(spec, dict):
+        return ", ".join(f"{n} {_limits_text(v)}" for n, v in spec.items())
+    return "number" if spec is float else str(spec or "")
+
+
+def _component_prompt() -> str:
+    def entry(kind: str, name: str, spec) -> str:
+        if kind == "cycle" and name == "nodes":  # up to the longest repeating flow
+            spec = spec._replace(max=FLOW_REPEAT_LIMITS["steps"].max)
+        return f"{name} {_limits_text(spec)}"
+
+    lines = [
+        f'- "{kind}": {COMPONENT_WHEN[kind]}. '
+        + "; ".join(entry(kind, n, v) for n, v in COMPONENT_LIMITS[kind].items()
+                    if n != "headline" or v != HEADLINE_MAX)
+        for kind in COMPONENT_LIMITS
+    ]
+    sizes = ", ".join(f"up to {most} nodes {name}/{detail}" for most, name, detail in CYCLE_NODE_CAPS)
+    return (
+        f"\nComponent slides (headline <= {HEADLINE_MAX}; ? = optional; numbers are character caps). "
+        "When the source has one of these shapes, use that type instead of point, notes, flow or "
+        "compare; never force one. Keep the source's own words in them: text the source does not "
+        "support is removed, so never pad with an obvious step or a guessed old value. Never "
+        f"invent a step, number, command, date or name. Cycle name/detail caps: {sizes}.\n"
+        + "\n".join(lines) + "\n"
+    )
+
 
 def _render_system(template: str) -> str:
-    for token, value in _SYSTEM_TOKENS.items():
+    for token, value in {**_SYSTEM_TOKENS, "<<COMPONENT_TYPES>>": _component_prompt()}.items():
         template = template.replace(token, str(value))
     return template
 
@@ -861,7 +989,7 @@ async def compose(item: Item, llm, settings=None) -> dict:
             "  4. a \"follow\" slide last\n"
             "Use every note. Do not merge them, do not add items that are not\n"
             "in the notes, and do not reorder — they arrive ranked. Skip\n"
-            "facts, flow, compare and chart slides entirely."
+            "facts, flow, compare, chart and component slides (step, picks...) entirely."
         )
 
     if item.intent == "video":
@@ -937,7 +1065,18 @@ async def compose(item: Item, llm, settings=None) -> dict:
     doc = await llm.good(
         SYSTEM, "\n\n".join(parts), **_deck_schemas(), temperature=0.6,
     )
-    slides = normalise_slides(doc.get("slides") or [], images)
+    closing_dm = item.source == "dm" and item.intent != "list"
+    material = f"{material_text(item)}\n{item.brief or ''}"  # what a component's facts are traced to
+
+    def build(raw_doc: dict) -> list[dict]:
+        """The model's slides, cleaned (a component loosely: ``settle_components`` finishes it). A
+        list deck is one card per item: a component slide (a "picks" digest) is dropped here,
+        before anything is checked or asked about."""
+        raw = raw_doc.get("slides") or []
+        built = normalise_slides(raw, images, reserve=_closers_missing(raw, closing_dm, source_urls))
+        return [s for s in built if s.get("type") not in COMPONENT_TYPES] if item.intent == "list" else built
+
+    slides = build(doc)
 
     # Critique the deck against what was actually asked, and give the composer
     # one more attempt naming what it left out. A deck can be well-formed and
@@ -978,7 +1117,7 @@ async def compose(item: Item, llm, settings=None) -> dict:
         except Retryable as exc:  # keep the first deck, as the video path does
             log.warning("item %s: the rewrite failed (%s); keeping the first deck", item.id, exc)
         else:
-            redeck = normalise_slides(again.get("slides") or [], images)
+            redeck = build(again)
             if len(redeck) >= MIN_SLIDES:
                 slides, doc, redone = redeck, again, True
 
@@ -1002,7 +1141,7 @@ async def compose(item: Item, llm, settings=None) -> dict:
                                      "faults:\n" + "\n".join(wrong) + override]),
                 **_deck_schemas(), temperature=0.4,
             )
-            redone = normalise_slides(again.get("slides") or [], images)
+            redone = build(again)
             left = faults(redone, again)
             # A rewrite that fixes the cover by losing items is worse than the wrong cover.
             kept = item.intent != "list" or len(list_items(redone)) >= min(
@@ -1015,7 +1154,24 @@ async def compose(item: Item, llm, settings=None) -> dict:
     # A prompt is a request; this is the check. Presenting our own failure to
     # find something as evidence it does not exist is the one error here that
     # actively misinforms a reader, so it cannot depend on the model obeying.
-    problems = check_deck(slides, deck_notes(item), str(doc.get("caption", "")))
+    # A component's commands, figures, dates, names and myths are traced to the source too
+    # (the brief is what the prompt tells the model to write from).
+    slides, component_problems = settle_components(slides, material)
+    raw_slides = [] if item.intent == "list" else doc.get("slides") or []
+    no_room = [*_no_room(raw_slides, _closers_missing(raw_slides, closing_dm, source_urls)).values(),
+               *(f"slide {i + 1} ({quoted(s.get('headline'))}) {why}"
+                 for i, s in enumerate(raw_slides) if (why := too_long(s)))]
+    problems = [*check_deck(slides, deck_notes(item), str(doc.get("caption", ""))),
+                *no_room, *_step_problems(slides, closing_dm, source_urls)]
+    if component_problems and not problems:
+        # One padded row is no reason for another deck, which mostly comes back as plain
+        # bullets: the row goes. Not so when a slide would change type or a procedure a step.
+        stripped, _ = settle_components(build(doc), material, strip_all=True)
+        if ([s["type"] for s in stripped] == [s["type"] for s in slides]
+                and not any("(partial)" in str(s.get("headline")) for s in stripped)):
+            log.info("item %s: removed without a rewrite: %s", item.id, "; ".join(component_problems))
+            slides, component_problems = stripped, []
+    problems += component_problems
     if problems:
         log.warning("item %s deck failed integrity: %s", item.id, "; ".join(problems))
         leaked_now = item.intent not in ("list", "video") and internal_mentions(_reader_text(slides, doc))
@@ -1030,7 +1186,11 @@ async def compose(item: Item, llm, settings=None) -> dict:
         doc = await llm.good(
             SYSTEM, "\n\n".join(fixed), **_deck_schemas(), temperature=0.4,
         )
-        slides = normalise_slides(doc.get("slides") or [], images)
+        # The composer has had its one chance: what the source still does not back is removed (a
+        # whole item at a time) and what cannot be drawn without it is plain text; a procedure that
+        # is still not whole is one overview that says so.
+        slides, _ = settle_components(build(doc), material, strip_all=True)
+        slides = _resolve_steps(slides, closing_dm, source_urls)
         problems = check_deck(slides, deck_notes(item), str(doc.get("caption", "")))
         if problems:
             # Twice is not a slip. Publishing it would put a false claim on a
@@ -1055,6 +1215,9 @@ async def compose(item: Item, llm, settings=None) -> dict:
         # and its title can state a count. A sources slide beside it would cost an item.
         slides = [s for s in slides if s.get("type") not in ("links", "sources")]
         slides = ensure_links_slide(slides, deck_notes(item))
+        for slide in slides:
+            if slide.get("type") == "hook" and slide.get("sub"):
+                slide["sub"] = _without_link_promise(slide["sub"])
     # Size is judged on what the composer actually produced. Checking after the
     # closing slides were added would let two generated slides pad a deck with
     # one real slide up to the minimum and ship it.
@@ -1376,6 +1539,7 @@ def _cap_items(kind: str, field: str, raw: list, cap: int, clean) -> list:
     always, by construction — bytes may be dropped, never without a trace
     (coding-standards.md house rule 7).
     """
+    raw = raw if isinstance(raw, list) else []  # a model may send a number or an object here
     kept = [v for v in (clean(item) for item in raw[:cap]) if v is not None]
     received = len(raw)
     dropped = received - len(kept)
@@ -1413,6 +1577,9 @@ def _cap_for(kind: str, field: str) -> int:
     ``MAX_BODY_ITEMS.get((kind, F), MAX_BODY_ITEMS[(<default>, F)])`` call
     sites in normalise_slides, each with its own hand-picked default and
     only one of which — "bullets" — had a test)."""
+    spec = COMPONENT_LIMITS.get(kind, {}).get(field)
+    if isinstance(spec, Items):
+        return spec.max
     return MAX_BODY_ITEMS.get((kind, field), MAX_BODY_ITEMS[_DEFAULT_CAP_KEY[field]])
 
 
@@ -1492,11 +1659,7 @@ def _clean_cell(value) -> str:
 MATRIX_CELL_MAX_CHARS = 80
 
 
-def _clip(text: str, limit: int) -> str:
-    if len(text) <= limit:
-        return text
-    head = text[: limit - 1]
-    return (head.rsplit(None, 1)[0] if " " in head else head).rstrip() + ELLIPSIS
+_clip = clip
 
 
 def _loose_row(row) -> list | None:
@@ -1584,6 +1747,9 @@ if len(_HEADLINE_ITEM_FIELD) != len(MAX_BODY_ITEMS) - len(_NOT_HEADLINE_COUNTED)
         "_HEADLINE_ITEM_FIELD's type -> field derivation is only well-defined "
         "while every type has exactly one capped field"
     )
+
+# A component's headline may count its main list ("5 picks") like a flow's does.
+_HEADLINE_ITEM_FIELD.update(COMPONENT_COUNT_FIELD)
 
 #: Internal bookkeeping key normalise_slides stashes the model's original
 #: item count under (before _cap_items trims it); reconcile_headline_counts
@@ -1684,13 +1850,48 @@ def _point_if_misfit(entry: dict) -> dict | None:
     return point
 
 
+def _balanced(items: list, cap: int) -> list[list]:
+    """``items`` as the fewest chunks of at most ``cap``, as even as possible (so a last chunk
+    never falls under its type's floor)."""
+    parts = -(-len(items) // cap)
+    base, extra = divmod(len(items), parts)
+    sizes = [base + (n < extra) for n in range(parts)]
+    return [items[sum(sizes[:n]):sum(sizes[:n + 1])] for n in range(parts)]
+
+
+def _long_loop(slide: dict) -> dict:
+    """A loop of more than 12 steps is no loop: plain `flow` steps, every one kept, which
+    ``_split_overflow`` then spreads over consecutive slides."""
+    nodes = loop_nodes(slide)
+    log.info("loop %r has %d steps (limit %d): shown as a plain flow, split",
+             slide.get("headline"), len(nodes), FLOW_REPEAT_LIMITS["steps"].max)
+    return {"type": "flow", "headline": slide.get("headline"),
+            "steps": [{"label": n["name"], "detail": n.get("detail", "")} for n in nodes]}
+
+
+#: Component types whose one list is a run of equals, so more of them than fit may become two
+#: slides. Not a readout (its rows belong to one reading), roadmap (one lane a key) or cycle.
+_SPLITTABLE = frozenset(COMPONENT_COUNT_FIELD) - {"cycle", "roadmap", "readout"}
+
+
+def _repeats(slide: dict) -> bool:
+    """Did the model mark this flow as a loop?"""
+    return slide.get("repeat") is True or str(slide.get("repeat")).lower() == "true"
+
+
 def _split_overflow(slide: dict) -> list[dict]:
-    """A point (string bullets) or lists slide with more items than its layout fits,
-    as consecutive slides that between them carry every item. The cap would
+    """A point (string bullets), lists or component slide with more items than its layout
+    fits, as consecutive slides that between them carry every item. The cap would
     otherwise cut the tail: a 6-model recall list lost 2 models (T409). Each part
     reports its own item count, so headline-count repair never renumbers it."""
     kind = slide.get("type")
     fields = {"point": ("bullets",), LISTS_TYPE: ("left", "right")}.get(kind, ())
+    even = False  # component parts are balanced, so none falls under its type's floor
+    if kind in _SPLITTABLE:
+        fields, even = (COMPONENT_COUNT_FIELD[kind],), True
+    loop = slide.get("nodes") if kind == "cycle" else slide.get("steps") if _repeats(slide) else None
+    if isinstance(loop, list) and len(loop) > FLOW_REPEAT_LIMITS["steps"].max:
+        slide, kind, fields, even = _long_loop(slide), "flow", ("steps",), True
     if not fields or not all(isinstance(slide.get(f), list) for f in fields):
         return [slide]
     if kind == "point" and not all(isinstance(b, str) for b in slide["bullets"]):
@@ -1701,13 +1902,17 @@ def _split_overflow(slide: dict) -> list[dict]:
         return [slide]
     log.info("%s %r has %d items (cap %d): split across %d slides",
              kind, slide.get("headline"), longest, cap, -(-longest // cap))
+    chunks = _balanced(slide[fields[0]], cap) if even else None
+    starts = list(range(0, longest, cap))
     parts = []
-    for n, start in enumerate(range(0, longest, cap)):
-        part = {**slide, **{f: slide[f][start:start + cap] for f in fields}}
+    for n, start in enumerate(starts):
+        part = {**slide, **({fields[0]: chunks[n]} if chunks else {f: slide[f][start:start + cap] for f in fields})}
         if n:
             part["headline"] = f"{str(slide.get('headline', '')).strip()} (cont.)"
-            for extra in ("stat", "image", "image_mode", "sub"):
+            for extra in ("stat", "image", "image_mode", "sub", "needs"):
                 part.pop(extra, None)
+        if n < len(starts) - 1:
+            part.pop("done", None)  # a howto's closing line belongs to its last part
         parts.append(part)
     return parts
 
@@ -1725,23 +1930,160 @@ def _has_room(slide: dict) -> bool:
         and len(slide.get("bullets") or []) <= PICTURE_MAX_BULLETS)
 
 
-def normalise_slides(slides: list[dict], images: list[dict] | None = None) -> list[dict]:
+def _split_all(slides: list, reserve: int = 0) -> tuple[list, bool]:
+    """Every slide split to fit its layout, and whether the result still fits a carousel with
+    ``reserve`` closing slides still to come."""
+    split = [part for s in slides for part in (_split_overflow(s) if isinstance(s, dict) else [s])]
+    return split, len(split) + reserve <= MAX_SLIDES
+
+
+def _is_component(slide: dict) -> bool:
+    return slide.get("type") in COMPONENT_TYPES or (slide.get("type") == "flow" and _repeats(slide))
+
+
+def item_overflow(slide: dict) -> str | None:
+    """Why a raw component slide holds more than one slide can (None when it fits): a readout's
+    rows over 4, or a list or loop that would need a second slide."""
+    if not isinstance(slide, dict) or not _is_component(slide):
+        return None
+    rows = slide.get("rows")
+    if slide.get("type") == "readout" and isinstance(rows, list) and len(rows) > _cap_for("readout", "rows"):
+        return f"has {len(rows)} rows and a readout holds {_cap_for('readout', 'rows')}: keep the ones that matter"
+    if len(_split_overflow(slide)) > 1:
+        return "has more items than one slide holds"
+    return None
+
+
+def _closers_missing(slides: list, is_dm: bool, source_urls: list[str]) -> int:
+    """How many closing slides ``ensure_closing_slide`` will still add to a deck of these raw slides."""
+    types = {s.get("type") for s in slides if isinstance(s, dict)}
+    return int("follow" not in types) + int(not is_dm and bool(source_urls) and not types & {"sources", "links"})
+
+
+#: How many over-long fields a message back to the model names.
+NAMED_PATHS = 4
+
+
+def too_long(slide: dict) -> str | None:
+    """Why a raw component has text far over its limits (``component_clean.overlong``), or None."""
+    paths = overlong(slide["type"], slide) if isinstance(slide, dict) and slide.get("type") in COMPONENT_LIMITS else []
+    return f"has text far over its limit ({', '.join(paths[:NAMED_PATHS])}): shorten it" if paths else None
+
+
+def _no_room(slides: list, reserve: int = 0) -> dict[int, str]:
+    """``{index: problem}`` for raw component slides with more items than a slide holds that the
+    deck has no room to split (a readout's extra rows are always asked about): the composer is
+    asked once for fewer or shorter slides."""
+    _, fits = _split_all(slides, reserve)
+    out = {}
+    for index, slide in enumerate(slides):
+        why = item_overflow(slide)
+        if why and (not fits or slide.get("type") == "readout"):
+            out[index] = (f"slide {index + 1} ({quoted(slide.get('headline'))}) {why}"
+                          + ("" if slide.get("type") == "readout" else " and the deck has no room for a second one: "
+                             "write fewer or shorter slides"))
+    return out
+
+
+def _says_nothing(slide: dict) -> bool:
+    """A readout left with neither a value nor a word has nothing to read."""
+    reading = slide.get("reading") if slide.get("type") == "readout" else {"value": 0}
+    return not isinstance(reading, dict) or (reading.get("value") is None and not reading.get("word"))
+
+
+def settle_components(slides: list[dict], material: str, strip_all: bool = False) -> tuple[list[dict], list[str]]:
+    """ONE order for every component slide, wherever it goes next: it was cleaned loosely (every
+    usable fact kept), the SOURCE is asked about it (what is droppable goes; with ``strip_all``,
+    after the composer's one chance, every unbacked fact goes), and only then, if what is left
+    cannot be drawn as its type (too few items, too many, a step that lost its numbers, a howto that
+    lost a step), it becomes plain text from the survivors (``plain_slide``). Nothing unchecked
+    reaches a plain slide. Returns the slides and the problems for the composer."""
+    checked, bad = back_components(slides, material, strip_all)
+    problems = [p for found in bad.values() for p in found]
+    out = []
+    for slide in checked:
+        if _is_component(slide) and (not draws(slide) or _says_nothing(slide)):
+            lost = slide.get("_lost", 0)
+            if lost:
+                problems.append(f"the {slide['type']} slide {quoted(slide['headline'])} lost {lost} step(s) or command(s) the source does not back: "
+                                "every step needs its action in the source's words, or it must not claim to be the whole procedure")
+            facts = {k: v for k, v in slide.items() if not k.startswith("_")}
+            if (slide := plain_slide(facts, partial=bool(lost))) is None:
+                log.info("component slide %r had nothing left once the source was asked: dropped", facts["headline"])
+                continue
+        out.append(slide)
+    return out, problems
+
+
+def _bad_runs(slides: list[dict], is_dm: bool, source_urls: list[str]) -> list[tuple[list[dict], bool]]:
+    """Step sequences that would not ship whole, each with whether it is complete as written: one
+    with a step missing (unbacked, malformed, dropped) or that the closing slides would push out."""
+    shipped = {id(s) for s in ensure_closing_slide(list(slides), is_dm, source_urls)}
+    return [(run, run_is_complete(run)) for run in step_runs(slides)
+            if not run_is_complete(run) or any(id(s) not in shipped for s in run)]
+
+
+def _resolve_steps(slides: list[dict], is_dm: bool, source_urls: list[str]) -> list[dict]:
+    """Each such sequence becomes ONE overview in place of its first step, "(partial)" when a step is
+    missing, so it never passes for the whole procedure."""
+    replace: dict[int, dict | None] = {}
+    for run, complete in _bad_runs(slides, is_dm, source_urls):
+        log.warning("a %d-step sequence is %s: shown as one overview", len(run), "cut" if complete else "incomplete")
+        replace[id(run[0])] = plain_slide({"type": "howto", "headline": "The steps, in short", "steps": [
+            {"do": f"{s['headline']}: {s['instruction']}", **({"cmd": s["cmd"]} if "cmd" in s else {})}
+            for s in run]}, partial=not complete)
+        replace.update({id(s): None for s in run[1:]})
+    return [kept for s in slides if (kept := replace.get(id(s), s)) is not None]
+
+
+def _step_problems(slides: list[dict], is_dm: bool, source_urls: list[str]) -> list[str]:
+    return [f"the steps from {quoted(run[0]['headline'])} would not ship whole ("
+            f"{'the deck is full: use fewer slides' if complete else 'a step is missing: write every step'}); "
+            f"they number {[s.get('step_no') for s in run]} of {run[0].get('step_of')}"
+            for run, complete in _bad_runs(slides, is_dm, source_urls)]
+
+
+_LIST_FIELDS = ("bullets", "rows", "urls", "steps", "tiles", "series", "links")
+
+
+def _component_entry(kind: str, slide: dict) -> dict | None:
+    """A model-written component (or repeating flow), cleaned loosely: every usable fact is kept,
+    and ``settle_components`` decides, after the source has been asked, what can be drawn."""
+    loop = kind == "cycle" or _repeats(slide)
+    entry = loop_slide(slide, loose=True) if loop else clean_component(kind, slide, loose=True)
+    if entry is None:
+        return None
+    field = _HEADLINE_ITEM_FIELD.get(entry["type"])
+    held = slide.get(field) if field else None
+    if isinstance(held, list):
+        entry[_RECEIVED_COUNT_KEY] = len(held)
+    return entry
+
+
+def normalise_slides(
+    slides: list[dict], images: list[dict] | None = None, *, deck: bool = True, reserve: int = 0,
+) -> list[dict]:
     """Enforce structure the JSON schema cannot express.
 
     The schema can constrain types and counts but not ordering or uniqueness,
-    so the deck shape is fixed here instead of hoped for.
+    so the deck shape is fixed here instead of hoped for. ``deck=False`` is one slide
+    being edited: it is not judged as a whole deck (a step has no sequence of its own).
     """
     cleaned: list[dict] = []
-    split = [part for s in slides for part in (_split_overflow(s) if isinstance(s, dict) else [s])]
+    split, fits = _split_all(slides, reserve) if deck else (slides, False)
     # Only when the deck still fits the carousel: past MAX_SLIDES the tail of the
     # deck would be cut instead, which loses more than the logged item trim does.
-    slides = split if len(split) <= MAX_SLIDES else slides
+    slides = split if fits else slides
     for slide in slides:
         if not isinstance(slide, dict):
             continue  # item 1113: a model sent a bare sentence as a slide
         kind = slide.get("type")
         if kind not in SLIDE_TYPES or not str(slide.get("headline", "")).strip():
             continue
+        for field in _LIST_FIELDS:  # a number or an object where a list belongs is no list
+            if slide.get(field) is not None and not isinstance(slide[field], list):
+                log.info("%s.%s is not a list: ignored", kind, field)
+                slide = {**slide, field: None}
         bullets = slide.get("bullets")
         if kind == "point" and bullets and all(isinstance(b, dict) and b.get("label") for b in bullets):
             # Steps sent as a point's bullets (item 809: a timeline) are a flow.
@@ -1781,6 +2123,11 @@ def normalise_slides(slides: list[dict], images: list[dict] | None = None) -> li
         if required_any and not any(
             slide.get(field) not in (None, "", [], {}) for field in required_any
         ):
+            continue
+        if kind in COMPONENT_LIMITS or (kind == "flow" and _repeats(slide)):
+            entry = _component_entry(kind, slide)
+            if entry is not None:
+                cleaned.append(entry)
             continue
         entry = {"type": kind, "headline": str(slide["headline"]).strip()}
         if slide.get("sub"):
@@ -1899,6 +2246,10 @@ def normalise_slides(slides: list[dict], images: list[dict] | None = None) -> li
             if rank[mode] <= rank[picked["usable"]]:
                 entry["image"] = picked["path"]
                 entry["image_mode"] = mode
+        if kind != "photo" and required_any and not any(
+                entry.get(f) not in (None, "", [], {}) for f in required_any):
+            log.info("%s slide %r kept nothing usable: dropped", kind, entry["headline"])
+            continue  # its body was all junk: not a heading on an empty page
         entry = _point_if_misfit(entry)
         if entry is not None:
             if (entry.get("image_mode") in ("hero", "inset") and not picked.get("operator")
@@ -2034,7 +2385,8 @@ def is_body_cta(slide: dict) -> bool:
     (the one place compose allows it). Shared by ``drop_duplicate_ctas`` and the
     revision executors (T298)."""
     return slide.get("type") != "follow" and bool(
-        _CTA.search(f"{slide.get('headline', '')} {slide.get('sub', '')}")
+        _CTA.search(f"{slide.get('headline', '')} {slide.get('sub', '')} "
+                    + (" ".join(slide_strings(slide)) if slide.get("type") in COMPONENT_LIMITS else ""))
     )
 
 
@@ -2259,8 +2611,10 @@ def _deck_text(slides: list[dict]) -> list[str]:
                 break
         if not body and slide.get("bullets"):
             body = "; ".join(str(b) for b in slide["bullets"])
-        if not body and slide.get("rows"):
+        if not body and slide.get("rows") and slide.get("type") not in COMPONENT_LIMITS:
             body = "; ".join(f"{r[0]}: {r[1]}" for r in slide["rows"] if len(r) > 1)
+        if not body and slide.get("type") in COMPONENT_LIMITS:  # the nested fields say it
+            body = "; ".join(slide_strings({k: v for k, v in slide.items() if k != "headline"}))
         out.append(f"{slide.get('headline','')} — {body}".strip(" —"))
     return out
 
@@ -2332,9 +2686,19 @@ def ensure_links_slide(slides: list[dict], notes: list[dict]) -> list[dict]:
     return body + [index] + tail
 
 
+def _without_link_promise(sub: str) -> str:
+    """The cover line without "Links on the last slide.": that slide is never the last, and a
+    list read from one article has none (items 1987, 2040)."""
+    kept = [s for s in re.split(r"(?<=[.!?])\s+|\n+", sub.strip())
+            if not (re.search(r"\blinks?\b", s, re.I) and re.search(r"\bslide\b", s, re.I))]
+    return " ".join(" ".join(kept).split()) or sub
+
+
 def list_items(slides: list[dict]) -> list[dict]:
-    """The list's own things: every slide but the hook, the takeaway, a photo and the tail."""
-    return [s for s in slides if s.get("type") not in ("hook", "takeaway", "photo", *CLOSING_TYPES)]
+    """The list's own things: every slide but the hook, the takeaway, a photo, the tail and a
+    component slide (a `picks` summary is not one card per item)."""
+    return [s for s in slides
+            if s.get("type") not in ("hook", "takeaway", "photo", *CLOSING_TYPES, *COMPONENT_TYPES)]
 
 
 def _source_total(item: Item) -> int:
@@ -2443,11 +2807,15 @@ def _flatten_claim_value(value) -> str:
     becomes its plain string form.
     """
     if isinstance(value, dict):
-        parts = [str(v) for k, v in value.items() if k != "pct" and v not in (None, "")]
-        return " — ".join(parts)
+        parts = [_flatten_claim_value(v) for k, v in value.items() if k != "pct" and v not in (None, "")]
+        return " — ".join(p for p in parts if p)
     if isinstance(value, (list, tuple)):
-        return " — ".join(str(v) for v in value)
+        return " — ".join(_flatten_claim_value(v) for v in value)
     return str(value).strip()
+
+
+#: Fields that number or flag a slide: not assertions about the story.
+_NOT_CLAIMS = frozenset({"step_no", "step_of", "repeat"})
 
 
 def _claim_texts(value) -> list[str]:
@@ -2509,7 +2877,7 @@ def enumerate_claims(slides: list[dict], caption: str) -> list[dict]:
             })
         for field in SLIDE_TYPE_FIELDS.get(kind, ()):
             value = slide.get(field)
-            if value in (None, "", [], {}):
+            if value in (None, "", [], {}) or field in _NOT_CLAIMS:
                 continue
             for text in _claim_texts(value):
                 claims.append({

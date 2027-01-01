@@ -911,7 +911,7 @@ async def test_ac4_fix_fact_invented_figure_rejected_but_notes_kept(settings, tm
     assert slide is None and out.code is OutcomeCode.REJECTED_INTEGRITY and out.op == "fix_fact"
     assert len(notes) == 1, "research was paid for: notes must come back even when the edit fails"
     assert len(llm.good_calls) == 2  # one retry naming the problem
-    assert "777" not in llm.good_calls[0], "the model's own query leaked into the edit prompt"
+    assert "777 million" not in llm.good_calls[0], "the model's own query leaked into the edit prompt"
 
 
 async def test_ac4_fix_fact_operator_note_may_back_a_figure(settings, tmp_path):

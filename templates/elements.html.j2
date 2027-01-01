@@ -63,17 +63,22 @@
   <pre>{{ s.code }}</pre>
 </div>{% endmacro %}
 
-{% macro steps(s) %}<ol class="flow">
+{#- `repeat` marks a loop too long to draw as a cycle (9+ steps): the steps are drawn compact
+    inside the component frame, LABELS ONLY (a detail at that size is unreadable on a phone),
+    and the last one leads back to the first. A plain flow is
+    exactly the list below. (Read here, not in slides/flow.html.j2: SLIDE_TYPE_FIELDS must
+    declare `repeat` for flow before a slide template may read it -- T430.) -#}
+{% macro steps(s) %}{% import 'icons.html.j2' as ic %}{% if s.repeat %}<div class="cx flow-repeat">{% endif %}<ol class="flow{{ " long" if s.repeat }}">
   {% for step in s.steps %}
   <li>
     <span class="n">{{ loop.index }}</span>
     <span class="txt">
       <b>{{ step.label }}</b>
-      {% if step.detail %}<i>{{ step.detail }}</i>{% endif %}
+      {% if step.detail and not s.repeat %}<i>{{ step.detail }}</i>{% endif %}
     </span>
   </li>
   {% endfor %}
-</ol>{% endmacro %}
+</ol>{% if s.repeat %}<div class="fr-rep">{{ ic.icon('repeat') }}Then repeat from step 1</div></div>{% endif %}{% endmacro %}
 
 {% macro quote(s) %}<blockquote>{{ s.quote }}</blockquote>
 {% if s.attribution %}<div class="attrib">{{ s.attribution }}</div>{% endif %}{% endmacro %}

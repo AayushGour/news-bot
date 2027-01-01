@@ -37,7 +37,7 @@ from ..budget import (
     pack,
 )
 from ..deck_shape import CLOSING_TYPES, SLIDE_TYPES
-from ..elements import BG_KEY
+from ..elements import BG_KEY, COMPONENT_LIMITS, component_fields
 from ..rich_text import migrate_slide
 from ..integrity import check_deck, slide_backed, typed_numbers_in, unbacked_figures
 from ..series import part_label
@@ -48,8 +48,11 @@ from ..stages.compose import (
     _previous_slide_json,
     build_caption,
     is_body_cta,
+    item_overflow,
     normalise_slides,
+    settle_components,
     slide_schema_for,
+    too_long,
 )
 from .model import (
     HOOK_TYPE,
@@ -73,9 +76,10 @@ _UNSENT_FIELDS = (IMAGE_KEY, IMAGE_MODE_KEY, "logo", BG_KEY)
 #: Per-type fields that are researched DATA, not prose (D276): the model may not
 #: change them, so they are restored from the original after every edit (the same
 #: set compose restores from the research note, ``_restore_repo_facts``).
-LOCKED_FIELDS = {"repo": REPO_FACT_FIELDS}
+#: A step's place in its sequence is the deck's to number (``repair_step_sequences``), never an edit's.
+LOCKED_FIELDS = {"repo": REPO_FACT_FIELDS, "step": ("step_no", "step_of")}
 #: Fields whose change must be traced to the material (``slide_backed``'s payloads).
-_EVIDENCE_FIELDS = ("quote", "code", "series", "tiles")
+_EVIDENCE_FIELDS = ("quote", "code", "series", "tiles")  # a component's own fields count too
 #: ``check_deck`` embeds slide positions in some messages; an insertion shifts them.
 _POSITIONS_RE = re.compile(r"\[[\d, ]*\]")
 #: Fields that are not editable prose: numbers inside them are not "claims".
@@ -84,8 +88,9 @@ _NON_PROSE_KEYS = frozenset({"type", "pct", "url", "urls", "links", *_UNSENT_FIE
 #: not the closing types (code-owned tail, section 5), not ``photo`` (its body IS
 #: an image the model cannot supply), not ``repo`` (its facts are restored from
 #: fetched research, never model-written).
+#: Nor a lone ``step``: a step belongs to a numbered sequence, and one alone is no sequence.
 ADDABLE_TYPES = tuple(
-    t for t in SLIDE_TYPES if t not in {HOOK_TYPE, "photo", "repo", *CLOSING_TYPES}
+    t for t in SLIDE_TYPES if t not in {HOOK_TYPE, "photo", "repo", "step", *CLOSING_TYPES}
 )
 
 _REASON_BAD_SLIDE = Reason.OUT_OF_RANGE.value
@@ -280,6 +285,8 @@ def _judge_slide(
     kind = raw.get("type")
     if kind not in allowed:
         return None, [f'"type" must be one of {list(allowed)}, not {kind!r}']
+    if (over := item_overflow(raw) or too_long(raw)) is not None:  # one slide edited is never split: refuse, don't half keep
+        return None, [f"the {kind} slide {over}: shorten it"]
     slide = _finish(raw, original, kind)
     if slide is None:
         needs = ", ".join(REQUIRED_BODY_FIELDS.get(kind, ()))
@@ -289,6 +296,10 @@ def _judge_slide(
     if original is not None and slide == _finish(original, original, kind):
         return slide, []  # identical reply: UNCHANGED, before any gate (nothing to blame on it)
 
+    settled, component_problems = settle_components([slide], material)  # the source, then plain text
+    if component_problems:
+        return None, component_problems
+    slide = settled[0] if settled else slide
     new_deck = list(deck)
     if original is None:
         new_deck.insert(index, slide)
@@ -298,11 +309,12 @@ def _judge_slide(
     if is_body_cta(slide) and not (original and is_body_cta(original)):
         problems.append(_PROBLEM_CTA)
     payload_changed = original is None or any(
-        slide.get(f) != original.get(f) for f in _EVIDENCE_FIELDS
+        slide.get(f) != original.get(f)
+        for f in (*_EVIDENCE_FIELDS, *(component_fields(kind) if kind in COMPONENT_LIMITS else ()))
     )
     if not slide_backed(slide, material) and (payload_changed or slide_backed(original, material)):
         problems.append(
-            f"the {kind} slide's quote/code/chart/kpi figures are not found in the source material"
+            f"the {kind} slide's quote/code/chart/kpi/component facts are not found in the source material"
         )
     invented = _unbacked_new_figures(
         _slide_text(slide), _slide_text(original) if original else "", backing,
@@ -331,10 +343,10 @@ def _finish(raw: dict, original: dict | None, kind: str) -> dict | None:
     # normalise_slides keeps undeclared fields it is handed, so only the type's own are passed.
     declared = {"type", "headline", *SLIDE_TYPE_FIELDS.get(kind, ())}
     base = {k: v for k, v in raw.items() if k in declared and k not in fixed}
-    cleaned = normalise_slides([{**base, **fixed}])
+    cleaned = normalise_slides([{**base, **fixed}], deck=False)
     if cleaned:
         slide = cleaned[0]
-    elif original is not None and not normalise_slides([{**{k: v for k, v in original.items()}}]):
+    elif original is not None and not normalise_slides([dict(original)], deck=False):
         if not str(base.get("headline", "")).strip():
             return None
         slide = {**base, "headline": str(base["headline"]).strip()}

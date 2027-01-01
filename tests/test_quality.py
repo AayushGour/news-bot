@@ -20,6 +20,7 @@ from pathlib import Path
 import pytest
 
 from pipeline import quality
+from pipeline.elements import COMPONENT_TYPES
 from pipeline.models import Item, Status
 from pipeline.quality import (
     COMPOSITE_WEIGHTS,
@@ -911,7 +912,15 @@ def test_bare_bullet_ratio_all_rich_content_is_zero():
     doc = {"slides": [{"type": "hook", "headline": "h"}, {"type": "flow", "headline": "f"},
                        {"type": "compare", "headline": "c"}]}
     assert bare_bullet_ratio(doc) == 0.0
-    assert RICH_SLIDE_TYPES == {"code", "notes", "flow", "compare", "matrix", "lists", "kpi", "chart", "quote"}
+    assert RICH_SLIDE_TYPES == {"code", "notes", "flow", "compare", "matrix", "lists", "kpi", "chart", "quote",
+                                *COMPONENT_TYPES}
+
+
+def test_quality_names_the_component_types_the_elements_table_does():
+    """quality imports nothing from the pipeline, so it keeps its own copy of the names."""
+    from pipeline.quality import COMPONENT_SLIDE_TYPES
+
+    assert COMPONENT_SLIDE_TYPES == set(COMPONENT_TYPES)
 
 
 # ----------------------------------------- structural slide type partition

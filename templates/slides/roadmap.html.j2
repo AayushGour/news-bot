@@ -1,0 +1,4 @@
+<div class="cx">
+  <h2>{{ s.headline }}</h2>
+  <div class="rm n{{ s.lanes|length }}">{% for lane in s.lanes %}<div class="rm-lane {{ lane.key }}"><div class="rm-lab">{{ lane.label }}</div><div class="rm-items">{% for i in lane["items"] %}<div>{{ i }}</div>{% endfor %}</div></div>{% endfor %}</div>
+</div>

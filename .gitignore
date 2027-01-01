@@ -16,7 +16,7 @@ poc/out/
 # python
 __pycache__/
 *.py[cod]
-.venv/
+.venv
 poc/.venv/
 .pytest_cache/
 .ruff_cache/

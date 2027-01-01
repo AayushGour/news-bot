@@ -26,6 +26,7 @@ Start at the root [README](../README.md) for what this is and the quick start.
 - [revision-api.md](revision-api.md) — the agentic Regenerate internals.
 - [retention.md](retention.md) — what the cleanup job deletes, and when.
 - [themes.md](themes.md) — slide themes and how one is picked.
+- [component-slides.md](component-slides.md) — the twelve component slide types (fields, caps, score colour, loop geometry).
 - [howto-verify-context-budget-packer.md](howto-verify-context-budget-packer.md),
   [howto-verify-model-config.md](howto-verify-model-config.md) — verification how-tos.
 - `design/` — design records (dated); `superpowers/` — the original plan + spec.

@@ -666,6 +666,810 @@ MUTATIONS: list[Mutation] = [
         "genuine starvation look like an infrastructure failure, the "
         "opposite conflation from the pre-T194 defect but just as false",
     ),
+    # ---- T429: the component slides' score colour and loop geometry ----
+    Mutation(
+        "score-good-boundary", "src/pipeline/components.py",
+        "    if goodness >= GOOD_AT:", "    if goodness > GOOD_AT:",
+        "tests/test_components.py",
+        "T429: exactly 0.75 is good; a strict > turns 75/100 yellow",
+    ),
+    Mutation(
+        "score-fair-boundary", "src/pipeline/components.py",
+        "return TONE_FAIR if goodness >= FAIR_AT else TONE_BAD",
+        "return TONE_FAIR if goodness > FAIR_AT else TONE_BAD",
+        "tests/test_components.py",
+        "T429: exactly 0.50 is fair; a strict > turns 50/100 red",
+    ),
+    Mutation(
+        "score-better-missing", "src/pipeline/components.py",
+        "    if better is None or value is None:", "    if value is None:",
+        "tests/test_components.py",
+        "T429: no known `better` means neutral, never a guessed direction",
+    ),
+    Mutation(
+        "score-word-direction", "src/pipeline/components.py",
+        "level if better == BETTER_HIGHER else LEVEL_HIGH - level]",
+        "level if better == BETTER_LOWER else LEVEL_HIGH - level]",
+        "tests/test_components.py",
+        "T429: a High severity with lower-is-better must be bad, not good (level words are read with `better`)",
+    ),
+    Mutation(
+        "score-percent-max", "src/pipeline/components.py",
+        "PERCENT_MAX = 100", "PERCENT_MAX = 10",
+        "tests/test_components.py",
+        "T429: a % unit implies a max of 100",
+    ),
+    Mutation(
+        "score-value-range", "src/pipeline/components.py",
+        "not 0 <= value <= top", "not 0 <= value < top",
+        "tests/test_components.py",
+        "T429: a value equal to its max is in range (100/100 is good)",
+    ),
+    Mutation(
+        "score-float-noise", "src/pipeline/components.py",
+        "goodness = round(share if better == BETTER_HIGHER else 1 - share, GOODNESS_DIGITS)",
+        "goodness = share if better == BETTER_HIGHER else 1 - share",
+        "tests/test_components.py",
+        "T429: 0.6 of 0.8 is 0.7499999999999999 in floats and must still be good",
+    ),
+    Mutation(
+        "score-critical-fixed", "src/pipeline/components.py",
+        '"critical": TONE_BAD,', '"critical": TONE_GOOD,',
+        "tests/test_components.py",
+        "T429: Critical is always red, whatever `better` says",
+    ),
+    Mutation(
+        "score-none-needs-lower", "src/pipeline/components.py",
+        "(word != LOWER_ONLY_WORD or better == BETTER_LOWER)", "True",
+        "tests/test_components.py",
+        "T429: the word None is a rating only when lower is better",
+    ),
+    Mutation(
+        "score-percent-ignores-max", "src/pipeline/components.py",
+        'top = float(PERCENT_MAX) if reading.get("unit") == PERCENT else _number(reading.get("max"))',
+        'top = _number(reading.get("max")) if reading.get("max") is not None else float(PERCENT_MAX)',
+        "tests/test_components.py",
+        "T429: a % unit means out of 100 whatever max says; no unit and no max is neutral",
+    ),
+    Mutation(
+        "score-colour-from-model", "templates/slides/readout.html.j2",
+        '<div class="ro-panel {{ r.tone }}"', '<div class="ro-panel {{ s.tone or r.tone }}"',
+        "tests/test_components.py",
+        "T429: the colour is the code's; a tone key on the slide must be ignored",
+    ),
+    Mutation(
+        "cycle-label-unescaped", "templates/slides/cycle.html.j2",
+        "text-align:{{ c.box.align }}\">{{ s.nodes[loop.index0].name }}</div>",
+        "text-align:{{ c.box.align }}\">{{ s.nodes[loop.index0].name|safe }}</div>",
+        "tests/test_components.py",
+        "T429: model text in the cycle's name labels is escaped like everything else",
+    ),
+    Mutation(
+        "timeline-text-unescaped", "templates/slides/timeline.html.j2",
+        '<div class="tm-what">{{ e.what }}</div>', '<div class="tm-what">{{ e.what|safe }}</div>',
+        "tests/test_components.py",
+        "T429: component text is autoescaped; no |safe on content",
+    ),
+    # ---- T430: the composer writes component slides ----
+    Mutation(
+        "t430-step-crowd", "src/pipeline/component_clean.py",
+        "if all(f in slide for f in STEP_CROWD):", "if False:",
+        "tests/test_component_clean.py",
+        "T430: a step with a path, a command and a tip has too much text",
+    ),
+    Mutation(
+        "t430-percent-reading", "src/pipeline/component_clean.py",
+        'raw = float(raw.strip().rstrip("%").strip().replace(",", ""))',
+        'raw = float(raw.strip().replace(",", ""))',
+        "tests/test_component_clean.py",
+        "T430: a reading of \"41%\" is the number 41",
+    ),
+    Mutation(
+        "t430-reading-bound", "src/pipeline/component_clean.py",
+        "if not math.isfinite(number) or abs(number) > NUMBER_MAX:", "if not math.isfinite(number):",
+        "tests/test_component_clean.py",
+        "T430: a 1e300 reading would print 300 digits",
+    ),
+    Mutation(
+        "t430-better-lowercase", "src/pipeline/component_clean.py",
+        "word = raw.strip().lower() if isinstance(raw, str) else None",
+        "word = raw.strip() if isinstance(raw, str) else None",
+        "tests/test_component_clean.py",
+        "T430: `better` and a roadmap key are read case-insensitively",
+    ),
+    Mutation(
+        "t430-verbatim-command", "src/pipeline/component_clean.py",
+        'VERBATIM_KEYS = frozenset({"cmd"})', "VERBATIM_KEYS = frozenset()",
+        "tests/test_component_clean.py",
+        "T430: a command is dropped, never cut short into another command",
+    ),
+    Mutation(
+        "t430-roadmap-order", "src/pipeline/component_clean.py",
+        'key=lambda lane: ROADMAP_KEYS.index(lane["key"])', "key=lambda lane: 0",
+        "tests/test_component_clean.py",
+        "T430: lanes read now, next, later",
+    ),
+    Mutation(
+        "t430-nested-absence", "src/pipeline/integrity.py",
+        'str(s.get("body", "")), _component_text(s),', 'str(s.get("body", "")),',
+        "tests/test_component_integrity.py",
+        "T430: an absence claim inside a nested field is still an absence claim",
+    ),
+    Mutation(
+        "t430-list-items-ignore-components", "src/pipeline/stages/compose.py",
+        '*CLOSING_TYPES, *COMPONENT_TYPES)]', '*CLOSING_TYPES)]',
+        "tests/stages/test_compose_components.py",
+        "T430: a component slide is never a list item",
+    ),
+    Mutation(
+        "t430-split-components", "src/pipeline/stages/compose.py",
+        '_SPLITTABLE = frozenset(COMPONENT_COUNT_FIELD) - {"cycle", "roadmap", "readout"}',
+        "_SPLITTABLE = frozenset()",
+        "tests/stages/test_compose_components.py",
+        "T430: a list over its maximum is split, every item kept",
+    ),
+    Mutation(
+        "t430-cta-in-nested", "src/pipeline/stages/compose.py",
+        '+ (" ".join(slide_strings(slide)) if slide.get("type") in COMPONENT_LIMITS else ""))',
+        '+ "")',
+        "tests/stages/test_compose_components.py",
+        "T430: a call to action inside a component's nested field is found",
+    ),
+    Mutation(
+        "t430-coverage-text-nested", "src/pipeline/stages/compose.py",
+        'if not body and slide.get("type") in COMPONENT_LIMITS:', "if False:",
+        "tests/stages/test_compose_components.py",
+        "T430: the coverage judge reads a component's nested text",
+    ),
+    Mutation(
+        "t430-claims-skip-step-numbers", "src/pipeline/stages/compose.py",
+        "or field in _NOT_CLAIMS:", ":",
+        "tests/stages/test_compose_components.py",
+        "T430: a step number is not a claim for the verifier",
+    ),
+    Mutation(
+        "t430-trim-loop-floor", "src/pipeline/slide_trim.py",
+        'return FLOW_REPEAT_LIMITS["steps"].min', "return 3",
+        "tests/test_slide_trim_components.py",
+        "T430: a repeating flow trimmed under 9 steps is no loop",
+    ),
+    Mutation(
+        "t430-trim-keeps-path", "src/pipeline/slide_trim.py",
+        '_SHAPE_FIELDS = frozenset({"columns", "path"})', '_SHAPE_FIELDS = frozenset({"columns"})',
+        "tests/test_slide_trim_components.py",
+        "T430: a step's path is one trail, never one chip short",
+    ),
+    Mutation(
+        "t430-trim-command-verbatim", "src/pipeline/slide_trim.py",
+        '"cmd", "path", "key", "better"})', '"path", "key", "better"})',
+        "tests/test_slide_trim_components.py",
+        "T430: a trimmed command is never cut",
+    ),
+    Mutation(
+        "t430-step-numbers-locked", "src/pipeline/revision/text_edit.py",
+        '"step": ("step_no", "step_of")}', "}",
+        "tests/revision/test_text_edit_components.py",
+        "T430: an edit cannot renumber a step",
+    ),
+    Mutation(
+        "t430-no-lone-step-added", "src/pipeline/revision/text_edit.py",
+        '"photo", "repo", "step", *CLOSING_TYPES}', '"photo", "repo", *CLOSING_TYPES}',
+        "tests/revision/test_text_edit_components.py",
+        "T430: a revision never adds a lone step",
+    ),
+    Mutation(
+        "t430-removal-renumbers", "src/pipeline/revision/structural.py",
+        "slides = repair_step_sequences(ensure_closing_slide(kept, is_dm, list(source_urls)))",
+        "slides = ensure_closing_slide(kept, is_dm, list(source_urls))",
+        "tests/revision/test_text_edit_components.py",
+        "T430: removing or moving a step renumbers its sequence",
+    ),
+    Mutation(
+        "t430-non-list-ignored", "src/pipeline/stages/compose.py",
+        "if slide.get(field) is not None and not isinstance(slide[field], list):", "if False:",
+        "tests/stages/test_compose_components.py",
+        "T430: a number where a list belongs does not crash the composer",
+    ),
+    Mutation(
+        "t430-step-renumber", "src/pipeline/component_clean.py",
+        'slide["step_no"], slide["step_of"] = n, len(run)', 'slide["step_no"], slide["step_of"] = n, slide["step_of"]',
+        "tests/test_component_clean.py",
+        "T430: an operator's removal renumbers the sequence 1..N of N",
+    ),
+    Mutation(
+        "t430-step-prev-next", "src/pipeline/component_clean.py",
+        "                    slide.pop(key, None)", "                    pass",
+        "tests/test_t430_review.py",
+        "T430 B4: after a renumber, prev/next point at the new neighbours",
+    ),
+    Mutation(
+        "t430-fold-accents", "src/pipeline/integrity.py",
+        'if not unicodedata.combining(c))', "if True)",
+        "tests/test_t430_review.py",
+        "T430 B6: Cafe backs Café",
+    ),
+    Mutation(
+        "t430-clipped-name", "src/pipeline/integrity.py",
+        'clipped = text.endswith("…")', "clipped = False",
+        "tests/test_t430_review.py",
+        "T430 B6: a name cut at its cap is checked by its start",
+    ),
+    Mutation(
+        "t430-measure-head", "src/pipeline/components.py",
+        "if not words or words[-1] not in HIGHER_BETTER | LOWER_BETTER:", "if not words:",
+        "tests/test_t430_review.py",
+        "T430 B1: only a measure as the LAST word decides ('Accuracy drop' is unknown)",
+    ),
+    Mutation(
+        "t430-direction-name-overrides", "src/pipeline/component_clean.py",
+        '{**reading, **({"better": named} if named else {})}', "reading",
+        "tests/test_score_direction.py",
+        "T430: a low accuracy is red and a low character loss is green, by the measure's name",
+    ),
+    Mutation(
+        "t430-cue-about-measure", "src/pipeline/integrity.py",
+        "label & s.words and _DIRECTION_CUE[better]", "_DIRECTION_CUE[better]",
+        "tests/test_t430_review.py",
+        "T430 B2: a direction cue must be about this measure",
+    ),
+    Mutation(
+        "t430-steps-resolved", "src/pipeline/stages/compose.py",
+        "slides = _resolve_steps(slides, closing_dm, source_urls)", "pass",
+        "tests/test_t430_review.py",
+        "T430 B4: a sequence still incomplete after the one rebuild becomes a partial overview",
+    ),
+    Mutation(
+        "t430-run-complete", "src/pipeline/component_clean.py",
+        'return [s.get("step_no") for s in run] == list(range(1, len(run) + 1)) and all(', "return True or all(",
+        "tests/test_t430_review.py",
+        "T430 B4: a run with a gap is incomplete",
+    ),
+    Mutation(
+        "t430-photo-exempt", "src/pipeline/stages/compose.py",
+        'if kind != "photo" and required_any and not any(', "if required_any and not any(",
+        "tests/test_t430_review.py",
+        "T430 B8: a captioned photo slide comes out as it always did",
+    ),
+    Mutation(
+        "t430-plain-needs-line", "src/pipeline/component_clean.py",
+        'lines.append("Needs: " + ", ".join(', 'lines.append(", ".join(',
+        "tests/test_t430_review.py",
+        "T430 B10: a howto's needs are one line",
+    ),
+    Mutation(
+        "t430-plain-groups-not-cuts", "src/pipeline/component_clean.py",
+        "per = -(-len(lines) // POINT_LINES)", "per = len(lines)",
+        "tests/test_t430_review.py",
+        "T430 B10: past ten lines the plain slide groups them into 4 bullets, nothing is cut",
+    ),
+    Mutation(
+        "t430-partial-headline", "src/pipeline/component_clean.py",
+        "head = clip(head, HEADLINE_MAX - len(PARTIAL)) + PARTIAL", "head = head",
+        "tests/test_t430_review.py",
+        "T430 B4/B10: a partial procedure says so in its headline",
+    ),
+    Mutation(
+        "t430-list-strip-first", "src/pipeline/stages/compose.py",
+        'return [s for s in built if s.get("type") not in COMPONENT_TYPES] if item.intent == "list" else built', "return built",
+        "tests/test_t430_review.py",
+        "T430: a list deck loses its component slides before anything is checked or asked",
+    ),
+    Mutation(
+        "t430-trim-words-first", "src/pipeline/slide_trim.py",
+        'if nested and slide["type"] in PROCEDURES:', "if False:",
+        "tests/test_slide_trim_components.py",
+        "T430: a procedure loses words before anything else",
+    ),
+    Mutation(
+        "t430-trim-keeps-steps", "src/pipeline/slide_trim.py",
+        "        return len(slide[field])  # a procedure never loses a step; its words are cut instead",
+        "        return 3",
+        "tests/test_slide_trim_components.py",
+        "T430: a howto never loses a step in the trim",
+    ),
+    Mutation(
+        "t430-clip-logged", "src/pipeline/component_clean.py",
+        'log.info("component %s clipped from %d to %d characters: %r", key, len(before), len(text), before[:80])', "pass",
+        "tests/test_t430_review.py",
+        "T430: clipped text is logged",
+    ),
+    Mutation(
+        "t430-quoted-bounded", "src/pipeline/integrity.py",
+        "return repr(str(text)[:QUOTED_MAX])", "return repr(str(text))",
+        "tests/test_t430_review.py",
+        "T430: model text repeated back to the model is bounded and quoted",
+    ),
+
+    Mutation(
+        "t430-step-no-over-step-of", "src/pipeline/component_clean.py",
+        'slide["step_no"] > slide["step_of"]:', 'slide["step_no"] > slide["step_of"] + 99:',
+        "tests/test_component_clean.py",
+        "T430: 'step 7 of 5' is no step",
+    ),
+
+    Mutation(
+        "t430-cycle-caps-by-count", "src/pipeline/component_clean.py",
+        'cycle_caps(len(nodes))', 'cycle_caps(3)',
+        "tests/test_component_clean.py",
+        'T430: a cycle node is cut to the caps of its own size',
+    ),
+
+    Mutation(
+        "t430-loop-nine-is-flow", "src/pipeline/component_clean.py",
+        'len(nodes) <= CYCLE_POLYGON_MAX or len(nodes) > FLOW_REPEAT_MAX', 'len(nodes) <= CYCLE_POLYGON_MAX + 4 or len(nodes) > FLOW_REPEAT_MAX',
+        "tests/test_component_clean.py",
+        'T430: 9 steps are a repeating flow, not a cycle',
+    ),
+
+    Mutation(
+        "t430-no-room-is-a-problem", "src/pipeline/stages/compose.py",
+        '*no_room, *_step_problems(slides, closing_dm, source_urls)]', '*_step_problems(slides, closing_dm, source_urls)]',
+        "tests/stages/test_compose_components.py",
+        'T430: items with no room send the deck back to the composer once',
+    ),
+
+    Mutation(
+        "t430-command-equality", "src/pipeline/integrity.py",
+        'if command and command in facts.commands:', 'if command and any(command in c for c in facts.commands):',
+        "tests/test_t430_review2.py",
+        'T430 R5: a command is backed only when it EQUALS a code span or line (no prefix, no part)',
+    ),
+
+    Mutation(
+        "t430-command-no-trailing-backslash", "src/pipeline/integrity.py",
+        'return frozenset(f for f in forms if f and not f.endswith("\\\\"))', 'return frozenset(f for f in forms if f)',
+        "tests/test_t430_review2.py",
+        'T430 R5: a command that ends in a backslash continues on another line',
+    ),
+
+    Mutation(
+        "t430-myth-overlap", "src/pipeline/integrity.py",
+        '_overlap(text, sentence.words) >= MYTH_OVERLAP', '_overlap(text, sentence.words) >= 0',
+        "tests/test_component_integrity.py",
+        'T430: a myth nobody stated is caught',
+    ),
+
+    Mutation(
+        "t430-myth-cue-heading", "src/pipeline/integrity.py",
+        '{sentence.text} {sentence.heading}', '{sentence.text}',
+        "tests/test_t430_review2.py",
+        'T430 R6: a heading above that calls it a myth covers what is under it',
+    ),
+
+    Mutation(
+        "t430-myth-next-refers", "src/pipeline/integrity.py",
+        '_NEXT_REFERS.match(after) and _MYTH_CUE.search(after)', '_MYTH_CUE.search(after)',
+        "tests/test_t430_review2.py",
+        'T430 R6: only a next sentence starting That/This/It refers back',
+    ),
+
+    Mutation(
+        "t430-myth-cue-words", "src/pipeline/integrity.py",
+        '_MYTH_CUE = re.compile(r"\\b(?:myths?|', '_MYTH_CUE = re.compile(r"\\b(?:false|myths?|',
+        "tests/test_t430_review2.py",
+        "T430 R6: only myth/misconception/debunk words are a cue, not 'false'",
+    ),
+
+    Mutation(
+        "t430-date-either-reading", "src/pipeline/integrity.py",
+        '[(a, b), (b, a)]', '[(a, b)]',
+        "tests/test_t430_review.py",
+        'T430 B6: 12/03/2026 may be day first or month first',
+    ),
+
+    Mutation(
+        "t430-date-short-year", "src/pipeline/integrity.py",
+        '+ (2000 if len(text) == 2 else 0)', '+ 0',
+        "tests/test_t430_review.py",
+        "T430 B6: March '26 is March 2026",
+    ),
+
+    Mutation(
+        "t430-named-quarter", "src/pipeline/integrity.py",
+        'lambda m: f"q{_QUARTER_NO[m.group(1)]}", norm)', 'lambda m: m.group(0), norm)',
+        "tests/test_t430_review.py",
+        "T430 B6: 'third quarter' is Q3",
+    ),
+
+    Mutation(
+        "t430-number-words-are-prose", "src/pipeline/integrity.py",
+        'c not in ("word", "raw_mag")', 'c not in ("raw_mag",)',
+        "tests/test_t430_review.py",
+        "T430 B6: 'no one' and 'two-factor' are not figures",
+    ),
+
+    Mutation(
+        "t430-measure-allow-list", "src/pipeline/components.py",
+        'if any(w not in _ALLOWED and not re.fullmatch(r"\\d+|top-\\d+", w) for w in others):', 'if False:',
+        "tests/test_score_direction.py",
+        'T430 R2: only a measure named by plain words decides a colour',
+    ),
+
+    Mutation(
+        "t430-direction-from-whole-label", "src/pipeline/component_clean.py",
+        'named = measure_direction(reading.get("label"))', 'named = measure_direction(_text(reading.get("label"), 28, "label"))',
+        "tests/test_t430_review.py",
+        'T430 B1: the direction is read before the label is clipped',
+    ),
+
+    Mutation(
+        "t430-value-with-unit", "src/pipeline/integrity.py",
+        'not _unbacked(f"{shown}%", sentence.numbers)', 'not _unbacked(shown, sentence.numbers)',
+        "tests/test_t430_review.py",
+        'T430 B2: 41% must be stated as a percentage',
+    ),
+
+    Mutation(
+        "t430-max-same-sentence", "src/pipeline/integrity.py",
+        'not _unbacked(number_text(reading["max"]), s.numbers) for s in about)', 'not _unbacked(number_text(reading["max"]), s.numbers) for s in facts.sentences)',
+        "tests/test_t430_review.py",
+        'T430 B2: the maximum is in the sentence of the value',
+    ),
+
+    Mutation(
+        "t430-settle-asks-source", "src/pipeline/stages/compose.py",
+        'checked, bad = back_components(slides, material, strip_all)', 'checked, bad = slides, {}',
+        "tests/test_t430_review2.py",
+        'T430 R1: nothing unchecked reaches a plain slide',
+    ),
+
+    Mutation(
+        "t430-partial-from-lost", "src/pipeline/stages/compose.py",
+        'partial=bool(lost))', 'partial=False)',
+        "tests/test_t430_review2.py",
+        'T430 R3: a procedure that lost a step says so',
+    ),
+
+    Mutation(
+        "t430-lost-is-a-problem", "src/pipeline/stages/compose.py",
+        '            if lost:\n', '            if False:\n',
+        "tests/test_t430_review2.py",
+        'T430 R3: a howto that lost a step goes back to the model',
+    ),
+
+    Mutation(
+        "t430-edit-over-cap-refused", "src/pipeline/revision/text_edit.py",
+        'if (over := item_overflow(raw) or too_long(raw)) is not None:', 'if False:',
+        "tests/test_t430_review.py",
+        'T430 B7: an over-cap edit is refused, not half kept',
+    ),
+
+    Mutation(
+        "t430-edit-not-split", "src/pipeline/stages/compose.py",
+        'split, fits = _split_all(slides, reserve) if deck else (slides, False)', 'split, fits = _split_all(slides, reserve)',
+        "tests/test_t430_review.py",
+        'T430 B7: one slide being edited is never split',
+    ),
+
+    Mutation(
+        "t430-support-needs-source-words", "src/pipeline/integrity.py",
+        'if not _supported(text, facts.words) or first in facts.denied:', 'if first in facts.denied:',
+        "tests/test_t430_review3.py tests/test_t430_review4.py",
+        'T430 L1/L4: an action or claim the source never mentions is unsupported',
+    ),
+
+    Mutation(
+        "t430-before-absence-needs-negation", "src/pipeline/integrity.py",
+        '_ABSENT.search(w) for w in sentence.words', 'True for w in sentence.words',
+        "tests/test_t430_review4.py",
+        'T430 L4: the sentence must state an absence',
+    ),
+
+    Mutation(
+        "t430-slack-is-one-point-three", "src/pipeline/elements.py",
+        'TEXT_SLACK = 1.3', 'TEXT_SLACK = 1.0',
+        "tests/test_t430_review3.py",
+        'T430 L2: a text a little over its cap is kept whole',
+    ),
+
+    Mutation(
+        "t430-too-long-is-a-problem", "src/pipeline/stages/compose.py",
+        'if (why := too_long(s))', 'if (why := None)',
+        "tests/test_t430_review3.py",
+        'T430 L2: far-over text sends the deck back once',
+    ),
+
+    Mutation(
+        "t430-array-rows", "src/pipeline/component_clean.py",
+        'if required <= len(raw) <= len(spec):', 'if False:',
+        "tests/test_t430_review3.py",
+        'T430 L3: an array of texts in field order is a row',
+    ),
+
+    Mutation(
+        "t430-wrapper-rows", "src/pipeline/component_clean.py",
+        'if isinstance(raw, dict) and len(raw) == 1 and not set(raw)', 'if False and isinstance(raw, dict) and len(raw) == 1 and not set(raw)',
+        "tests/test_t430_review3.py",
+        'T430 L3: a single-key wrapper is unwrapped',
+    ),
+
+    Mutation(
+        "t430-backed-command-backs-the-step", "src/pipeline/integrity.py",
+        'return check == "support" and bool((parent or {}).get("cmd"))', 'return False and bool((parent or {}).get("cmd"))',
+        "tests/test_t430_review5.py",
+        'T430 r3: a step whose command is backed is supported',
+    ),
+
+    Mutation(
+        "t430-synonym-two-factor", "src/pipeline/integrity.py",
+        '_ONE_THING = re.compile(r"\\b(?:(?:two|2|multi) (?:factor|step)|mfa)\\b")', '_ONE_THING = re.compile(r"\\bzzzz\\b")',
+        "tests/test_t430_review5.py",
+        'T430 r3: two-factor and 2FA are one thing',
+    ),
+
+    Mutation(
+        "t430-prose-command-backtick", "src/pipeline/integrity.py",
+        'if "`" in tok:', 'if False:',
+        "tests/test_t430_review5.py",
+        'T430 r3: a backtick starts a command in prose',
+    ),
+
+    Mutation(
+        "t430-paired-item-words-do-not-count", "src/pipeline/integrity.py",
+        'rest = " ".join(w for w in _norm_text(text).split() if w[:STEM] not in own)', 'rest = _norm_text(text)',
+        "tests/test_t430_review5.py",
+        "T430 r3: the item's own words are no support",
+    ),
+
+    Mutation(
+        "t430-paired-next-sentence", "src/pipeline/integrity.py",
+        'if after and _PRONOUN_START.match(after[0].text):', 'if False:',
+        "tests/test_t430_review5.py",
+        'T430 r3: the sentence after that starts It/This/They counts',
+    ),
+
+    Mutation(
+        "t430-label-date-check", "src/pipeline/integrity.py",
+        '"roadmap": (("lanes.*.label", "date"), ', '"roadmap": (',
+        "tests/test_t430_review5.py",
+        'T430 r3: lane labels are checked for dates',
+    ),
+
+    Mutation(
+        "t430-support-row-mythbust-fact", "src/pipeline/integrity.py",
+        '("pairs.*.fact", "support")', '("pairs.*.fact", "figures")',
+        "tests/test_t430_review5.py",
+        "T430 r3: a myth's fact needs the source's words",
+    ),
+
+    Mutation(
+        "t430-support-row-ifthen-if", "src/pipeline/integrity.py",
+        '("rules.*.if", "support"), ', '',
+        "tests/test_t430_review5.py",
+        "T430 r3: an ifthen condition needs the source's words",
+    ),
+
+    Mutation(
+        "t430-support-row-cycle-name", "src/pipeline/integrity.py",
+        '("nodes.*.name", "support"), ', '',
+        "tests/test_t430_review5.py",
+        "T430 r3: a cycle node name needs the source's words",
+    ),
+
+    Mutation(
+        "t430-support-row-timeline-what", "src/pipeline/integrity.py",
+        '("events.*.what", "support")', '("events.*.what", "figures")',
+        "tests/test_t430_review5.py",
+        "T430 r3: a timeline event needs the source's words",
+    ),
+
+    Mutation(
+        "t430-short-line-is-a-fact", "src/pipeline/integrity.py",
+        'heading = line  # a short line is a heading AND a fact ("Accuracy: 41%")\n', 'heading = line\n            continue\n',
+        "tests/test_t430_review5.py",
+        "T430 r3: 'Accuracy: 41%' is a fact",
+    ),
+
+    Mutation(
+        "t430-readout-says-nothing", "src/pipeline/stages/compose.py",
+        '(not draws(slide) or _says_nothing(slide))', '(not draws(slide))',
+        "tests/test_t430_review5.py",
+        'T430 r3: a readout with no value and no word is plain',
+    ),
+
+    Mutation(
+        "t430-denied-verb", "src/pipeline/integrity.py",
+        'or first in facts.denied:', 'or False:',
+        "tests/test_t430_review5.py",
+        "T430 r3: 'do not restart' does not back 'Restart'",
+    ),
+
+    Mutation(
+        "t430-label-only-bullet", "src/pipeline/component_clean.py",
+        '_HEADS = frozenset({"label", "item", "k", "q"})', '_HEADS = frozenset()',
+        "tests/test_t430_review5.py",
+        'T430 r3: a row that kept only its heading says nothing',
+    ),
+
+    Mutation(
+        "t430-backticks-bounded", "src/pipeline/integrity.py",
+        're.findall(r"`{1,3}([^`\\n]{1,300})`{1,3}", material or "")', 're.findall(r"`+([^`\\n]+?)`+", material or "")',
+        "tests/test_t430_review5.py",
+        'T430 r3: 10,000 backticks are cheap',
+    ),
+
+    Mutation(
+        "t430-short-claim-needs-all", "src/pipeline/integrity.py",
+        'total // 2 if total >= SUPPORT_LONG else total // SUPPORT_MISSING', 'total // 2',
+        "tests/test_t430_samples.py",
+        'T430 r3: a short claim needs all its words',
+    ),
+
+    Mutation(
+        "t430-long-claim-may-lack-half", "src/pipeline/integrity.py",
+        'total // 2 if total >= SUPPORT_LONG else total // SUPPORT_MISSING', 'total // SUPPORT_MISSING',
+        "tests/test_t430_samples.py tests/test_t430_review6.py",
+        'T430 r3: paraphrase gets room from four words on',
+    ),
+
+
+    Mutation(
+        "t430-unbacked-droppable", "src/pipeline/integrity.py",
+        'droppable = field in COMPONENT_DROPPABLE or (field == "label" and slide["type"] == "roadmap")', 'droppable = field == "label" and slide["type"] == "roadmap"',
+        "tests/test_component_integrity.py",
+        'T430: an invented command, maximum or direction is removed',
+    ),
+
+    Mutation(
+        "t430-unbacked-needs-rebuild", "src/pipeline/stages/compose.py",
+        'problems += component_problems', 'pass',
+        "tests/stages/test_compose_components.py",
+        'T430: an unbacked component sends the deck back to the model',
+    ),
+
+    Mutation(
+        "t430-before-absence-names-the-item", "src/pipeline/integrity.py",
+        'if _names_item(item, sentence.words) and any(_ABSENT.search(w) for w in sentence.words):', 'if any(_ABSENT.search(w) for w in sentence.words):',
+        "tests/test_t430_review4.py",
+        "T430 L4: 'Not supported' needs the source to say it of that item",
+    ),
+
+    Mutation(
+        "t430-paired-keeps-true-half", "src/pipeline/integrity.py",
+        'if paired and len(_list_at(slide, where))', 'if False and len(_list_at(slide, where))',
+        "tests/test_t430_review4.py tests/test_t430_review6.py",
+        'T430 L4: under the minimum rows only the invented side goes',
+    ),
+
+    Mutation(
+        "t430-lost-command-is-lost", "src/pipeline/integrity.py",
+        'sum(p[0] == part for p in (*items, *fields))', 'sum(p[0] == part for p in items)',
+        "tests/test_t430_review5.py",
+        'T430 r3: a howto that lost only a command is still partial',
+    ),
+
+    Mutation(
+        "t430-lost-part-counts", "src/pipeline/integrity.py",
+        'part = COMPONENT_PARTS.get(slide["type"])', 'part = None',
+        "tests/test_t430_review5.py tests/test_t430_review6.py",
+        'T430 r4: a howto, cycle or stairs that lost a part says so',
+    ),
+
+    Mutation(
+        "t430-level-needs-a-verb", "src/pipeline/integrity.py",
+        'level = last in _LEVEL_BEFORE or last == ":"', 'level = True or last == ":"',
+        "tests/test_t430_review6.py",
+        "T430 r4: '80% drop' is not a level",
+    ),
+
+    Mutation(
+        "t430-level-after-to", "src/pipeline/integrity.py",
+        '(last == "to" and before[-2:-1] and before[-2] in _CHANGE_VERBS)', 'False',
+        "tests/test_t430_review6.py",
+        "T430 r4: 'fell TO 4%' is a level",
+    ),
+
+    Mutation(
+        "t430-level-change-after", "src/pipeline/integrity.py",
+        'if not level or (after and after[0] in _CHANGE_AFTER):', 'if not level:',
+        "tests/test_t430_review6.py",
+        "T430 r4: '80% faster' is not a level",
+    ),
+
+    Mutation(
+        "t430-no-verdict-kept", "src/pipeline/component_clean.py",
+        'if strict and "reading" in own and "better" not in own["reading"]:', 'if False:',
+        "tests/test_t430_review6.py",
+        'T430 r4: a reading with no verdict still draws',
+    ),
+
+    Mutation(
+        "t430-prose-command-tools", "src/pipeline/integrity.py",
+        '(bare in _TOOLS or (bare in _ORDINARY', '(False or (bare in _ORDINARY',
+        "tests/test_t430_review6.py tests/test_t430_review5.py",
+        'T430 r4: a tool anywhere with an argument is a command',
+    ),
+
+    Mutation(
+        "t430-prose-command-ordinary-words", "src/pipeline/integrity.py",
+        '(bare in _ORDINARY and (i == 0 or', '(bare in _ORDINARY and (True or',
+        "tests/test_t430_review6.py",
+        "T430 r4: 'make a list' is prose",
+    ),
+
+    Mutation(
+        "t430-prose-command-ends-where-it-ends", "src/pipeline/integrity.py",
+        'or (rest[0] == " " and (not next_word or next_word in _CLOSERS)))', 'or rest[0] == " ")',
+        "tests/test_t430_review6.py",
+        'T430 r4: a run followed by another argument is the front of a longer command',
+    ),
+
+    Mutation(
+        "t430-prose-command-boundary", "src/pipeline/integrity.py",
+        'if (not before or not re.match(r"[\\w/\\\\.~$@-]", before)) and ends:', 'if True and ends:',
+        "tests/test_t430_review5.py",
+        'T430 r3: a run inside a longer path is no run',
+    ),
+
+    Mutation(
+        "t430-paired-names-the-item", "src/pipeline/integrity.py",
+        'if not _names_item(item, sentence.words):\n            continue', 'if False:\n            continue',
+        "tests/test_t430_review5.py",
+        'T430 r3: support must come from a sentence about the item',
+    ),
+
+    Mutation(
+        "t430-item-main-word", "src/pipeline/integrity.py",
+        'or bool(first and _covered(first, words)[0])', '',
+        "tests/test_t430_review6.py",
+        'T430 r4: an item matches on its main word',
+    ),
+
+    Mutation(
+        "t430-label-falls-back", "src/pipeline/integrity.py",
+        'fixed["lanes"][path[1]]["label"] = fixed["lanes"][path[1]]["key"].capitalize()', 'fixed["lanes"][path[1]]["label"] = "?"',
+        "tests/test_t430_review5.py",
+        'T430 r3: a lane label the source lacks becomes its key',
+    ),
+
+    Mutation(
+        "t430-word-endings", "src/pipeline/integrity.py",
+        'return sum(w[:STEM] in stems or any(', 'return sum(any(',
+        "tests/test_t430_review5.py tests/test_t430_review3.py",
+        'T430 r3: ending-varied words are one word',
+    ),
+
+    Mutation(
+        "t430-word-plural-s", "src/pipeline/integrity.py",
+        'or a + "s" == b or b + "s" == a', '',
+        "tests/test_t430_review6.py",
+        'T430 r4: run/runs are one word',
+    ),
+
+    Mutation(
+        "t430-word-variants", "src/pipeline/integrity.py",
+        's = " ".join(_VARIANTS.get(w, w) for w in s.split())', 'pass',
+        "tests/test_t430_review6.py",
+        'T430 r4: 5th/fifth, fell/falls are one word',
+    ),
+
+    Mutation(
+        "t430-negation-turned-round", "src/pipeline/integrity.py",
+        '!= _negated(_norm_text(best.text))', '== _negated(_norm_text(best.text))',
+        "tests/test_t430_review6.py",
+        "T430 r4: 'not affected' against 'affected' is unbacked",
+    ),
+
+    Mutation(
+        "t430-flow-loop-labels", "src/pipeline/integrity.py",
+        'if slide.get("type") == "flow" and str(slide.get("repeat")).lower() != "true":', 'if False:',
+        "tests/test_t430_review6.py",
+        'T430 r4: only a loop has its labels checked',
+    ),
+
+    Mutation(
+        "t430-headline-recount", "src/pipeline/integrity.py",
+        'len(slide[field]), len(fixed[field]))', 'len(slide[field]), len(slide[field]))',
+        "tests/test_t430_review6.py",
+        "T430 r4: '4 tools' never heads 3 items",
+    ),
+
+    Mutation(
+        "t430-tip-done-note-commands", "src/pipeline/integrity.py",
+        '("tip", "figures"), ("tip", "prose_command"), ', '("tip", "figures"), ',
+        "tests/test_t430_review6.py",
+        'T430 r4: a command in a tip is checked',
+    ),
 ]
 
 
