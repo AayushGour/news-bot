@@ -345,7 +345,49 @@ async def test_an_item_the_composer_left_out_is_asked_for_by_name(fake_llm, sett
     out = await compose(_list_item(10), fake_llm, settings)
     asked = fake_llm.calls[1].user.split("REVISION REQUESTED")[-1]
     assert "tool8" in asked and "tool9" in asked and "tool7" not in asked
+    assert "say 8" not in asked and "count 10" in asked  # one instruction, not two opposite ones
     assert sum(s["type"] == "repo" for s in out["slides"]) == 10
+
+
+INTRO = {"type": "point", "headline": "Why these", "bullets": ["a", "b"]}
+TAKEAWAY = {"type": "takeaway", "headline": "Start here", "sub": "s"}
+
+
+async def test_an_intro_slide_does_not_hide_a_missing_item(fake_llm, settings):
+    fake_llm.queue(_deck(9, hook="10 tools", caption="10 tools.", extra=[INTRO]))
+    fake_llm.queue(_deck(10, hook="10 tools", caption="10 tools."))
+    out = await compose(_list_item(10), fake_llm, settings)
+    assert "tool9" in fake_llm.calls[1].user.split("REVISION REQUESTED")[-1]
+    assert sum(s["type"] == "repo" for s in out["slides"]) == 10
+
+
+async def test_a_full_list_loses_its_intro_not_its_last_item(fake_llm, settings):
+    deck = _deck(MAX_LIST_ITEMS, hook="15 tools", caption="15 tools.", extra=[TAKEAWAY])
+    deck["slides"].insert(1, INTRO)
+    fake_llm.queue(deck)
+    out = await compose(_list_item(MAX_LIST_ITEMS), fake_llm, settings)
+    assert [s["name"] for s in out["slides"] if s["type"] == "repo"] == [f"tool{i}" for i in range(MAX_LIST_ITEMS)]
+    assert len(out["slides"]) == MAX_SLIDES and len(fake_llm.calls) == 1
+
+
+async def test_a_short_list_keeps_its_intro_and_takeaway(fake_llm, settings):
+    deck = _deck(10, hook="10 tools", caption="10 tools.", extra=[INTRO, TAKEAWAY])
+    fake_llm.queue(deck)
+    out = await compose(_list_item(10), fake_llm, settings)
+    assert {"Why these", "Start here"} <= {s["headline"] for s in out["slides"]}
+
+
+@pytest.mark.parametrize("n", [9, 10])
+async def test_renamed_cards_are_not_asked_for_again(fake_llm, settings, n):
+    deck = _deck(n, hook=f"{n} tools", caption=f"{n} tools.")
+    for s in deck["slides"]:
+        if s["type"] == "repo":
+            s["headline"] = s["name"] = s["name"].upper() + " AI"
+            s.pop("url", None)
+    fake_llm.queue_each([deck] * 2)
+    await compose(_list_item(10), fake_llm, settings)
+    asked = "".join(c.user.split("REVISION REQUESTED")[-1] for c in fake_llm.calls[1:])
+    assert "tool0" not in asked and ("tool9" in asked) == (n == 9)
 
 
 async def test_an_item_the_operator_removed_is_not_asked_for_again(fake_llm, settings):

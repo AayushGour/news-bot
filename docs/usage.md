@@ -452,7 +452,7 @@ dashboard`. `config/` and `templates/` are mounted, so edits there need only
 
 | Limit | Value | Imposed by |
 |---|---|---|
-| slides per carousel | 10 | Instagram |
+| slides per carousel | 20 (a list holds 15 items) | Instagram |
 | hashtags | 5, letters, digits and `_` only | project convention; Instagram ends a tag at any other character |
 | posts / 24h | 50 | Instagram (carousel) |
 | Telegram message | 4096 chars | Telegram |

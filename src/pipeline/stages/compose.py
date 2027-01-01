@@ -54,7 +54,7 @@ from ..rich_text import (
 )
 from ..coverage import OFF_STORY_KEY, missing_topics, post_text, story_of, unaddressed
 from ..integrity import (
-    HEADLINE_COUNT_RE, back_components, check_deck, headline_counts, internal_mentions,
+    HEADLINE_COUNT_RE, _norm_text, back_components, check_deck, headline_counts, internal_mentions,
     material_text, quoted, source_mentions,
 )
 from ..errors import Retryable, Retryforever
@@ -1125,8 +1125,8 @@ async def compose(item: Item, llm, settings=None) -> dict:
     if item.intent in ("video", "list"):
         def faults(slides: list[dict], doc: dict) -> list[str]:
             if item.intent == "list":
-                return [*_cover_count_faults(slides, _source_total(item), len(deck_notes(item))),
-                        *([] if item.slides else _missing_items(slides, deck_notes(item)))]
+                missing = [] if item.slides else _missing_items(slides, deck_notes(item))
+                return missing or _cover_count_faults(slides, _source_total(item), len(deck_notes(item)))
             # A regenerated deck may lack a topic or an item because the operator asked for that.
             lost = [] if item.slides else missing_topics(topics, _all_text(slides, {}))
             return [
@@ -1216,7 +1216,7 @@ async def compose(item: Item, llm, settings=None) -> dict:
         # The index is built from the notes, never the model's: its links can be invented
         # and its title can state a count. A sources slide beside it would cost an item.
         slides = [s for s in slides if s.get("type") not in ("links", "sources")]
-        slides = ensure_links_slide(slides, deck_notes(item))
+        slides = ensure_links_slide(_make_room(slides, deck_notes(item)), deck_notes(item))
         for slide in slides:
             if slide.get("type") == "hook" and slide.get("sub"):
                 slide["sub"] = _without_link_promise(slide["sub"])
@@ -2714,14 +2714,33 @@ def _cover_count_faults(slides: list[dict], total: int, found: int) -> list[str]
             f"say {shown}{f' of the {total}' if total > shown else ''} in the hook and the caption"]
 
 
+def _card_note(slide: dict, notes: list[dict]) -> dict | None:
+    """The list item a slide shows: ``_note_for``, else the one its name or headline names."""
+    if (note := _note_for(slide, notes)) is not None:
+        return note
+    title = f" {_norm_text(str(slide.get('name') or ''))} {_norm_text(str(slide.get('headline') or ''))} "
+    named = [n for n in notes if (name := _norm_text(str(n.get("name") or ""))) and f" {name} " in title]
+    return max(named, key=lambda n: len(n["name"]), default=None)
+
+
 def _missing_items(slides: list[dict], notes: list[dict]) -> list[str]:
-    """List items the composer left out: a list that promises them all shows them all."""
-    cards = list_items(slides)
-    if len(cards) >= len(notes):
-        return []
-    shown = [_note_for(s, notes) for s in cards]
-    return [f"  - this item has no slide; add one \"repo\" slide for it: {quoted(n.get('name'))}"
-            for n in notes if n.get("name") and not any(n is s for s in shown)]
+    """List items the composer left out, and the count once they are in: a list shows them all."""
+    cards = [(s, _card_note(s, notes)) for s in list_items(slides)]
+    missing = [n for n in notes if n.get("name") and not any(n is shown for _, shown in cards)]
+    if len(missing) <= sum(shown is None and s.get("type") == "repo" for s, shown in cards):
+        return []  # as many cards under a name we do not know: renamed, not left out
+    return [*(f"  - this item has no slide; add one \"repo\" slide for it: {quoted(n['name'])}" for n in missing),
+            f"  - with them the deck holds {len(notes)} items: the hook and the caption count {len(notes)}"]
+
+
+def _make_room(slides: list[dict], notes: list[dict]) -> list[dict]:
+    """A list deck too long for its links and follow slides loses an intro or a takeaway, not an item."""
+    links = len(_distinct([str(n.get("url") or "").strip() for n in notes]))
+    over = len([s for s in slides if s.get("type") not in CLOSING_TYPES]) - (
+        MAX_SLIDES - 1 - max(1, -(-links // MAX_LINKS)))
+    extras = [s for s in slides if s.get("type") not in ("hook", *CLOSING_TYPES) and _card_note(s, notes) is None]
+    drop = extras[-over:] if over > 0 else []
+    return [s for s in slides if not any(s is d for d in drop)]
 
 
 def _credit_unseen_page(item: Item, slides: list[dict], credit: str) -> str:

@@ -348,7 +348,7 @@ search snippet, as an unreachable one always has.
 `compose` emits slide JSON against a schema of 17 slide types (`hook`, `point`,
 `repo`, `facts`, `kpi`, `chart`, `notes`, `flow`, `compare`, `matrix`, `lists`,
 `quote`, `photo`, `links`, `takeaway`, `sources`, `follow`;
-`src/pipeline/deck_shape.py`), 3 to 10 slides. Four are tables, one per shape of
+`src/pipeline/deck_shape.py`), 3 to 20 slides. Four are tables, one per shape of
 material: `facts` (label -> value about one thing), `compare` (A vs B, each row one
 point per side), `matrix` (2-3 subjects across shared criteria: `columns` + `rows`,
 each row as wide as `columns`) and `lists` (two independent bullet columns,

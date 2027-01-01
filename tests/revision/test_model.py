@@ -838,7 +838,7 @@ def test_type_word_keys_are_real_slide_types():
     ("slides 2 to 4", {2, 3, 4}), ("slides 2 through 4", {2, 3, 4}), ("slide 2 to slide 4", {2, 3, 4}),
     ("slides 2-4", {2, 3, 4}), ("slide 2, 3 and 5", {2, 3, 5}), ("slide 2 or 3", {2, 3}),
     ("slide two and three", {2, 3}), ("slides two to four", {2, 3, 4}), ("slide ten", {10}),
-    ("slide one", {1}), ("slide twelve", set()), ("slide onerous", set()),
+    ("slide one", {1}), ("slide twelve", {12}), ("slide onerous", set()),
     ("the #3 slide", {3}), ("slide #3", {3}),
 ])
 def test_number_lists_and_ranges(note, expected):
