@@ -921,3 +921,19 @@ async def test_a_card_whose_name_is_off_keeps_a_link_from_the_list_only(fake_llm
     urls = [s.get("url") for s in out["slides"] if s["type"] == "repo"]
     assert urls == [None, page, page, page]
     assert not any(s.get("stars") for s in out["slides"])
+
+
+@pytest.mark.parametrize("sub, want", [
+    ("What failed in the boom, and why. All 7 links are on the last slide.",
+     "What failed in the boom, and why."),
+    ("Links on the final slide. Seven tools for writers.", "Seven tools for writers."),
+    ("Seven tools for writers, no links needed. Free!", "Seven tools for writers, no links needed. Free!"),
+    ("A tool that links each slide to its source", "A tool that links each slide to its source"),
+    ("Links on the last slide.", "Links on the last slide."),       # never an empty cover
+])
+async def test_a_cover_does_not_promise_which_slide_holds_the_links(fake_llm, settings, sub, want):
+    deck = _deck(5, hook="5 tools")
+    deck["slides"][0]["sub"] = sub
+    fake_llm.queue(deck)
+    out = await compose(_list_item(5), fake_llm, settings)
+    assert out["slides"][0]["sub"] == want

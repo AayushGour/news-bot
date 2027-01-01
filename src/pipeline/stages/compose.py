@@ -1055,6 +1055,9 @@ async def compose(item: Item, llm, settings=None) -> dict:
         # and its title can state a count. A sources slide beside it would cost an item.
         slides = [s for s in slides if s.get("type") not in ("links", "sources")]
         slides = ensure_links_slide(slides, deck_notes(item))
+        for slide in slides:
+            if slide.get("type") == "hook" and slide.get("sub"):
+                slide["sub"] = _without_link_promise(slide["sub"])
     # Size is judged on what the composer actually produced. Checking after the
     # closing slides were added would let two generated slides pad a deck with
     # one real slide up to the minimum and ship it.
@@ -2330,6 +2333,16 @@ def ensure_links_slide(slides: list[dict], notes: list[dict]) -> list[dict]:
     if len(body) + len(tail) >= MAX_SLIDES:
         body = body[: MAX_SLIDES - len(tail) - 1]
     return body + [index] + tail
+
+
+#: A sentence that says which slide holds the links.
+_LINK_PROMISE = re.compile(r"[^.!?]*\blinks?\b[^.!?]*\bslide\b[^.!?]*(?:[.!?]+|$)", re.I)
+
+
+def _without_link_promise(sub: str) -> str:
+    """The cover line without "Links on the last slide.": that slide is never the last, and a
+    list read from one article has none (items 1987, 2040)."""
+    return " ".join(_LINK_PROMISE.sub(" ", sub).split()) or sub
 
 
 def list_items(slides: list[dict]) -> list[dict]:
