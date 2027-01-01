@@ -1,5 +1,6 @@
 """Asking the operator, and routing their answer back."""
 
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 from pipeline.conversation import ask, handle_answer
@@ -418,3 +419,51 @@ async def test_carried_work_is_persisted_when_parking(db, settings):
     item = await db.get_item(i)
     assert item.clauses == ["one ask", "another"]
     assert item.research, "answering resumes from work already paid for"
+
+
+async def _age(db, hours, *ids):
+    """Make the questions look ``hours`` old."""
+    then = (datetime.now(timezone.utc) - timedelta(hours=hours)).isoformat()
+    for i in ids:
+        await db._conn.execute("UPDATE items SET status_updated_at = ? WHERE id = ?", (then, i))
+    await db._conn.commit()
+
+
+async def test_plain_text_starts_a_new_post_when_nothing_was_asked_lately(db, settings):
+    """2027-01-01: 32 old questions were waiting and every new request was refused."""
+    bot = FakeBot()
+    first, second = await _two_waiting(db, bot, settings)
+    await _age(db, 25, first, second)
+    sent = len(bot.sent)
+
+    assert await handle_answer(_message("What comes next in 2027?"), db, settings, bot) is None
+    assert len(bot.sent) == sent, "no question back: intake takes it from here"
+    await _age(db, 23, second)
+    assert await handle_answer(_message("What comes next in 2027?"), db, settings, bot) == "ambiguous"
+
+
+async def test_one_old_question_does_not_swallow_a_new_request(db, settings):
+    bot = FakeBot()
+    i, item = await _waiting(db)
+    await ask(db, bot, settings, item, "Which?", Status.TRIAGED)
+    await _age(db, 25, i)
+    assert await handle_answer(_message("What comes next in 2027?"), db, settings, bot) is None
+    assert (await db.get_item(i)).status == Status.NEEDS_INPUT
+
+
+async def test_an_old_question_is_still_answered_by_reply_number_or_command(db, settings):
+    bot = FakeBot()
+    first, second = await _two_waiting(db, bot, settings)
+    await _age(db, 500, first, second)
+    asked = (await db.get_item(first)).question_msg_id
+    assert await handle_answer(_message("weekly", reply_to=asked), db, settings, bot) == "answered"
+    assert await handle_answer(_message(f"{second}: monthly"), db, settings, bot) == "answered"
+    assert (await db.get_item(second)).answer == "monthly"
+
+
+async def test_drop_still_reaches_the_only_old_question(db, settings):
+    bot = FakeBot()
+    i, item = await _waiting(db)
+    await ask(db, bot, settings, item, "Which?", Status.TRIAGED)
+    await _age(db, 500, i)
+    assert await handle_answer(_message("/drop"), db, settings, bot) == "dropped"
