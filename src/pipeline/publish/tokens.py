@@ -7,8 +7,10 @@ refresh runs on a schedule and, crucially, **tells the operator when it fails**.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
+import os
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -39,21 +41,38 @@ class TokenStore:
 
     def load(self) -> dict:
         try:
-            return json.loads(self.path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
+            data = json.loads(self.path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
             return {}
+        return data if isinstance(data, dict) else {}
 
     def save(self, token: str, expires_in: int | None = None) -> None:
+        self._write({**self.load(), "token": token, "expires_in": expires_in,
+                     "refreshed_at": datetime.now(timezone.utc).isoformat()})
+
+    def _write(self, data: dict) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        self.path.write_text(json.dumps({
-            "token": token,
-            "refreshed_at": datetime.now(timezone.utc).isoformat(),
-            "expires_in": expires_in,
-        }), encoding="utf-8")
-        try:
-            self.path.chmod(0o600)
-        except OSError:  # pragma: no cover - filesystem dependent
-            pass
+        new = self.path.with_suffix(".tmp")  # replaced whole: a crash never leaves half a token
+        new.unlink(missing_ok=True)
+        with open(new, "w", encoding="utf-8", opener=lambda p, flags: os.open(p, flags, 0o600)) as f:
+            f.write(json.dumps(data))
+        new.replace(self.path)
+
+    def adopt(self, env_token: str) -> None:
+        """At startup: a token the operator has put in the environment since replaces the stored one.
+        Only a fingerprint of the environment's token is kept to tell."""
+        if not env_token:
+            return
+        data = self.load()
+        seed = hashlib.sha256(env_token.encode()).hexdigest()[:16]
+        known = data.get("env")
+        # A store from before fingerprints: without an expiry its token was never refreshed, only
+        # copied from the environment, so the environment's is the same or newer.
+        replaced = known != seed if known else not data.get("expires_in")
+        if data.get("token") not in (None, env_token) and replaced:
+            log.info("a new instagram token was configured; using it")
+            self.save(env_token)
+        self._write({**self.load(), "env": seed})
 
     def current_token(self, fallback: str) -> str:
         return self.load().get("token") or fallback
@@ -67,6 +86,10 @@ class TokenStore:
         except ValueError:
             return None
         return (datetime.now(timezone.utc) - refreshed).total_seconds() / 86400
+
+
+def token_store(settings: Any) -> TokenStore:
+    return TokenStore(Path(settings.db_path).parent / "ig_token.json")
 
 
 async def refresh_token_if_due(

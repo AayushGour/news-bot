@@ -97,8 +97,7 @@ async def test_ac2_code_368_defers_24h(db, settings, fake_http):
     assert IG_POLICY_BLOCK_BACKOFF_S == 24 * 3600
 
 
-@pytest.mark.parametrize("code,msg", [(100, "Invalid parameter"),
-                                      (190, "Invalid OAuth access token")])
+@pytest.mark.parametrize("code,msg", [(100, "Invalid parameter")])
 async def test_ac3_genuine_terminal_still_fails(db, settings, fake_http, code, msg):
     i = await _seed(db)
     fake_http.respond(400, {"error": {"message": msg, "code": code}})

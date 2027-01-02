@@ -15,6 +15,7 @@ import logging
 import re
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 from ..db import Database
@@ -646,6 +647,7 @@ async def _request_regen(
 
 
 PHOTO = "photo"
+ALBUM = "album"
 
 
 async def handle_photo_reply(
@@ -792,11 +794,13 @@ def register_approval(
     listener: Callable[[], Any] | None = None, llm: Any = None,
 ) -> tuple:
     """Attach approval handlers. Returns them so tests can call them directly."""
+    from ..intake.albums import AlbumBuffer
     from ..intake.bot_intake import (
         ADD_CHANNEL, CHANNELS, NEW_TEMPLATE, TEMPLATES, command_word, dm_downloader, handle_dm,
     )
 
     chat = ThemeChat(bot, settings, pending, llm)
+    albums = AlbumBuffer()
 
     @operator_only(settings)
     async def on_callback(callback: Any) -> str | None:
@@ -854,6 +858,12 @@ def register_approval(
         if (done := await chat.photo(message, dm_downloader(bot))):
             return done
 
+        # An album is one message per picture: the first waits for the rest and speaks for them.
+        album = await albums.collect(getattr(message, "media_group_id", None), message)
+        if album is None:
+            return ALBUM
+        message = next((m for m in album if getattr(m, "caption", None)), message)
+
         # A reply the operator owes us takes precedence over new intake,
         # otherwise a caption edit would be ingested as a fresh item.
         if chat.waiting():
@@ -876,8 +886,16 @@ def register_approval(
         async def reply(text: str) -> None:
             await message.answer(text)
 
-        return await handle_dm(message, db, settings, download=dm_downloader(bot),
-                               reply=reply)
+        async def download(_message: Any, target: Path) -> list[str]:
+            one, paths = dm_downloader(bot), []
+            for m in album:
+                try:
+                    paths += await one(m, target)
+                except Exception as exc:  # the other pictures still count
+                    log.warning("DM media download failed: %s", exc)
+            return paths
+
+        return await handle_dm(message, db, settings, download=download, reply=reply)
 
     if dispatcher is not None:
         dispatcher.callback_query.register(on_callback)
