@@ -12,7 +12,7 @@ from pipeline.config import (
     IG_RATE_LIMIT_BACKOFF_S,
 )
 from pipeline.faults import ig_alerts
-from pipeline.errors import Retryable, Retryforever, Terminal
+from pipeline.errors import ConfigFault, Retryable, Retryforever, Terminal
 from pipeline.publish import instagram
 from pipeline.publish.instagram import publish_carousel
 from pipeline.models import Status
@@ -79,11 +79,11 @@ async def test_plain_invalid_param_stays_terminal(db, settings, fake_http):
         await _publish(db, i, fake_http, settings)
 
 
-async def test_bad_token_stays_terminal(db, settings, fake_http):
+async def test_a_bad_token_is_not_the_posts_fault(db, settings, fake_http):
     i = await _seed_approved(db)
     fake_http.respond(400, {"error": {"message": "Invalid OAuth access token",
                                       "code": 190}})
-    with pytest.raises(Terminal):
+    with pytest.raises(ConfigFault):
         await _publish(db, i, fake_http, settings)
 
 

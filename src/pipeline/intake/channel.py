@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from ..db import Database
+from .albums import AlbumBuffer
 
 log = logging.getLogger(__name__)
 
@@ -116,21 +117,27 @@ class ChannelListener:
         self.client = client
         self.settings = settings
         self.watched: set[int] = set()
+        self.albums = AlbumBuffer()
 
-    async def ingest(self, message: Any) -> int | None:
-        if not is_usable(message):
+    async def ingest(self, *messages: Any) -> int | None:
+        """One post: a message, or all the messages of an album."""
+        messages = sorted((m for m in messages if is_usable(m)), key=lambda m: getattr(m, "id", 0) or 0)
+        if not messages:
             return None
 
-        fields = message_fields(message)
-        if ADVERT_OPENING.match(plain(getattr(message, "text", None) or "")):
+        parts = [message_fields(m) for m in messages]
+        # The last id: backfill goes on after the highest one stored, so after the whole album.
+        fields = {**parts[-1], "raw_text": "\n\n".join(p["raw_text"] for p in parts if p["raw_text"])}
+        if any(ADVERT_OPENING.match(plain(getattr(m, "text", None) or "")) for m in messages):
             log.info("skipped advert from %s, message %s",
                      fields["source_chat_id"], fields["source_msg_id"])
             return None
-        if not fields["raw_text"] and getattr(message, "media", None) is None:
+        with_media = [m for m in messages if getattr(m, "media", None) is not None]
+        if not fields["raw_text"] and not with_media:
             return None  # nothing was left but the sponsor line
         media_paths: list[str] = []
 
-        if getattr(message, "media", None) is not None:
+        for message in with_media:
             target = Path(self.settings.media_dir) / "channel"
             target.mkdir(parents=True, exist_ok=True)
             try:
@@ -144,7 +151,7 @@ class ChannelListener:
             except Exception as exc:
                 # Media is a bonus; the text carries the story.
                 log.warning("media download failed for %s: %s",
-                            fields["source_msg_id"], exc)
+                            getattr(message, "id", None), exc)
 
         item_id = await self.db.insert_item(
             source="channel", raw_media_paths=media_paths, **fields
@@ -226,10 +233,14 @@ class ChannelListener:
 
             # get_messages returns newest first; ingest oldest first so ids
             # ascend the way live delivery would have produced them.
+            posts: dict[Any, list] = {}
             for message in reversed(list(messages or [])):
                 if last_seen and (getattr(message, "id", 0) or 0) <= last_seen:
                     continue
-                if await self.ingest(message) is not None:
+                album = getattr(message, "grouped_id", None)
+                posts.setdefault(("album", album) if album else id(message), []).append(message)
+            for post in posts.values():
+                if await self.ingest(*post) is not None:
                     total += 1
 
         if total:
@@ -246,6 +257,9 @@ class ChannelListener:
             if event.chat_id not in self.watched:
                 return
             try:
-                await self.ingest(event.message)
+                album = getattr(event.message, "grouped_id", None)
+                post = await self.albums.collect(album and (event.chat_id, album), event.message)
+                if post:
+                    await self.ingest(*post)
             except Exception:
                 log.exception("failed to ingest channel message")

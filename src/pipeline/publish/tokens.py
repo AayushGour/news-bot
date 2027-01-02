@@ -7,6 +7,7 @@ refresh runs on a schedule and, crucially, **tells the operator when it fails**.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 from datetime import datetime, timezone
@@ -44,16 +45,30 @@ class TokenStore:
             return {}
 
     def save(self, token: str, expires_in: int | None = None) -> None:
+        self._write({**self.load(), "token": token, "expires_in": expires_in,
+                     "refreshed_at": datetime.now(timezone.utc).isoformat()})
+
+    def _write(self, data: dict) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        self.path.write_text(json.dumps({
-            "token": token,
-            "refreshed_at": datetime.now(timezone.utc).isoformat(),
-            "expires_in": expires_in,
-        }), encoding="utf-8")
+        new = self.path.with_suffix(".tmp")  # replaced whole: a crash never leaves half a token
+        new.write_text(json.dumps(data), encoding="utf-8")
         try:
-            self.path.chmod(0o600)
+            new.chmod(0o600)
         except OSError:  # pragma: no cover - filesystem dependent
             pass
+        new.replace(self.path)
+
+    def adopt(self, env_token: str) -> None:
+        """At startup: a token the operator has put in the environment since replaces the stored one.
+        Only a fingerprint of the environment's token is kept to tell."""
+        data = self.load()
+        if not env_token or not data.get("token"):
+            return
+        seed = hashlib.sha256(env_token.encode()).hexdigest()[:16]
+        if data.get("env", seed) != seed:
+            log.info("a new instagram token was configured; using it")
+            self.save(env_token)
+        self._write({**self.load(), "env": seed})
 
     def current_token(self, fallback: str) -> str:
         return self.load().get("token") or fallback
@@ -67,6 +82,10 @@ class TokenStore:
         except ValueError:
             return None
         return (datetime.now(timezone.utc) - refreshed).total_seconds() / 86400
+
+
+def token_store(settings: Any) -> TokenStore:
+    return TokenStore(Path(settings.db_path).parent / "ig_token.json")
 
 
 async def refresh_token_if_due(

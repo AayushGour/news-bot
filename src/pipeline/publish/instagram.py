@@ -33,7 +33,7 @@ from ..config import (
 )
 from ..db import Database, now_iso
 from ..deck_shape import MAX_SLIDES
-from ..errors import PlatformThrottled, Retryable, Retryforever, Terminal
+from ..errors import ConfigFault, PlatformThrottled, Retryable, Retryforever, Terminal
 from ..faults import ig_alerts
 from ..models import Item
 from .media_host import current_urls
@@ -47,6 +47,8 @@ GRAPH = "https://graph.instagram.com/v23.0"
 #: exclusively, so it takes the lower number — exceeding the real cap fails at
 #: publish time with an opaque error, and posting fewer costs nothing.
 DAILY_POST_LIMIT = 50
+#: How often a post waiting for that limit looks again.
+DAILY_LIMIT_RETRY_S = 1800
 
 
 async def _record_publication(db: Database, item: Item, post_id: str) -> None:
@@ -68,12 +70,18 @@ async def _record_publication(db: Database, item: Item, post_id: str) -> None:
 
 #: Graph/IG throttle codes (Meta Graph API error reference): 4 app limit, 9 and
 #: 80002 Instagram business-use-case limit, 17 user limit, 32 page limit, 613
-#: custom limit. Subcode 2207042 is
-#: the daily content-publishing cap. 190 (bad token) is deliberately absent.
+#: custom limit. Subcode 2207042 is the daily content-publishing cap.
 _THROTTLE_CODES = frozenset({4, 9, 17, 32, 80002, 613})
 #: Abuse/disallowed-action block: lasts days, so it gets its own long backoff.
 _POLICY_BLOCK_CODES = frozenset({368})
 _THROTTLE_ALERT_KEY = "ig-throttle"
+_DAILY_LIMIT_ALERT_KEY = "ig-daily-limit"
+_TOKEN_ALERT_KEY = "ig-token"
+#: The access token is expired or revoked: every post waits for a new one.
+_TOKEN_CODES = frozenset({190})
+TOKEN_RETRY_S = 3600
+#: Before uploading a post's slides again, after Instagram dropped the first uploads.
+REUPLOAD_RETRY_S = 5
 _THROTTLE_SUBCODES = frozenset({2207042})
 #: Fallback when only the message survives (item 520 logged just the text).
 _THROTTLE_PHRASES = ("too many actions", "request limit", "rate limit")
@@ -84,6 +92,10 @@ _publish_lock = asyncio.Lock()
 #: Monotonic time of this process's last publish; covers the window between
 #: media_publish returning and the worker writing published_at to the DB.
 _last_publish_mono: float | None = None
+
+
+class _UploadsExpired(Exception):
+    """Uploads from an earlier attempt are gone: made again, never failed."""
 
 
 async def _pacing_remaining_s(db: Database) -> float:
@@ -120,9 +132,12 @@ async def publish_carousel(
         raise Terminal(f"carousel has {len(urls)} slides; Instagram allows {MAX_SLIDES}")
 
     if await db.published_since(24) >= DAILY_POST_LIMIT:
-        raise Terminal(
-            f"Instagram's {DAILY_POST_LIMIT} posts/24h limit reached; try later"
-        )
+        await ig_alerts.notify_once(
+            _DAILY_LIMIT_ALERT_KEY,
+            f"Instagram's limit of {DAILY_POST_LIMIT} posts in 24 hours is reached. "
+            f"Approved posts wait and go out as it frees up.")
+        raise Retryforever(f"Instagram's {DAILY_POST_LIMIT} posts/24h limit reached; waiting",
+                           retry_after_s=DAILY_LIMIT_RETRY_S)
 
     if settings.dry_run:
         fake = f"DRYRUN-{item.id}"
@@ -164,8 +179,25 @@ async def publish_carousel(
 
         try:
             child_ids = await _ensure_children(item, urls, http, db, settings)
-            carousel_id = await _ensure_carousel(item, child_ids, http, db, settings)
+            try:
+                carousel_id = await _ensure_carousel(item, child_ids, http, db, settings)
+            except (Terminal, _MediaNotReady) as exc:
+                if not item.ig_child_ids:  # made just now, so not expired: a real refusal
+                    raise
+                raise _UploadsExpired(str(exc)) from exc
             post_id = await _publish(item, carousel_id, http, db, settings)
+        except _UploadsExpired as exc:
+            # Instagram drops unpublished uploads after 24 hours, and a block can outlast that.
+            await db.update_fields(item.id, {"ig_child_ids": [], "ig_carousel_id": None})
+            raise Retryforever(f"earlier uploads are no longer usable ({exc}); uploading again",
+                               retry_after_s=REUPLOAD_RETRY_S) from exc
+        except ConfigFault:
+            await ig_alerts.notify_once(
+                _TOKEN_ALERT_KEY,
+                "Instagram no longer accepts the access token, so nothing can be posted. "
+                "Approved posts wait. Generate a new long-lived token, update IG_ACCESS_TOKEN "
+                "and restart.")
+            raise
         except PlatformThrottled as exc:
             # Fixed text only: no exception detail reaches the operator chat.
             await ig_alerts.notify_once(
@@ -173,7 +205,8 @@ async def publish_carousel(
                 f"Instagram rate-limited (item {item.id}), retrying in "
                 f"{exc.retry_after_s / 3600:g}h")
             raise
-        ig_alerts.reset(_THROTTLE_ALERT_KEY)
+        for key in (_THROTTLE_ALERT_KEY, _DAILY_LIMIT_ALERT_KEY, _TOKEN_ALERT_KEY):
+            ig_alerts.reset(key)
         _last_publish_mono = time.monotonic()
     await _purge_published_media(item.id, settings)
     return post_id
@@ -334,7 +367,7 @@ async def _await_container(
             raise Terminal(f"container {carousel_id} failed: "
                            f"{body.get('status') or 'no detail'}")
         if state == "EXPIRED":
-            raise Terminal(f"container {carousel_id} expired unpublished")
+            raise _UploadsExpired(f"container {carousel_id} expired unpublished")
 
         await asyncio.sleep(CONTAINER_POLL_S)
 
@@ -510,7 +543,7 @@ async def _post(http: Any, url: str, data: dict) -> dict:
                 f"returns when it cannot fetch the image URL at all; check "
                 f"that the media host is publicly reachable"
             )
-        # Other 4xx will not succeed on retry — bad token, bad request.
+        # Other 4xx will not succeed on retry.
         raise Terminal(f"instagram {status}: {detail}")
 
     body = response.json()
@@ -552,7 +585,9 @@ def _throttle_backoff_s(response: Any, status: int, detail: str) -> int | None:
 
 
 def _raise_if_throttled(response: Any, status: int, detail: str) -> None:
-    """Throttling is the account's state, not the item's: defer, spend nothing."""
+    """Throttling and a dead token are the account's state, not the item's: defer, spend nothing."""
+    if _int_or_none(_error_fields(response).get("code")) in _TOKEN_CODES:
+        raise ConfigFault(f"instagram {status}: {detail}", retry_after_s=TOKEN_RETRY_S)
     backoff = _throttle_backoff_s(response, status, detail)
     if backoff is not None:
         raise PlatformThrottled(

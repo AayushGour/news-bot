@@ -14,7 +14,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 import pipeline.publish.instagram as ig
-from pipeline.errors import PlatformThrottled, Terminal
+from pipeline.errors import ConfigFault, PlatformThrottled, Terminal
 from pipeline.models import Status
 from pipeline.publish.instagram import publish_carousel
 from pipeline.worker import Worker
@@ -220,20 +220,20 @@ async def test_ac5_throttle_via_worker_spends_no_attempt(db, live):
     assert item.next_attempt_at is not None
 
 
-async def test_ac5_bad_token_is_terminal(db, live):
+async def test_ac5_bad_token_waits_for_a_new_one(db, live):
     i = await _seed(db)
     http = GraphFake(publish=[(400, {"error": {"message": "Invalid OAuth access token.",
                                                "code": 190}})])
-    with pytest.raises(Terminal):
+    with pytest.raises(ConfigFault):
         await publish_carousel(await db.get_item(i), http, db, live)
     assert http.count("publish") == 1
 
 
-async def test_ac5_bad_token_via_worker_fails_item(db, live):
+async def test_ac5_bad_token_via_worker_keeps_the_item(db, live):
     i = await _seed(db)
     http = GraphFake(publish=[(400, {"error": {"message": "bad token", "code": 190}})])
     _, item = await _tick(db, _worker(db, http, live), i)
-    assert item.status == Status.FAILED
+    assert item.status == Status.PUBLISHING and item.attempts == 0
     assert http.count("publish") == 1
 
 

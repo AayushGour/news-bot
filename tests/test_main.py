@@ -370,3 +370,45 @@ async def test_preview_network_error_defers_without_spending_an_attempt(monkeypa
     monkeypatch.setattr(bot_module, "send_preview", drop)
     with pytest.raises(Retryforever):
         await send_preview_stage(SimpleNamespace(id=1), None, None)
+
+
+async def test_publishing_uses_the_refreshed_token(db, settings, monkeypatch):
+    import pipeline.__main__ as main
+    from pipeline.publish.tokens import token_store
+
+    used = []
+
+    async def publish(item, http, db, settings, **kw):
+        used.append(settings.ig_access_token)
+        return "P"
+
+    monkeypatch.setattr(main, "publish_carousel", publish)
+    stage, _ = _registry_for(db, settings)[Status.PUBLISHING]
+    await stage(object())
+    token_store(settings).save("refreshed")
+    await stage(object())
+    assert used == [settings.ig_access_token, "refreshed"]
+
+
+def _registry_for(db, settings):
+    from pipeline.__main__ import build_stage_registry
+    return build_stage_registry(db=db, llm=object(), http=object(), settings=settings, bot=object())
+
+
+async def test_the_approval_bot_keeps_trying_until_telegram_answers(monkeypatch):
+    import asyncio
+
+    import pipeline.__main__ as main
+
+    monkeypatch.setattr(main, "LISTENER_RETRY_S", 0.01)
+    stop, tries = asyncio.Event(), []
+
+    class Dispatcher:
+        async def start_polling(self, bot, **kw):
+            tries.append(kw)
+            if len(tries) < 3:
+                raise ConnectionError("no network")
+            stop.set()
+
+    await asyncio.wait_for(main.supervise_polling(Dispatcher(), object(), stop), 2)
+    assert len(tries) == 3 and tries[0]["close_bot_session"] is False

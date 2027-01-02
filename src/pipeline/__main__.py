@@ -10,6 +10,7 @@ import asyncio
 import logging
 import logging.handlers
 import signal
+from dataclasses import replace
 from pathlib import Path
 
 from .backup import BACKUP_FIRST_RUN_S, backup_job
@@ -25,7 +26,7 @@ from .models import WORKER_HALTS, Status
 from .publish.instagram import publish_carousel
 from .publish.media_host import upload
 from .publish.theme_guard import ensure_distinct_theme
-from .publish.tokens import TokenStore, refresh_token_if_due
+from .publish.tokens import refresh_token_if_due, token_store
 from .publish.tunnel import clear_origin as clear_tunnel_origin
 from .publish.tunnel import supervise as supervise_tunnel
 from .retention import retention_job
@@ -74,8 +75,10 @@ def build_stage_registry(*, db, llm, http, settings, bot, revise_notify=None) ->
         )
 
     async def do_publish(item):
+        # The environment's token is the one we started with; the refreshed one is in the store.
+        token = token_store(settings).current_token(settings.ig_access_token)
         post_id = await publish_carousel(
-            item, http, db, settings, before_publish=guard_theme,
+            item, http, db, replace(settings, ig_access_token=token), before_publish=guard_theme,
         )
         from .db import now_iso
 
@@ -227,6 +230,21 @@ async def supervise_listener(telethon, listener, stop: asyncio.Event) -> None:
             pass
 
 
+async def supervise_polling(dispatcher, bot, stop: asyncio.Event) -> None:
+    """Keep the approval bot listening. Its first call to Telegram is not retried by aiogram: with
+    no network at startup polling ended there, and every button stayed dead until a restart."""
+    while not stop.is_set():
+        try:
+            await dispatcher.start_polling(bot, handle_signals=False, close_bot_session=False)
+            log.warning("approval bot stopped listening")
+        except Exception as exc:
+            log.warning("approval bot could not listen (%s)", type(exc).__name__)
+        try:
+            await asyncio.wait_for(stop.wait(), timeout=LISTENER_RETRY_S)
+        except asyncio.TimeoutError:
+            pass
+
+
 async def _periodic(interval: float, coro_factory, stop: asyncio.Event,
                     first_delay: float | None = None) -> None:
     delay = interval if first_delay is None else first_delay
@@ -359,7 +377,8 @@ async def _run(settings: Settings, stop: asyncio.Event) -> int:
     ig_alerts.send = llm.on_config_fault  # T287: Instagram throttle, once per stall
     dispatcher = Dispatcher()
     pending = Pending()
-    token_store = TokenStore(settings.db_path.parent / "ig_token.json")
+    tokens = token_store(settings)
+    tokens.adopt(settings.ig_access_token)
 
     # /channels and /addchannel use the listener, which exists by the time polling starts.
     register_approval(dispatcher, db, settings, bot, pending,
@@ -415,14 +434,14 @@ async def _run(settings: Settings, stop: asyncio.Event) -> int:
     tasks = [
         asyncio.create_task(worker.run_slow(settings.poll_interval_s, stop)),
         asyncio.create_task(worker.run_fast(stop=stop)),
-        asyncio.create_task(dispatcher.start_polling(bot, handle_signals=False)),
+        asyncio.create_task(supervise_polling(dispatcher, bot, stop)),
         asyncio.create_task(supervise_listener(telethon, listener, stop)),
         asyncio.create_task(_periodic(
             DIGEST_INTERVAL_S, lambda: send_digest(bot, db, settings), stop)),
         asyncio.create_task(_periodic(
             TOKEN_CHECK_INTERVAL_S,
             lambda: refresh_token_if_due(
-                http, settings, token_store,
+                http, settings, tokens,
                 notify=lambda t: bot.send_message(settings.operator_user_id, t),
             ),
             stop,
@@ -454,6 +473,7 @@ async def _run(settings: Settings, stop: asyncio.Event) -> int:
     for task in tasks:
         task.cancel()
     await asyncio.gather(*tasks, return_exceptions=True)
+    await bot.session.close()
     await http.aclose()
     await db.close()
     await telethon.disconnect()

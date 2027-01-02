@@ -2,7 +2,8 @@ from dataclasses import replace
 
 import pytest
 
-from pipeline.errors import Retryable, Retryforever, Terminal
+from pipeline.errors import ConfigFault, Retryable, Retryforever, Terminal
+from pipeline.faults import ig_alerts
 from pipeline.models import Status
 from pipeline.publish.instagram import DAILY_POST_LIMIT, publish_carousel
 from pipeline.publish.media_host import object_key, upload
@@ -228,15 +229,41 @@ async def test_more_than_twenty_slides_is_terminal(db, settings, fake_http):
         await publish_carousel(await db.get_item(i), fake_http, db, live(settings))
 
 
-async def test_daily_rate_limit_is_terminal(db, settings, fake_http, monkeypatch):
+async def test_at_the_daily_limit_an_approved_post_waits(db, settings, fake_http, monkeypatch):
     i = await _seed_approved(db)
 
     async def at_limit(hours=24):
         return DAILY_POST_LIMIT
 
     monkeypatch.setattr(db, "published_since", at_limit)
-    with pytest.raises(Terminal, match="posts/24h limit"):
-        await publish_carousel(await db.get_item(i), fake_http, db, live(settings))
+    said = []
+    monkeypatch.setattr(ig_alerts, "send", lambda text: _say(said, text))
+    ig_alerts.reset("ig-daily-limit")
+    for _ in range(2):
+        with pytest.raises(Retryforever, match="posts/24h limit") as exc:
+            await publish_carousel(await db.get_item(i), fake_http, db, live(settings))
+        assert exc.value.retry_after_s == 1800
+    assert len(said) == 1 and "50 posts" in said[0]  # told once, not per try
+    assert fake_http.calls == []
+    ig_alerts.reset("ig-daily-limit")
+
+
+async def _say(said, text):
+    said.append(text)
+
+
+async def test_a_dead_token_holds_the_post_and_tells_the_operator_once(db, settings, fake_http, monkeypatch):
+    i = await _seed_approved(db)
+    said = []
+    monkeypatch.setattr(ig_alerts, "send", lambda text: _say(said, text))
+    ig_alerts.reset("ig-token")
+    fake_http.respond_for("graph.instagram.com", {
+        "error": {"message": "Error validating access token", "code": 190}}, status=400)
+    for _ in range(2):
+        with pytest.raises(ConfigFault):
+            await publish_carousel(await db.get_item(i), fake_http, db, live(settings))
+    assert len(said) == 1 and "IG_ACCESS_TOKEN" in said[0]
+    ig_alerts.reset("ig-token")
 
 
 async def test_missing_media_urls_is_retryable(db, settings, fake_http):
@@ -364,16 +391,40 @@ async def test_a_container_that_errors_is_terminal(db, settings, fake_http,
     assert not [c for c in fake_http.calls if c.url.endswith("/media_publish")]
 
 
-async def test_an_expired_container_is_terminal(db, settings, fake_http,
-                                                monkeypatch):
+async def test_an_expired_container_is_uploaded_again(db, settings, fake_http, monkeypatch):
+    """A block can outlast the 24 hours Instagram keeps an unpublished upload."""
     import pipeline.publish.instagram as ig
     monkeypatch.setattr(ig, "CONTAINER_POLL_S", 0)
 
     i = await _seed_approved(db, ig_child_ids=["c1", "c2"], ig_carousel_id="car1")
     fake_http.respond(200, {"status_code": "EXPIRED"})
 
-    with pytest.raises(Terminal, match="expired"):
+    with pytest.raises(Retryforever, match="expired.*uploading again"):
         await publish_carousel(await db.get_item(i), fake_http, db, live(settings))
+    assert not any("media_publish" in c.url for c in fake_http.calls)
+    item = await db.get_item(i)
+    assert item.ig_child_ids == [] and item.ig_carousel_id is None
+
+    fake_http.respond_sequence([(200, {"id": "n1"}), (200, {"id": "n2"}), (200, {"id": "car2"}),
+                                (200, {"status_code": "FINISHED"}), (200, {"id": "POST1"})])
+    assert await publish_carousel(item, fake_http, db, live(settings)) == "POST1"
+    item = await db.get_item(i)
+    assert item.ig_child_ids == ["n1", "n2"] and item.ig_carousel_id == "car2"
+
+
+@pytest.mark.parametrize("error", [{"message": "The media is invalid", "code": 100},
+                                   {"message": "Media ID is not available", "code": 9007}])
+async def test_expired_slide_uploads_are_made_again_once(db, settings, fake_http, error):
+    i = await _seed_approved(db, ig_child_ids=["c1", "c2"])
+    fake_http.respond_sequence([(400, {"error": error})])
+    with pytest.raises(Retryforever, match="uploading again"):
+        await publish_carousel(await db.get_item(i), fake_http, db, live(settings))
+    assert (await db.get_item(i)).ig_child_ids == []
+
+    fake_http.respond_sequence([(200, {"id": "n1"}), (200, {"id": "n2"}), (400, {"error": error})])
+    with pytest.raises((Retryable, Terminal)) as exc:  # fresh uploads refused too: no loop
+        await publish_carousel(await db.get_item(i), fake_http, db, live(settings))
+    assert not isinstance(exc.value, Retryforever)
 
 
 async def test_a_container_stuck_in_progress_is_retryable_not_terminal(
