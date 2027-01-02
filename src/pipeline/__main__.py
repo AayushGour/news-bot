@@ -10,6 +10,7 @@ import asyncio
 import logging
 import logging.handlers
 import signal
+from contextlib import suppress
 from dataclasses import replace
 from pathlib import Path
 
@@ -470,6 +471,8 @@ async def _run(settings: Settings, stop: asyncio.Event) -> int:
 
     await stop.wait()
     log.info("shutting down")
+    with suppress(RuntimeError, asyncio.TimeoutError):  # RuntimeError: it was not listening
+        await asyncio.wait_for(dispatcher.stop_polling(), timeout=5)
     for task in tasks:
         task.cancel()
     await asyncio.gather(*tasks, return_exceptions=True)

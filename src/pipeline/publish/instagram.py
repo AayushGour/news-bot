@@ -131,7 +131,10 @@ async def publish_carousel(
     if len(urls) > MAX_SLIDES:
         raise Terminal(f"carousel has {len(urls)} slides; Instagram allows {MAX_SLIDES}")
 
-    if await db.published_since(24) >= DAILY_POST_LIMIT:
+    posted = await db.published_since(24)
+    if posted < DAILY_POST_LIMIT // 2:  # well clear of it: the next time is news again
+        ig_alerts.reset(_DAILY_LIMIT_ALERT_KEY)
+    if posted >= DAILY_POST_LIMIT:
         await ig_alerts.notify_once(
             _DAILY_LIMIT_ALERT_KEY,
             f"Instagram's limit of {DAILY_POST_LIMIT} posts in 24 hours is reached. "
@@ -205,7 +208,7 @@ async def publish_carousel(
                 f"Instagram rate-limited (item {item.id}), retrying in "
                 f"{exc.retry_after_s / 3600:g}h")
             raise
-        for key in (_THROTTLE_ALERT_KEY, _DAILY_LIMIT_ALERT_KEY, _TOKEN_ALERT_KEY):
+        for key in (_THROTTLE_ALERT_KEY, _TOKEN_ALERT_KEY):
             ig_alerts.reset(key)
         _last_publish_mono = time.monotonic()
     await _purge_published_media(item.id, settings)
