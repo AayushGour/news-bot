@@ -14,7 +14,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 import pipeline.publish.instagram as ig
-from pipeline.errors import ConfigFault, PlatformThrottled, Terminal
+from pipeline.errors import ConfigFault, PlatformThrottled
 from pipeline.models import Status
 from pipeline.publish.instagram import publish_carousel
 from pipeline.worker import Worker
